@@ -131,6 +131,11 @@
     }
 
     let ready = false;
+    function setReady(value) {
+      ready = value;
+      input.disabled = !value;
+      submit.disabled = !value;
+    }
     dialog.querySelector('h2').textContent = 'Leituras manuais · ' + vehicle.plate;
     dialog.querySelector('[data-cartrack]').textContent = cartrack.label;
     dialog.querySelector('[data-close]').onclick = clear;
@@ -177,8 +182,7 @@
       older.hidden = true;
       older.disabled = false;
       historyStatus.textContent = '';
-      ready = false;
-      submit.disabled = true;
+      setReady(false);
       status.textContent = confirmation ? confirmation + ' A atualizar histórico…' : 'A consultar histórico…';
       try {
         const data = await readPage();
@@ -202,8 +206,7 @@
             status.textContent = 'Leitura por confirmar. Repete o registo para confirmar este pedido.';
           }
         }
-        ready = true;
-        submit.disabled = false;
+        setReady(true);
       } catch {
         if (!current()) return;
         status.textContent = [confirmation, 'Histórico indisponível.'].filter(Boolean).join(' ');
@@ -219,9 +222,7 @@
       if (!ready || !current()) return;
       const km = input.valueAsNumber;
       if (!Number.isSafeInteger(km) || km < 0 || !form.reportValidity()) return;
-      ready = false;
-      submit.disabled = true;
-      input.disabled = true;
+      setReady(false);
       status.textContent = 'A registar…';
       // Recover the same command on a transport failure, including a page reload.
       try {
@@ -253,14 +254,10 @@
       } catch {
         if (current()) {
           status.textContent = 'Registo por confirmar. Podes repetir o mesmo valor para confirmar o pedido.';
-          ready = true;
-          submit.disabled = false;
+          setReady(true);
         }
-      } finally {
-        if (current()) input.disabled = false;
       }
     };
-    input.disabled = false;
     await refresh();
   }
   window.FleetManualOdometer = {open, clear};

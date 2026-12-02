@@ -61,15 +61,22 @@
     }
     const result={groups:[],completed:0,excludedNonCompleted:0,undated:0,invalidTimes:0,identityPending:[],duplicateTrips:0,excludedTestSessions,partial,coverageVerified:false};
     const ambiguous = nativeShifts.tripReferenceConflicts(trips);
-    const groups=new Map(),seen=new Set();
+    const groups=new Map(),completedReferences=new Set(),otherReferences=new Set();
     for(const t of trips){
       if(!['uber','bolt'].includes(t.platform))continue;
       // A missing source ID cannot be safely deduplicated or compared.
       const sourceId = text(t.source_trip_id);
       if(!sourceId){result.identityPending.push({id:t.id,reason:'missing_source_trip_id'});continue;}
       const key=t.platform+'|'+sourceId;
-      if(seen.has(key)){result.duplicateTrips++;result.partial=true;continue;}seen.add(key);
-      if (ambiguous.has(key)) {
+      const completed = t.order_status === 'completed';
+      const references = completed ? completedReferences : otherReferences;
+      if (completedReferences.has(key) || otherReferences.has(key)) {
+        result.duplicateTrips++;
+        result.partial=true;
+      }
+      if (references.has(key)) continue;
+      references.add(key);
+      if (completed && ambiguous.has(key)) {
         const reason = ambiguous.get(key);
         if (reason === 'conflicting_trip_times') result.invalidTimes++;
         else result.identityPending.push({source_trip_id:sourceId, platform:t.platform, reason});
@@ -80,7 +87,7 @@
       if(!recorded.length){result.undated++;continue;}
       // This is a dated-record view, not a claim to capture every service spanning the day.
       if(!recorded.some(at=>at>=start&&at<end))continue;
-      if(t.order_status!=='completed'){result.excludedNonCompleted++;continue;}
+      if(!completed){result.excludedNonCompleted++;continue;}
       const serviceTimes=[t.accepted_at,t.pickup_at,t.dropoff_at,t.finished_at].map(stamp).filter(x=>x!==null);
       if(!serviceTimes.length){result.undated++;continue;}
       if(!serviceTimes.some(at=>at>=start&&at<end))continue;

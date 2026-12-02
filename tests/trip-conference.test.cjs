@@ -231,3 +231,19 @@ test('completed copies with different service times cannot assign the reference 
   assert.equal(panel.invalidTimes,0);
   assert.equal(reviewTrips(shift,[equivalent,trip],drivers[0]).counts.bolt,1);
 });
+
+test('a cancelled request cannot hide a completed service with the same platform reference', () => {
+  const cancelled = {...trip,id:'cancelled',source_trip_id:' s1 ',order_status:'rider_cancelled'};
+  for (const trips of [[cancelled,trip],[trip,cancelled]]) {
+    const panel = run({trips});
+    assert.equal(panel.completed,1);
+    assert.equal(panel.excludedNonCompleted,1);
+    assert.equal(panel.duplicateTrips,1);
+    assert.equal(panel.partial,true);
+    assert.equal(panel.groups[0].declarationPending,1);
+  }
+  const onlyCancelled = run({trips:[cancelled,{...cancelled,id:'cancelled-copy'}]});
+  assert.equal(onlyCancelled.completed,0);
+  assert.equal(onlyCancelled.excludedNonCompleted,1);
+  assert.equal(onlyCancelled.duplicateTrips,1);
+});

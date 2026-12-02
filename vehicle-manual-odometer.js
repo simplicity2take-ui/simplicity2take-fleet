@@ -11,16 +11,24 @@
     for (const node of dialog.querySelectorAll('[data-value]')) node.textContent = '';
   }
 
-  function comparisonNote(manualKm, manualTime, automatic) {
+  function microsecondsWithinMillisecond(timestamp) {
+    // PostgreSQL timestamptz keeps six fractional digits; Date keeps only three.
+    const fraction = timestamp?.match(/\.(\d+)(?:Z|[+-]\d{2}(?::?\d{2})?)$/i)?.[1] || '';
+    return Number(fraction.slice(3, 6).padEnd(3, '0'));
+  }
+
+  function comparisonNote(manualKm, manualTime, recordedAt, automatic) {
     if (!automatic || !Number.isSafeInteger(manualKm) || manualKm < 0 ||
         !Number.isFinite(manualTime) || manualTime > Date.now()) return '';
     // The dashboard reading is entered in whole km. A fractional difference
     // below one km can result from the two displays' precision.
     const difference = manualKm - automatic.km;
     if (Math.abs(difference) < 1) return '';
-    if (manualTime === automatic.at) return ' · Confirmar: valores diferentes no mesmo instante.';
-    if (manualTime > automatic.at && difference < 0) return ' · Confirmar: inferior ao CarTrack anterior.';
-    if (manualTime < automatic.at && difference > 0) return ' · Confirmar: superior ao CarTrack posterior.';
+    const order = manualTime - automatic.at ||
+      microsecondsWithinMillisecond(recordedAt) - microsecondsWithinMillisecond(automatic.eventTs);
+    if (order === 0) return ' · Confirmar: valores diferentes no mesmo instante.';
+    if (order > 0 && difference < 0) return ' · Confirmar: inferior ao CarTrack anterior.';
+    if (order < 0 && difference > 0) return ' · Confirmar: superior ao CarTrack posterior.';
     return '';
   }
 
@@ -34,7 +42,7 @@
     const groups = new Map();
     for (const row of rows) {
       const km = manualKm(row);
-      if (km === null) continue;
+      if (km === null || ShiftMileage.timestamp(row.recorded_at) === null) continue;
       if (!groups.has(row.recorded_at)) groups.set(row.recorded_at, new Set());
       groups.get(row.recorded_at).add(km);
     }
@@ -119,11 +127,11 @@
         const manualNotes = manualHistoryNotes(data);
         list.replaceChildren(...data.map(row => {
           const li = document.createElement('li');
-          const date = new Date(row.recorded_at);
+          const time = ShiftMileage.timestamp(row.recorded_at);
           const km = manualKm(row);
-          const at = date.toLocaleString('pt-PT', {timeZone:'Europe/Lisbon'});
-          li.textContent = `${Number(row.km).toLocaleString('pt-PT')} km · ${at} (Lisboa) · ${row.recorded_by === user.id ? 'Registada por si' : 'Outro administrador'}`;
-          li.textContent += comparisonNote(km, date.getTime(), cartrack.reading);
+          const at = time === null ? 'Hora por confirmar' : new Date(time).toLocaleString('pt-PT', {timeZone:'Europe/Lisbon'}) + ' (Lisboa)';
+          li.textContent = `${Number(row.km).toLocaleString('pt-PT')} km · ${at} · ${row.recorded_by === user.id ? 'Registada por si' : 'Outro administrador'}`;
+          li.textContent += comparisonNote(km, time, row.recorded_at, cartrack.reading);
           li.textContent += manualNotes.get(row.recorded_at) || '';
           return li;
         }));

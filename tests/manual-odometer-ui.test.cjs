@@ -12,7 +12,7 @@ test('admin manual reading retries retain the request id and a previous dialog c
     querySelectorAll(){return [status,heading,auto,list];}, showModal(){this.open=true;},close(){this.open=false;}
   };
   const store = new Map(), calls = [];
-  const c={window:{},Date:class extends Date {static now(){return Date.parse('2026-11-26T18:00:00Z');}},document:{getElementById:()=>dialog,createElement:()=>({})},crypto:{randomUUID:()=>String(calls.length+1)},
+  const c={window:{},ShiftMileage:require('../shift-mileage.js'),Date:class extends Date {static now(){return Date.parse('2026-11-26T18:00:00Z');}},document:{getElementById:()=>dialog,createElement:()=>({})},crypto:{randomUUID:()=>String(calls.length+1)},
     sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../vehicle-manual-odometer.js'),'utf8'),c);
   const controller=c.window.FleetManualOdometer;
@@ -129,6 +129,26 @@ test('admin manual reading retries retain the request id and a previous dialog c
   options.cartrack.reading = {at:after, km:97};
   await controller.open(options);
   assert.match(list.items[2].textContent,/superior ao CarTrack posterior/);
+  // The regional offset and the sub-millisecond part of recorded_at survive the comparison.
+  const instant = '2026-07-01T10:00:00.123400Z';
+  options.cartrack.reading = {at:Date.parse(instant), eventTs:instant, km:100};
+  for (const [timestamp, km, expected] of [
+    ['2026-07-01T11:00:00.123399+01:00', 99, ''],
+    ['2026-07-01T11:00:00.123401+01:00', 101, ''],
+    ['2026-07-01T11:00:00.123399+01:00', 101, 'superior ao CarTrack posterior'],
+    ['2026-07-01T11:00:00.123401+01:00', 99, 'inferior ao CarTrack anterior'],
+    ['2026-07-01T11:00:00.1234+01:00', 101, 'valores diferentes no mesmo instante'],
+    ['2026-07-01T11:00:00.1234+01', 101, 'valores diferentes no mesmo instante']
+  ]) {
+    data = [{km, recorded_by:user.id, recorded_at:timestamp}];
+    await controller.open(options);
+    if (expected) assert.ok(list.items[0].textContent.includes(expected),timestamp);
+    else assert.doesNotMatch(list.items[0].textContent,/Confirmar/,timestamp);
+  }
+  data = [{km:200, recorded_by:user.id, recorded_at:'2026-07-01T10:00:00.123399'}];
+  await controller.open(options);
+  assert.match(list.items[0].textContent,/Hora por confirmar/);
+  assert.doesNotMatch(list.items[0].textContent,/Confirmar:|Lisboa/);
   options.cartrack = {label:'Correspondência por confirmar'};
   await controller.open(options);
   assert.ok(list.items.every(item=>!/Confirmar: (?:valores diferentes|inferior ao CarTrack|superior ao CarTrack)/.test(item.textContent)));

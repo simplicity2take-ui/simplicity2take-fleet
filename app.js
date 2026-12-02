@@ -1043,7 +1043,7 @@ function vehicleOdometerDetails(vehicle) {
       return {label:`${current} · Divergência com a leitura de ${display(previous.km, previous.at)}. Confirmar odómetro.`};
     }
   }
-  return {label:current, reading:{km, at}};
+  return {label:current, reading:{km, at, eventTs:row.eventTs}};
 }
 
 function recordedOdometer(stored, source) {

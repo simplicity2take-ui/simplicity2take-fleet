@@ -16,6 +16,7 @@ test('vehicle list and details show a dated odometer for a uniquely identified v
   for (const code of [functions('normalizePlateSearch','searchVehicles'),functions('cartrackTimestampIsStale','uberRideRows'),functions('vehicleOdometer','renderDrivers')]) vm.runInContext(code,c);
   const display = () => c.vehicleOdometer(vehicle);
   assert.equal(c.vehicleOdometerDetails(vehicle).reading.km,0);
+  assert.equal(c.vehicleOdometerDetails(vehicle).reading.eventTs,row.eventTs);
   assert.match(display(),/0 km · CarTrack/);
   assert.match(display(),/13:00:00 \(Lisboa\)/);
   assert.doesNotMatch(display(),/antiga/);

@@ -77,3 +77,5 @@ Nos dois portais, o formulário de documentos de viaturas e motoristas exige um 
 O SmartDocs procura a matrícula ou o nome completo entre separadores do nome do ficheiro. Por exemplo, `DUA_AA-00-AA.pdf` pode sugerir a viatura AA-00-AA, mas `DUA_XAA00AA9.pdf` mantém o destino por selecionar. A mesma regra distingue «João Silva» de «João Silvano». Espaços, hífenes e sublinhados podem separar as palavras do nome.
 
 Se a gravação estiver em curso ou o administrador decidir continuar no formulário atual, os atalhos da ficha da viatura e do motorista preservam o titular, o tipo, a pré-visualização e a referência de recuperação do carregamento. Os testes em `tests/document-modal-concurrency.test.cjs` verificam ambos os atalhos nos dois portais.
+
+Na área de viaturas, um ficheiro como `Licença_TVDE_AA-00-AA.pdf` pode sugerir a categoria «Licença TVDE» e a matrícula correspondente quando a leitura do conteúdo não identifica o tipo. Na área da empresa, o mesmo nome sugere «Licença / Alvará» e não associa uma viatura.

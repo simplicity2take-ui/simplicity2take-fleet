@@ -41,6 +41,16 @@ for (const file of ['app.js','teste/app.js']) {
       assert.equal(owner.value,'b');
       await choose(names.join(' '));
       assert.equal(owner.value,'');
+      if (scope === 'vehicle') {
+        await choose('Licença_TVDE_AA-00-AA');
+        assert.equal(state.smartPreview.type, 'Licença TVDE');
+        assert.equal(owner.value, 'a');
+        state.documentContext = 'company';
+        const companyLicence = ctx.analyseFileName('Licença_TVDE_AA-00-AA.pdf');
+        assert.equal(companyLicence.type, 'Licença / Alvará');
+        assert.equal(companyLicence.vehicleId, '');
+        state.documentContext = scope;
+      }
       const partialNames = scope==='vehicle'
         ? ['DUA XAA00AA9','DUA XAA-00-AA','DUA AA00AA9']
         : ['Contrato Joao Silvano','Contrato XJoao Silva','Contrato Joao Silva2'];

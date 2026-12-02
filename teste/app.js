@@ -2422,11 +2422,12 @@ function smartDocumentScope(fileName, type, driver, vehicle) {
 
 function analyseFileName(fileName) {
   const text = normalizeText(fileName);
+  const vehicleLicence = state.documentContext === "vehicle" && /\b(?:licenca ?tvde|tvde ?licenca)\b/.test(documentWords(fileName));
   const companyType =
     text.includes("certidao permanente") || text.includes("certidao-permanente") || text.includes("c. permanente") || text.includes("c permanente") ? "Certidão Permanente" :
     text.includes("rnavt") ? "RNAVT" :
     text.includes("seguro empresa") || text.includes("seguro da empresa") ? "Seguro da Empresa" :
-    text.includes("licenca") || text.includes("alvara") ? "Licença / Alvará" :
+    !vehicleLicence && (text.includes("licenca") || text.includes("alvara")) ? "Licença / Alvará" :
     text.includes("fatura") || text.includes("factura") || text.includes("comprovativo") ? "Fatura / Comprovativo" :
     text.includes("fiscal") ? "Documento Fiscal" :
     null;

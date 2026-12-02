@@ -57,7 +57,7 @@ test('loaded CarTrack readings distinguish a real zero, an import default and co
       then(resolve){return resolve({data:tables[table] || [],count:0});}};
     return query;
   }};
-  const c = {state:{profile:{role:'admin'}},supabaseClient:client,loadPlatformTripRecords:async()=>({data:[]}),
+  const c = {state:{profile:{role:'admin'}},CartrackOdometer:require("../cartrack-odometer.js"),supabaseClient:client,loadPlatformTripRecords:async()=>({data:[]}),
     ShiftMileage:require('../shift-mileage.js'),Date:class extends Date {static now(){return now;}}};
   vm.createContext(c);
   for (const code of [functions('normalizePlateSearch','searchVehicles'),functions('cartrackTimestampIsStale','uberRideRows'),functions('vehicleOdometer','renderDrivers'),
@@ -88,6 +88,12 @@ test('loaded CarTrack readings distinguish a real zero, an import default and co
   const earlier='2026-07-15T11:00:00Z', later='2026-07-15T11:58:00Z';
   snapshot.observed_at=snapshot.raw.event_ts=earlier;
   assert.match(await display(),/Divergência/);
+  for (const mismatch of [{vehicle_id:43},{registration:'BB-11-BB'}]) {
+    tables.cartrack_vehicle_snapshots=[{...snapshot,raw:{...snapshot.raw,...mismatch}}];
+    assert.doesNotMatch(await display(),/Divergência/);
+    assert.equal(c.state.cartrackSnapshots[0].odometerKm,null);
+  }
+  tables.cartrack_vehicle_snapshots=[snapshot];
   snapshot.observed_at=snapshot.raw.event_ts=later;
   assert.match(await display(),/posterior/);
   for (const change of [{vehicle_id:43},{registration:'BB00BB'},{raw:{}},{observed_at:earlier},{raw:{event_ts:later,odometer:false}}]) {

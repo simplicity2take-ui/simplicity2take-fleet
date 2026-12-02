@@ -1,6 +1,12 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 for(const file of ['app.js','teste/app.js']){
  const source=fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c={state:{cartrackSnapshots:[]},Date:class extends Date {static now(){return Date.parse("2026-07-12T12:00:00Z");}},Intl,Map,Number,ShiftMileage:require('../shift-mileage.js')};vm.createContext(c);
+ const portalDir=path.join(__dirname,'..',path.dirname(file));
+ const html=fs.readFileSync(path.join(portalDir,'index.html'),'utf8');
+ const scripts=Array.from(html.matchAll(/<script src="([^"]+)"/g),match=>match[1].split('?')[0]);
+ const shared=scripts.find(script=>path.basename(script)==='cartrack-odometer.js');
+ assert.ok(shared && scripts.indexOf(shared)<scripts.indexOf('./app.js'));
+ vm.runInContext(fs.readFileSync(path.join(portalDir,shared),'utf8'),c);
  vm.runInContext(source.slice(source.indexOf('function localDay('),source.indexOf('\nfunction renderActivity(')),c);
  const range={start:Date.parse('2026-07-10T00:00:00Z'),end:Date.parse('2026-07-12T00:00:00Z')};
  const point=(time,odo,registration='TEST')=>({registration,observedAt:time,eventTs:time,odometerKm:odo});
@@ -45,12 +51,14 @@ for(const file of ['app.js','teste/app.js']){
    {registration:'TEST',observed_at:first.observedAt,odometer_km:100,raw:{event_ts:first.observedAt,odometer:100}},
    {registration:'TEST',observed_at:second.observedAt,odometer_km:125,raw:{odometer:125}}
  ]};
- if(file==='app.js') vm.runInContext(source.slice(source.indexOf('function recordedOdometer('),source.indexOf('function odometerHistoryKey(')),c);
  const mapping=source.slice(source.indexOf('  state.cartrackSnapshots ='), source.indexOf('  }));',source.indexOf('  state.cartrackSnapshots ='))+6);
  vm.runInContext(mapping,c);
  assert.equal(c.cartrackDistanceSummary(range).total,null);
  c.cartrackSnapshotsResult.data[1].raw.event_ts=second.observedAt;
  vm.runInContext(mapping,c);
  assert.equal(c.cartrackDistanceSummary(range).total,25);
+ c.cartrackSnapshotsResult.data[1].raw.registration='OTHER';
+ vm.runInContext(mapping,c);
+ assert.equal(c.cartrackDistanceSummary(range).total,null);
  console.log(file+': PASS observed km, insufficient data, duplicate/conflicting readings, odometer reset, Lisbon day boundaries and date range.');
 }

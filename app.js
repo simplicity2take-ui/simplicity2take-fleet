@@ -311,7 +311,7 @@ async function loadBackendData() {
   state.cartrackVehicles = (cartrackVehiclesResult.data || []).map(row => ({
     registration: row.registration,
     vehicleId: row.vehicle_id,
-    odometerKm: currentCartrackOdometer(row),
+    odometerKm: CartrackOdometer.current(row),
     speedKmh: row.speed_kmh,
     ignition: row.ignition,
     idling: row.idling,
@@ -323,7 +323,7 @@ async function loadBackendData() {
     vehicleId: row.vehicle_id,
     observedAt: row.observed_at,
     eventTs: row.raw?.event_ts,
-    odometerKm: recordedOdometer(row.odometer_km, row.raw),
+    odometerKm: CartrackOdometer.snapshot(row),
     speedKmh: row.speed_kmh,
     ignition: row.ignition,
     idling: row.idling
@@ -1042,23 +1042,6 @@ function vehicleOdometer(vehicle) {
   return current;
 }
 
-function currentCartrackOdometer(row) {
-  const sources = [row, row.raw?.vehicle, row.raw?.status];
-  const ids = sources.map(source => String(source?.vehicle_id ?? "").trim()).filter(Boolean);
-  const plates = sources.map(source => normalizePlateSearch(source?.registration)).filter(Boolean);
-  if (new Set(ids).size > 1 || new Set(plates).size > 1) return null;
-  return recordedOdometer(row.odometer_km, row.raw?.status);
-}
-
-function recordedOdometer(stored, source) {
-  function number(value) {
-    if (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim())) value = Number(value);
-    return Number.isFinite(value) && value >= 0 ? value : null;
-  }
-  const km = number(stored);
-  return source && number(source.odometer) !== km ? null : km;
-}
-
 function odometerHistoryKey(plate, vehicleId) {
   const id = String(vehicleId ?? "").trim();
   return plate && id ? JSON.stringify([plate, id]) : null;
@@ -1072,7 +1055,7 @@ function indexVehicleOdometerHistory(rows) {
     const at = ShiftMileage.timestamp(row.raw?.event_ts);
     if (at === null || at > now || at !== ShiftMileage.timestamp(row.observed_at)) continue;
     const key = odometerHistoryKey(normalizePlateSearch(row.registration), row.vehicle_id);
-    const km = recordedOdometer(row.odometer_km, row.raw);
+    const km = CartrackOdometer.snapshot(row);
     if (!key || km === null) continue;
     if (!history.has(key)) history.set(key, []);
     history.get(key).push({at, km});

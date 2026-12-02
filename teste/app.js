@@ -311,7 +311,7 @@ async function loadBackendData() {
   state.cartrackVehicles = (cartrackVehiclesResult.data || []).map(row => ({
     registration: row.registration,
     vehicleId: row.vehicle_id,
-    odometerKm: row.odometer_km,
+    odometerKm: CartrackOdometer.current(row),
     speedKmh: row.speed_kmh,
     ignition: row.ignition,
     idling: row.idling,
@@ -323,7 +323,7 @@ async function loadBackendData() {
     vehicleId: row.vehicle_id,
     observedAt: row.observed_at,
     eventTs: row.raw?.event_ts,
-    odometerKm: row.odometer_km,
+    odometerKm: CartrackOdometer.snapshot(row),
     speedKmh: row.speed_kmh,
     ignition: row.ignition,
     idling: row.idling

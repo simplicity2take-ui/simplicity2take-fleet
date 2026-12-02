@@ -5,3 +5,5 @@ Na lista de veículos, o administrador pode abrir **Odómetro** junto à matríc
 O teste em `tests/vehicle-odometer.test.cjs` usa matrículas e dados fictícios. Cobre a troca de identificador com a mesma matrícula, matrículas incompatíveis, formatos equivalentes de matrícula e uma leitura válida de zero quilómetros.
 
 O resumo diário de quilómetros agrupa as observações da mesma matrícula no dia de Lisboa, incluindo variantes com espaços ou hífenes. Se as leituras desse grupo identificarem duas viaturas CarTrack diferentes, a linha apresenta «Rever odómetro» e fica fora do total. As restantes viaturas continuam a contar. Os testes em `tests/cartrack-distance.test.cjs` verificam as duas ordens das observações e as duas versões do portal com dados fictícios.
+
+O resumo diário utiliza a hora do evento enviada pela CarTrack. A sincronização pode guardar a hora de importação quando falta a hora do evento. Para contar os quilómetros, o portal exige que ambas as datas identifiquem o mesmo instante, com fuso horário explícito e sem estar no futuro. Uma só leitura confirmada no dia é insuficiente para calcular distância.

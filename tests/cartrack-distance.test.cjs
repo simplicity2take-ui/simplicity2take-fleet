@@ -1,9 +1,9 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 for(const file of ['app.js','teste/app.js']){
- const source=fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c={state:{cartrackSnapshots:[]},Date,Intl,Map,Number};vm.createContext(c);
+ const source=fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c={state:{cartrackSnapshots:[]},Date:class extends Date {static now(){return Date.parse("2026-07-12T12:00:00Z");}},Intl,Map,Number,ShiftMileage:require('../shift-mileage.js')};vm.createContext(c);
  vm.runInContext(source.slice(source.indexOf('function localDay('),source.indexOf('\nfunction renderActivity(')),c);
  const range={start:Date.parse('2026-07-10T00:00:00Z'),end:Date.parse('2026-07-12T00:00:00Z')};
- const point=(time,odo,registration='TEST')=>({registration,observedAt:time,odometerKm:odo});
+ const point=(time,odo,registration='TEST')=>({registration,observedAt:time,eventTs:time,odometerKm:odo});
  let r=c.cartrackDistanceSummary(range);assert.equal(r.total,null);
  c.state.cartrackSnapshots=[point('2026-07-10T12:00:00Z',100)];r=c.cartrackDistanceSummary(range);assert.equal(r.rows[0].distance,null);
  c.state.cartrackSnapshots.push(point('2026-07-10T14:00:00Z',125));r=c.cartrackDistanceSummary(range);assert.equal(r.total,25);assert.equal(r.rows[0].count,2);
@@ -28,5 +28,29 @@ for(const file of ['app.js','teste/app.js']){
  }
  c.state.cartrackSnapshots=[first,{...second,registration:' aa00aa ',vehicleId:'17'}];
  assert.equal(c.cartrackDistanceSummary(range).total,400);
+ for (const eventTs of [null,undefined,'bad','2026-07-10T13:00:00Z','2026-07-10T14:00:00']) {
+   const importedOnly={...point('2026-07-10T14:00:00Z',300),eventTs};
+   c.state.cartrackSnapshots=[point('2026-07-10T12:00:00Z',100),importedOnly];
+   const result=c.cartrackDistanceSummary(range);
+   assert.equal(result.total,null);
+   assert.equal(result.rows[0].count,1);
+ }
+ c.state.cartrackSnapshots=[point('2026-07-10T12:00:00Z',100),
+   {...point('2026-07-10T14:00:00Z',125),eventTs:'2026-07-10T15:00:00+01:00'}];
+ assert.equal(c.cartrackDistanceSummary(range).total,25);
+ c.state.cartrackSnapshots=[point('2026-07-12T10:00:00Z',125),point('2026-07-12T13:00:00Z',300)];
+ assert.equal(c.cartrackDistanceSummary({start:0,end:Infinity}).total,null);
+ // Exercise the mapping from synchronized rows to the same summary in each portal.
+ c.cartrackSnapshotsResult={data:[
+   {registration:'TEST',observed_at:first.observedAt,odometer_km:100,raw:{event_ts:first.observedAt,odometer:100}},
+   {registration:'TEST',observed_at:second.observedAt,odometer_km:125,raw:{odometer:125}}
+ ]};
+ if(file==='app.js') vm.runInContext(source.slice(source.indexOf('function recordedOdometer('),source.indexOf('function odometerHistoryKey(')),c);
+ const mapping=source.slice(source.indexOf('  state.cartrackSnapshots ='), source.indexOf('  }));',source.indexOf('  state.cartrackSnapshots ='))+6);
+ vm.runInContext(mapping,c);
+ assert.equal(c.cartrackDistanceSummary(range).total,null);
+ c.cartrackSnapshotsResult.data[1].raw.event_ts=second.observedAt;
+ vm.runInContext(mapping,c);
+ assert.equal(c.cartrackDistanceSummary(range).total,25);
  console.log(file+': PASS observed km, insufficient data, duplicate/conflicting readings, odometer reset, Lisbon day boundaries and date range.');
 }

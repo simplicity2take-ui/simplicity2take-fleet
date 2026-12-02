@@ -322,6 +322,7 @@ async function loadBackendData() {
     registration: row.registration,
     vehicleId: row.vehicle_id,
     observedAt: row.observed_at,
+    eventTs: row.raw?.event_ts,
     odometerKm: row.odometer_km,
     speedKmh: row.speed_kmh,
     ignition: row.ignition,
@@ -1307,12 +1308,14 @@ function boltActivitySummary(days = 7, now = Date.now(), week = null) {
 
 function cartrackDistanceSummary(range = {start:-Infinity,end:Date.now()}) {
   const groups = new Map();
+  const now = Date.now();
   for (const reading of state.cartrackSnapshots || []) {
-    const time = new Date(reading.observedAt).getTime();
+    const time = ShiftMileage.timestamp(reading.eventTs);
+    if (time === null || time !== ShiftMileage.timestamp(reading.observedAt) || time > now) continue;
     const odometer = reading.odometerKm == null || reading.odometerKm === "" ? NaN : Number(reading.odometerKm);
     const registration = String(reading.registration || "").trim().toUpperCase();
     const plateKey = registration.replace(/[^A-Z0-9]/g, "");
-    if (!plateKey || !Number.isFinite(time) || time < range.start || time >= range.end || !Number.isFinite(odometer) || odometer < 0) continue;
+    if (!plateKey || time < range.start || time >= range.end || !Number.isFinite(odometer) || odometer < 0) continue;
     const day = localDay(time), key = day + "|" + plateKey;
     if (!groups.has(key)) groups.set(key,{day,registration,vehicleIds:new Set(),readings:new Map(),conflict:false});
     const group = groups.get(key);

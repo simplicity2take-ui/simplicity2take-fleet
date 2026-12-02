@@ -1,8 +1,9 @@
-const documentBlobCache = new Map();
+let documentBlobCache = new Map();
 let closeDocumentPreview = null;
 
 const state = {
   sessionUserId: null,
+  sessionGeneration: 0,
   profile: null,
   backendReady: false,
   activeView: "dashboard",
@@ -142,7 +143,7 @@ const documentTypes = [
   "Contrato",
   "Outros"
 ];
-const vehicleDocumentTypes = ["DUA", "Seguro", "Carta Verde", "IPO"];
+const vehicleDocumentTypes = ["DUA", "Carta Verde", "Inspeção (INSP)", "Condições Particulares", "Licença TVDE", "Outros"];
 
 const navByRole = {
   admin: [["dashboard", "Dashboard", "DB"], ["vehicles", "Veículos", "VE"], ["drivers", "Motoristas", "MO"], ["activity", "Utilização", "UT"], ["documents", "Documentos da Empresa", "DO"], ["applications", "Candidaturas", "AI"], ["alerts", "Alertas", "AL"], ["settings", "Configurações", "CO"]],
@@ -229,6 +230,7 @@ async function loadPlatformTripRecords(maxRows = 5000) {
 }
 
 async function loadBackendData() {
+  const generation = state.sessionGeneration;
   const [driversResult, vehiclesResult, assignmentsResult, documentsResult, viewersResult, applicationsResult, applicationDocumentsResult, applicationMessagesResult, activityResult, tripsResult, cartrackVehiclesResult, cartrackSnapshotsResult, uberTripCountResult] = await Promise.all([
     supabaseClient.from("drivers").select("*"),
     supabaseClient.from("vehicles").select("*"),
@@ -245,6 +247,7 @@ async function loadBackendData() {
     supabaseClient.from("platform_trip_records").select("id", { count: "exact", head: true }).eq("platform", "uber")
   ]);
 
+  if (generation !== state.sessionGeneration) throw new Error("A sessão mudou durante a atualização dos dados.");
   const firstError = [driversResult, vehiclesResult, assignmentsResult, documentsResult, viewersResult, applicationsResult, applicationDocumentsResult, applicationMessagesResult, activityResult, tripsResult, cartrackVehiclesResult, cartrackSnapshotsResult, uberTripCountResult].find(result => result.error)?.error;
   if (firstError) throw firstError;
 
@@ -282,7 +285,12 @@ async function loadBackendData() {
     uberVehicleUuid: valueOf(row, "uber_vehicle_uuid"),
     uberVehicleEncryptedUuid: valueOf(row, "uber_vehicle_encrypted_uuid"),
     uberLastSyncedAt: valueOf(row, "uber_last_synced_at"),
-    driverIds: assignments.filter(item => item.vehicle_id === row.id && assignmentIsActive(item)).map(item => item.driver_id),
+    assignments: assignments.filter(item => item.vehicle_id === row.id),
+    get driverIds() {
+      const today = localDay(Date.now());
+      const allowMissingStart = state.profile?.role === "admin";
+      return this.assignments.filter(item => assignmentIsActive(item, today, allowMissingStart)).map(item => item.driver_id);
+    },
     raw: row
   }));
   state.documents = (documentsResult.data || []).map(row => ({
@@ -363,11 +371,10 @@ async function loadBackendData() {
   state.backendReady = true;
 }
 
-function assignmentIsActive(assignment) {
-  const today = new Date().toISOString().slice(0, 10);
-  const starts = assignment.active_from || "";
-  const ends = assignment.active_until || "";
-  return (!starts || starts <= today) && (!ends || ends >= today);
+function assignmentIsActive(assignment, today, allowMissingStart) {
+  const started = assignment.active_from ? assignment.active_from <= today : allowMissingStart;
+  return started &&
+    (assignment.active_until == null || assignment.active_until >= today);
 }
 
 function escapeHtml(value) {
@@ -447,13 +454,20 @@ function companyDocuments() {
 }
 
 function driverDocuments() {
-  const driverId = currentUser().driverId;
+  const user = currentUser();
+  if (user?.role !== "driver" || !user.driverId) return [];
+  const driver = state.drivers.find(item => item.id === user.driverId);
+  if (!driver || (driver.raw ? driver.raw.status : driver.status) !== "Ativo") return [];
+  if (state.profile && (state.profile.status !== "Ativo" || driver.profileId !== state.profile.id)) return [];
+
   const assignedVehicleIds = new Set(driverVehicles().map(vehicle => vehicle.id));
-  return state.documents.filter(doc =>
-    (Boolean(driverId) && doc.driverId === driverId) ||
-    (Boolean(doc.vehicleId) && assignedVehicleIds.has(doc.vehicleId)) ||
-    (Boolean(driverId) && !doc.driverId && (doc.viewerDriverIds || []).includes(driverId))
-  );
+  const now = new Date();
+  return state.documents.filter(doc => {
+    if (doc.expiryDate && !(daysUntil(doc.expiryDate, now) >= 0)) return false;
+    if (doc.vehicleId) return !doc.driverId && assignedVehicleIds.has(doc.vehicleId);
+    if (doc.driverId) return doc.driverId === driver.id;
+    return (doc.viewerDriverIds || []).includes(driver.id);
+  });
 }
 
 function driverVehicles() {
@@ -467,7 +481,7 @@ function daysUntil(date, now = new Date()) {
   const year = Number(parts[1]), month = Number(parts[2]), day = Number(parts[3]);
   const expiry = new Date(Date.UTC(year, month - 1, day));
   if (expiry.getUTCFullYear() !== year || expiry.getUTCMonth() !== month - 1 || expiry.getUTCDate() !== day) return NaN;
-  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const today = Date.parse(localDay(now) + "T00:00:00Z");
   return (expiry.getTime() - today) / 86400000;
 }
 
@@ -732,7 +746,12 @@ async function login(identifier, password) {
 }
 
 async function startAuthenticatedSession(user) {
+  resetDocumentSession();
+  const generation = state.sessionGeneration;
+  state.openingSessionUserId = user.id;
   const { data: profile, error } = await supabaseClient.from("profiles").select("*").eq("id", user.id).single();
+  if (generation !== state.sessionGeneration) return;
+  state.openingSessionUserId = null;
   if (error || !profile) {
     await supabaseClient.auth.signOut();
     throw error || new Error("Perfil não encontrado.");
@@ -748,23 +767,34 @@ async function startAuthenticatedSession(user) {
   state.profile = { ...profile, email: profile.email || user.email };
   state.sessionUserId = user.id;
   await loadBackendData();
+  if (generation !== state.sessionGeneration) return;
   await loadNativeShiftAccess();
+  if (generation !== state.sessionGeneration) return;
   state.activeView = profile.role === "admin" ? "dashboard" : state.nativeShiftAvailable ? "shift" : "vehicles";
   if(profile.role==='driver'&&state.nativeShiftAvailable)await nativeShiftPortal.load();
+  if (generation !== state.sessionGeneration) return;
   await openRequestedVehicle();
+  if (generation !== state.sessionGeneration) return;
   selectors.loginScreen.classList.add("hidden");
   selectors.appShell.classList.remove("hidden");
   renderApp();
 }
 
 async function logout() {
+  clearPortalSession();
   await supabaseClient.auth.signOut();
-  documentBlobCache.clear();
+}
+
+function clearPortalSession() {
+  resetDocumentSession();
+  state.openingSessionUserId = null;
+  state.backendReady = false;
+  state.vehicleSearch = "";
   state.sessionUserId = null;
+  state.profile = null;
   nativeShiftPortal.clear();
   tripConferencePortal.clear();
-  state.nativeShiftAvailable=false;
-  state.profile = null;
+  state.nativeShiftAvailable = false;
   state.boltOnlineRead = null;
   state.shiftMileage = null;
   state.shiftRegister = null;
@@ -781,7 +811,26 @@ async function logout() {
   state.cartrackIgnitionHistory = null;
   state.cartrackIgnitionPlate = "";
   state.cartrackIgnitionDay = "";
+  state.requestedVehicleId = null;
+  state.requestedDriverId = null;
+  state.drivers = [];
+  state.vehicles = [];
+  state.documents = [];
+  state.applications = [];
+  state.activityEvents = [];
+  state.tripRecords = [];
+  state.uberTripCount = 0;
+  state.cartrackVehicles = [];
+  state.cartrackSnapshots = [];
   selectors.appShell.classList.add("hidden");
+  selectors.content.innerHTML = "";
+  const qrModal = document.querySelector("#qrModal");
+  if (qrModal) {
+    qrModal.close();
+    qrModal.querySelector("#qrCode").replaceChildren();
+    qrModal.querySelector("#qrTitle").textContent = "QR da viatura";
+    qrModal.querySelector("#qrCaption").textContent = "";
+  }
   selectors.loginScreen.classList.remove("hidden");
   selectors.loginPassword.value = "";
 }
@@ -910,6 +959,12 @@ function bar(label, value, max) {
   return `<div class="bar-row"><span>${escapeHtml(label)}</span><div class="bar-track"><div class="bar-fill" style="width:${width}%"></div></div><strong>${safeValue}</strong></div>`;
 }
 
+function vehicleDocumentCategory(type) {
+  if (type === "Seguro") return "Condições Particulares";
+  if (type === "IPO") return "Inspeção (INSP)";
+  return type;
+}
+
 function vehicleDocumentSlot(vehicle, type, label, doc) {
   const admin = currentUser().role === "admin";
   const upload = admin ? `<button class="mini-button" type="button" data-open-vehicle-doc="${escapeHtml(vehicle.id)}" data-doc-type="${escapeHtml(type)}">+ Documento</button>` : "";
@@ -925,17 +980,16 @@ function vehicleDocumentSlot(vehicle, type, label, doc) {
 }
 
 function vehicleDocumentsPanel(vehicle, compact = false) {
-  const slots = [["DUA", "DUA"], ["Carta Verde", "Carta Verde"], ["Seguro", "Condições particulares"], ["IPO", "INSP"]];
-  const docs = visibleDocuments().filter(doc => doc.vehicleId === vehicle.id && doc.type !== "Licença TVDE");
-  const legacy = docs.filter(doc => !slots.some(([type]) => type === doc.type));
+  const docs = visibleDocuments().filter(doc => doc.vehicleId === vehicle.id);
+  const legacy = docs.filter(doc => !vehicleDocumentTypes.includes(vehicleDocumentCategory(doc.type)));
   return `<div class="vehicle-documents-panel ${compact ? "compact" : ""}">
     <div class="panel-heading"><div><h3>Documentos da viatura</h3><p class="section-copy">Tudo fica associado a esta viatura.</p></div>
     ${currentUser().role === "admin" ? `<button class="mini-button" type="button" data-open-vehicle-doc="${escapeHtml(vehicle.id)}">+ Documento</button>` : ""}</div>
-    <div class="vehicle-document-slots">${slots.map(([type, label]) => {
-      const matches = docs.filter(doc => doc.type === type);
-      return matches.length ? matches.map(doc => vehicleDocumentSlot(vehicle, type, label, doc)).join("") : vehicleDocumentSlot(vehicle, type, label);
+    <div class="vehicle-document-slots">${vehicleDocumentTypes.map(type => {
+      const matches = docs.filter(doc => vehicleDocumentCategory(doc.type) === type);
+      return matches.length ? matches.map(doc => vehicleDocumentSlot(vehicle, type, type, doc)).join("") : vehicleDocumentSlot(vehicle, type, type);
     }).join("")}
-    ${legacy.map(doc => vehicleDocumentSlot(vehicle, doc.type, doc.type || "Documento anterior", doc)).join("")}</div></div>`;
+    ${legacy.map(doc => vehicleDocumentSlot(vehicle, "Outros", doc.type || "Documento anterior", doc)).join("")}</div></div>`;
 }
 
 function renderVehicles() {
@@ -996,10 +1050,10 @@ function vehicleAccessPanel(vehicle) {
 }
 
 function vehicleRow(vehicle, admin) {
-  const vehicleDocs = state.documents.filter(doc => doc.vehicleId === vehicle.id && doc.type !== "Licença TVDE");
+  const vehicleDocs = state.documents.filter(doc => doc.vehicleId === vehicle.id);
   const documentSummary = vehicleDocs.length
     ? vehicleDocs.map(doc => {
-        const label = doc.type === "Seguro" ? "Condições particulares" : doc.type === "IPO" ? "INSP" : doc.type || "Documento";
+        const label = vehicleDocumentCategory(doc.type) || "Documento";
         const level = alertLevel(doc);
         const cls = level === "Expirado" ? "inactive" : level === "OK" ? "active" : level === "Sem validade" ? "" : "expiring";
         return `
@@ -2179,7 +2233,7 @@ function emptyCard(message) {
 }
 
 function openVehicleDocumentModal(vehicleId, docType = "") {
-  openModal("document", "", { scope: "vehicle" });
+  if (!openModal("document", "", { scope: "vehicle" })) return;
   const vehicleSelect = selectors.modalFields.querySelector('[name="vehicleId"]');
   const typeSelect = selectors.modalFields.querySelector('[name="type"]');
   if (vehicleSelect) vehicleSelect.value = vehicleId;
@@ -2188,7 +2242,7 @@ function openVehicleDocumentModal(vehicleId, docType = "") {
 }
 
 function openDriverDocumentModal(driverId, docType = "") {
-  openModal("document", "", { scope: "driver" });
+  if (!openModal("document", "", { scope: "driver" })) return;
   const driverSelect = selectors.modalFields.querySelector('[name="driverId"]');
   const typeSelect = selectors.modalFields.querySelector('[name="type"]');
   if (driverSelect) driverSelect.value = driverId;
@@ -2226,7 +2280,7 @@ function allowAdminModalClose(event) {
 function openModal(type, id = "", options = {}) {
   // Never replace the form while a request runs, or silently discard an
   // ambiguous Drive/SQL receipt from the preceding form.
-  if (!allowAdminModalClose()) return;
+  if (!allowAdminModalClose()) return false;
   state.editing = { type, id };
   state.pendingDocumentUpload = null; // A new form must not reuse a previous upload receipt.
   state.pendingDriveUploadRequest = null; // An ambiguous upload is confined to its original form.
@@ -2238,9 +2292,12 @@ function openModal(type, id = "", options = {}) {
   const action = type === "admin-password" ? "Definir" : id ? "Editar" : type === "document" ? "Carregar" : "Criar";
   selectors.modalTitle.textContent = `${action} ${title}`;
   selectors.modalFields.innerHTML = modalFields(type, id);
-  selectors.form.querySelector('button[type="submit"]').disabled = false;
+  const submit = selectors.form.querySelector('button[type="submit"]');
+  submit.disabled = false;
+  submit.textContent = "Guardar";
   selectors.modal.showModal();
   if (type === "document") wireSmartDocsUpload();
+  return true;
 }
 
 function modalFields(type, id) {
@@ -2317,7 +2374,7 @@ function modalFields(type, id) {
       ${field("name", "Nome do documento", doc.name)}
       ${selectField("type", "Tipo", documentTypes, doc.type || "Carta de Condução")}
       ${field("expiryDate", "Data de validade (se aplicável)", doc.expiryDate, "date", false, "", false)}
-      ${selectField("driverId", "Motorista associado (privado)", state.drivers.map(driver => [driver.id, driver.name]), selectedDriver)}
+      ${selectField("driverId", "Motorista associado (privado)", [["", "Selecione o motorista"], ...state.drivers.map(driver => [driver.id, driver.name])], selectedDriver)}
     `;
   }
 
@@ -2329,9 +2386,9 @@ function modalFields(type, id) {
     ${field("file", "Ficheiro original", "", "file", true, 'accept=".pdf,.jpg,.jpeg,.png"')}
     <div class="smart-preview span-full" id="smartPreview">Pré-visualização SmartDocs ainda sem ficheiro.</div>
     ${field("name", "Nome do documento", doc.name)}
-    ${selectField("type", "Tipo", vehicleDocumentTypes, doc.type || "DUA")}
+    ${selectField("type", "Tipo", vehicleDocumentTypes, vehicleDocumentCategory(doc.type) || "DUA")}
     ${field("expiryDate", "Data de validade (se aplicável)", doc.expiryDate, "date", false, "", false)}
-    ${selectField("vehicleId", "Veículo associado", state.vehicles.map(vehicle => [vehicle.id, vehicle.plate + " — " + vehicle.brand + " " + vehicle.model]), selectedVehicle)}
+    ${selectField("vehicleId", "Veículo associado", [["", "Selecione a viatura"], ...state.vehicles.map(vehicle => [vehicle.id, vehicle.plate + " — " + vehicle.brand + " " + vehicle.model])], selectedVehicle)}
     ${checkList("viewerDriverIds", "Visualização adicional (apenas documentos sem motorista)", state.drivers, doc.viewerDriverIds || [])}
   `;
 }
@@ -2369,20 +2426,28 @@ function normalizePlate(value) {
   return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+function documentWords(value) {
+  return String(value || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
 function findVehicleFromFilename(fileName) {
-  const normalized = normalizePlate(fileName);
-  return state.vehicles.find(vehicle => {
-    const plate = normalizePlate(vehicle.plate);
-    return plate && normalized.includes(plate);
-  }) || null;
+  const words = " " + documentWords(fileName.replace(/\.(?:pdf|jpe?g|png)$/i, "")) + " ";
+  const matches = state.vehicles.filter(vehicle => {
+    const plate = normalizePlate(vehicle.plate).toLowerCase();
+    // Only the normalized alphanumeric plate enters the pattern.
+    return plate && new RegExp(" " + plate.split("").join(" ?") + " ").test(words);
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function findDriverFromFilename(fileName) {
-  const normalized = normalizeText(fileName);
-  return state.drivers
-    .filter(driver => driver.name)
-    .sort((a, b) => b.name.length - a.name.length)
-    .find(driver => normalized.includes(normalizeText(driver.name))) || null;
+  const words = " " + documentWords(fileName.replace(/\.(?:pdf|jpe?g|png)$/i, "")) + " ";
+  const matches = state.drivers.filter(driver => {
+    const name = documentWords(driver.name);
+    return name && words.includes(" " + name + " ");
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function smartDocumentScope(fileName, type, driver, vehicle) {
@@ -2396,11 +2461,12 @@ function smartDocumentScope(fileName, type, driver, vehicle) {
 
 function analyseFileName(fileName) {
   const text = normalizeText(fileName);
+  const vehicleLicence = state.documentContext === "vehicle" && /\b(?:licenca ?tvde|tvde ?licenca)\b/.test(documentWords(fileName));
   const companyType =
     text.includes("certidao permanente") || text.includes("certidao-permanente") || text.includes("c. permanente") || text.includes("c permanente") ? "Certidão Permanente" :
     text.includes("rnavt") ? "RNAVT" :
     text.includes("seguro empresa") || text.includes("seguro da empresa") ? "Seguro da Empresa" :
-    text.includes("licenca") || text.includes("alvara") ? "Licença / Alvará" :
+    !vehicleLicence && (text.includes("licenca") || text.includes("alvara")) ? "Licença / Alvará" :
     text.includes("fatura") || text.includes("factura") || text.includes("comprovativo") ? "Fatura / Comprovativo" :
     text.includes("fiscal") ? "Documento Fiscal" :
     null;
@@ -2438,7 +2504,8 @@ function applySmartPreview(preview) {
     const input = selectors.modalFields.querySelector(`[name="${name}"]`);
     if (input && value && (input.tagName !== "SELECT" || Array.from(input.options).some(option => option.value === value))) input.value = value;
   };
-  setValue("type", preview.type);
+  const category = state.documentContext === "vehicle" ? vehicleDocumentCategory(preview.type) : preview.type;
+  setValue("type", category);
   setValue("name", preview.name);
   setValue("expiryDate", preview.expiryDate);
   if ((state.documentContext || "company") === "vehicle") setValue("vehicleId", preview.vehicleId);
@@ -2449,7 +2516,7 @@ function applySmartPreview(preview) {
   $("#smartPreview").innerHTML = `
     <strong>S2T SmartDocs — leitura do documento</strong>
     <dl>
-      <dt>Tipo:</dt><dd>${escapeHtml(preview.type === "Seguro" ? "Condições particulares" : preview.type === "IPO" ? "INSP" : preview.type)}</dd>
+      <dt>Tipo:</dt><dd>${escapeHtml(category === "Seguro" ? "Condições particulares" : category === "IPO" ? "INSP" : category)}</dd>
       <dt>Motorista:</dt><dd>${escapeHtml(driverLabel)}</dd>
       <dt>Viatura:</dt><dd>${escapeHtml(vehicleLabel)}</dd>
       <dt>Validade:</dt><dd>${escapeHtml(preview.expiryDate || "não encontrada")}</dd>
@@ -2480,10 +2547,26 @@ let documentAnalysisRun = 0;
 function wireSmartDocsUpload() {
   selectors.modalFields.querySelector('[name="expiryDate"]')?.addEventListener("input", updateSmartValidityStatus);
   const fileInput = selectors.modalFields.querySelector('input[name="file"]');
+  const scope = state.documentContext || "company";
+  const owner = scope === "company" ? null : selectors.modalFields.querySelector(`[name="${scope}Id"]`);
+  const metadataFields = ["name", "type", "expiryDate"]
+    .map(name => selectors.modalFields.querySelector(`[name="${name}"]`)).filter(Boolean);
+  let metadataBeforeFile = [];
+  let suggestedOwner = "";
+  owner?.addEventListener("change", () => { suggestedOwner = ""; });
   fileInput?.addEventListener("change", async () => {
     const run = ++documentAnalysisRun;
+    if (suggestedOwner && owner?.value === suggestedOwner) owner.value = "";
+    suggestedOwner = "";
+    for (const [field, value] of metadataBeforeFile) field.value = value;
+    metadataBeforeFile = [];
     const file = fileInput.files[0];
-    if (!file) { selectors.form.querySelector('button[type="submit"]').disabled = false; return; }
+    if (!file) {
+      state.smartPreview = null;
+      $("#smartPreview").textContent = "Pré-visualização SmartDocs ainda sem ficheiro.";
+      selectors.form.querySelector('button[type="submit"]').disabled = false;
+      return;
+    }
     try { validateDocumentFile(file); }
     catch (error) {
       state.smartPreview = null;
@@ -2491,7 +2574,7 @@ function wireSmartDocsUpload() {
       selectors.form.querySelector('button[type="submit"]').disabled = true;
       return;
     }
-    const scope = state.documentContext || "company";
+    metadataBeforeFile = metadataFields.map(field => [field, field.value]);
     const preview = analyseFileName(file.name);
     // Keep the vehicle/driver deliberately selected by the administrator.
     preview.vehicleId = selectors.modalFields.querySelector('[name="vehicleId"]')?.value || preview.vehicleId;
@@ -2522,6 +2605,9 @@ function wireSmartDocsUpload() {
       const edited = fields.filter(field => field.value !== initial.get(field)).map(field => [field, field.value]);
       applySmartPreview(preview);
       for (const [field, value] of edited) field.value = value;
+      if (owner && !initial.get(owner) && !edited.some(([field]) => field === owner)) {
+        suggestedOwner = owner.value;
+      }
       updateSmartValidityStatus();
     } catch (error) {
       if (!active()) return;
@@ -2541,6 +2627,7 @@ async function submitModal(event) {
   // Lock synchronously: disabling a button alone cannot prevent overlapping
   // form submit events (e.g. repeated Enter presses during an async upload).
   if (state.modalSaveInFlight) return;
+  const generation = state.sessionGeneration;
   state.modalSaveInFlight = true;
   let saved = false;
   let submitButton = null;
@@ -2560,20 +2647,24 @@ async function submitModal(event) {
     if (type === "admin-password") await saveAdminPassword(id, values.password, values.passwordConfirm);
     // Only report a save failure when the write itself failed. A refresh
     // error after a successful save must never encourage a duplicate upload.
+    if (generation !== state.sessionGeneration) return;
     saved = true;
     selectors.modal.close();
     await loadBackendData();
-    renderApp();
+    if (generation === state.sessionGeneration) renderApp();
   } catch (error) {
+    if (generation !== state.sessionGeneration) return;
     console.error(error);
     showToast(saved
       ? "Alterações guardadas, mas não foi possível atualizar a lista. Atualize a página para ver os dados."
       : (error?.message || "Não foi possível guardar."));
   } finally {
-    state.modalSaveInFlight = false;
-    if (submitButton) {
-      submitButton.disabled = false;
-      submitButton.textContent = "Guardar";
+    if (generation === state.sessionGeneration) {
+      state.modalSaveInFlight = false;
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = "Guardar";
+      }
     }
   }
 }
@@ -2620,7 +2711,7 @@ async function saveVehicle(values, driverIds, id) {
   if (deleteError) throw deleteError;
   if (driverIds.length) {
     const { error: assignmentError } = await supabaseClient.from("vehicle_assignments").insert(
-      driverIds.map(driverId => ({ vehicle_id: vehicleId, driver_id: driverId, active_from: new Date().toISOString().slice(0, 10), active_until: null }))
+      driverIds.map(driverId => ({ vehicle_id: vehicleId, driver_id: driverId, active_from: localDay(Date.now()), active_until: null }))
     );
     if (assignmentError) throw assignmentError;
   }
@@ -2640,8 +2731,12 @@ function driveDriverFolderName(driver, driverId) {
   return `${cleanName} [${driverId}]`;
 }
 
-function matchesPendingDocumentUpload(pending, file, context, vehicleId, driverId, editingId, folderName) {
-  return Boolean(pending && pending.file === file &&
+function matchesPendingDocumentUpload(pending, file, context, vehicleId, driverId, editingId, folderName, contentHash) {
+  if (!pending) return false;
+  const sameFile = contentHash === undefined ? pending.file === file :
+    pending.contentHash === contentHash && pending.file.name === file.name &&
+    pending.file.type === file.type && pending.file.size === file.size;
+  return Boolean(sameFile &&
     pending.context === context &&
     pending.vehicleId === vehicleId &&
     pending.driverId === driverId &&
@@ -2649,11 +2744,24 @@ function matchesPendingDocumentUpload(pending, file, context, vehicleId, driverI
     pending.folderName === folderName);
 }
 
+async function documentContentHash(base64) {
+  // Fingerprint the exact encoded payload sent to Drive, including on the first attempt.
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(base64));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function saveDocument(values, viewerDriverIds, id) {
   const file = selectors.modalFields.querySelector('[name="file"]')?.files?.[0];
+  const generation = state.sessionGeneration;
+  const checkSession = () => {
+    if (generation !== state.sessionGeneration) throw new Error("A sessão mudou durante a gravação do documento.");
+  };
   const existing = state.documents.find(item => item.id === id);
   const context = state.documentContext || "company";
 
+  if (!file && (state.pendingDriveUploadRequest || state.pendingDocumentUpload)) {
+    throw new Error("Existe um carregamento anterior por confirmar. A edição sem ficheiro está bloqueada enquanto essa tentativa estiver pendente.");
+  }
   validateDocumentFile(file);
   const finalVehicleId = context === "vehicle"
     ? (values.vehicleId || null)
@@ -2691,15 +2799,28 @@ async function saveDocument(values, viewerDriverIds, id) {
         ? driveDriverFolderName(state.drivers.find(driver => driver.id === finalDriverId), finalDriverId)
         : "";
 
-    const reusingUpload = matchesPendingDocumentUpload(
-      previousAttempt, file, context, finalVehicleId, finalDriverId, id, folderName
+    const previousRequest = state.pendingDriveUploadRequest;
+    const pending = previousRequest || previousAttempt;
+    const matches = hash => matchesPendingDocumentUpload(
+      pending, file, context, finalVehicleId, finalDriverId, id, folderName, hash
     );
+    // A confirmed upload of the very same File needs no further disk read.
+    const reuseConfirmedFile = !previousRequest && matches();
+    const base64 = reuseConfirmedFile ? null : await fileToBase64(file);
+    const contentHash = reuseConfirmedFile ? pending.contentHash : await documentContentHash(base64);
+    checkSession();
+    const sameUpload = matches(contentHash);
+    if (previousRequest?.uploadAttempted && !sameUpload) {
+      throw new Error("Confirme primeiro o carregamento anterior com o mesmo ficheiro e destino.");
+    }
+    const reusingUpload = !previousRequest && sameUpload;
     // A previous insert might have committed despite a lost SQL response.
     // Reconcile that earlier Drive file BEFORE changing the upload/destination;
     // otherwise a new file may be inserted as a second document.
     if (!reusingUpload && previousAttempt?.insertAttempted && !previousAttempt.savedDocumentId) {
       const { data: recovered, error: recoveryError } = await supabaseClient.from("documents")
         .select("id").eq("drive_file_id", previousAttempt.driveData.fileId).maybeSingle();
+      checkSession();
       if (recoveryError) {
         throw new Error("Não foi possível confirmar se o documento anterior já foi guardado. Tente novamente.");
       }
@@ -2712,16 +2833,8 @@ async function saveDocument(values, viewerDriverIds, id) {
       // The Drive operation ID is created BEFORE the HTTP call. If its
       // response is lost, the next click can only look up this operation,
       // never start a second upload with a new ID.
-      const previousRequest = state.pendingDriveUploadRequest;
-      const sameRequest = matchesPendingDocumentUpload(
-        previousRequest, file, context, finalVehicleId, finalDriverId, id, folderName
-      );
-      if (previousRequest?.uploadAttempted && !sameRequest) {
-        throw new Error("Confirme primeiro o carregamento anterior com o mesmo ficheiro e destino.");
-      }
-      const base64 = await fileToBase64(file);
-      const uploadRequest = sameRequest ? previousRequest : {
-        editingId: id, file, context,
+      const uploadRequest = sameUpload ? previousRequest : {
+        editingId: id, file, contentHash, context,
         vehicleId: finalVehicleId, driverId: finalDriverId, folderName,
         uploadId: crypto.randomUUID(), uploadAttempted: false
       };
@@ -2740,6 +2853,7 @@ async function saveDocument(values, viewerDriverIds, id) {
           recoverOnly
         }
       });
+      checkSession();
       if (error) {
         throw new Error(recoverOnly
           ? "Não foi possível confirmar o carregamento anterior. Contacte o administrador."
@@ -2749,7 +2863,7 @@ async function saveDocument(values, viewerDriverIds, id) {
       driveData = data;
       state.pendingDriveUploadRequest = null;
       state.pendingDocumentUpload = {
-        editingId: id, file, context,
+        editingId: id, file, contentHash, context,
         vehicleId: finalVehicleId, driverId: finalDriverId, folderName,
         driveData, savedDocumentId: previousAttempt?.savedDocumentId || null
       };
@@ -2785,6 +2899,7 @@ async function saveDocument(values, viewerDriverIds, id) {
   if (!targetDocumentId && pendingSave?.insertAttempted && pendingSave.driveData?.fileId === driveData.fileId) {
     const { data: recovered, error: recoveryError } = await supabaseClient.from("documents")
       .select("id").eq("drive_file_id", driveData.fileId).maybeSingle();
+    checkSession();
     if (recoveryError) {
       throw new Error("Não foi possível confirmar se o documento já foi guardado. Tente novamente.");
     }
@@ -2799,6 +2914,7 @@ async function saveDocument(values, viewerDriverIds, id) {
     : supabaseClient.from("documents").insert(payload).select().single();
 
   const { data: saved, error } = await query;
+  checkSession();
   if (error) throw error;
 
   const documentId = targetDocumentId || saved.id;
@@ -2808,6 +2924,7 @@ async function saveDocument(values, viewerDriverIds, id) {
   // Update only changed grants. Never clear all permissions before inserting replacements.
   const { data: currentViewerRows, error: viewerReadError } = await supabaseClient
     .from("document_viewers").select("driver_id,can_view").eq("document_id", documentId);
+  checkSession();
   if (viewerReadError) throw viewerReadError;
 
   const requestedViewers = new Set(context === "driver" ? [] : viewerDriverIds);
@@ -2819,6 +2936,7 @@ async function saveDocument(values, viewerDriverIds, id) {
   if (toRevoke.length) {
     const { error: viewerDeleteError } = await supabaseClient.from("document_viewers")
       .delete().eq("document_id", documentId).in("driver_id", toRevoke);
+    checkSession();
     if (viewerDeleteError) throw viewerDeleteError;
   }
   if (toGrant.length) {
@@ -2826,6 +2944,7 @@ async function saveDocument(values, viewerDriverIds, id) {
       toGrant.map(driverId => ({ document_id: documentId, driver_id: driverId, can_view: true })),
       { onConflict: "document_id,driver_id" }
     );
+    checkSession();
     if (viewerError) throw viewerError;
   }
 
@@ -2849,17 +2968,46 @@ function fileToBase64(file) {
   });
 }
 
+function resetDocumentSession() {
+  state.sessionGeneration = (state.sessionGeneration ?? 0) + 1;
+  state.pendingDriveUploadRequest = null;
+  state.pendingDocumentUpload = null;
+  state.smartPreview = null;
+  state.modalSaveInFlight = false;
+  if (state.editing) {
+    selectors.modal.close();
+    selectors.modalFields.replaceChildren();
+    state.editing = null;
+  }
+  closeDocumentPreview?.();
+  document.querySelector("#documentViewerModal")?.close();
+  documentBlobCache.clear();
+  documentBlobCache = new Map();
+}
+
 async function fetchDocumentBlob(documentId) {
   const doc = visibleDocuments().find(item => item.id === documentId);
   if (!doc) throw new Error("Documento não encontrado ou sem autorização.");
-  const cacheAllowed = currentUser().role === "admin";
-  const cached = cacheAllowed ? documentBlobCache.get(documentId) : null;
-  if (cached) return { doc, data: cached };
+  const user = currentUser();
+  const sessionCache = documentBlobCache;
+  const cacheAllowed = user.role === "admin";
+  const checkAccess = () => {
+    const current = currentUser();
+    if (sessionCache !== documentBlobCache || !current || current.id !== user.id || current.role !== user.role) {
+      throw new Error("A sessão mudou. Volte a abrir o documento.");
+    }
+    if (!visibleDocuments().some(item => item.id === documentId)) throw new Error("Documento sem autorização.");
+  };
 
   const { data: sessionData, error: sessionError } = await supabaseClient.auth.getSession();
   if (sessionError) throw sessionError;
   const token = sessionData?.session?.access_token;
-  if (!token) throw new Error("Sessão terminada. Entre novamente para abrir o documento.");
+  if (!token || sessionData.session.user?.id !== user.id) {
+    throw new Error("Sessão terminada. Entre novamente para abrir o documento.");
+  }
+  checkAccess();
+  const cached = cacheAllowed ? sessionCache.get(documentId) : null;
+  if (cached) return { doc, data: cached };
   // Read raw bytes: functions.invoke treats image/jpeg and image/png as text.
   const response = await fetch(`${SUPABASE_URL}/functions/v1/document-access`, {
     method: "POST",
@@ -2873,7 +3021,8 @@ async function fetchDocumentBlob(documentId) {
   }
   const data = await response.blob();
   if (!data.size) throw new Error("O ficheiro recebido está vazio.");
-  if (cacheAllowed) documentBlobCache.set(documentId, data);
+  checkAccess();
+  if (cacheAllowed) sessionCache.set(documentId, data);
   return { doc, data };
 }
 
@@ -2969,7 +3118,11 @@ async function openDocument(documentId) {
 
 async function downloadDocument(documentId) {
   if (currentUser().role !== "admin") throw new Error("Apenas o administrador pode descarregar documentos.");
+  const sessionCache = documentBlobCache;
   const { doc, data } = await fetchDocumentBlob(documentId);
+  if (sessionCache !== documentBlobCache || currentUser()?.role !== "admin") {
+    throw new Error("A sessão mudou. Volte a abrir o documento.");
+  }
   const url = URL.createObjectURL(data);
   const link = document.createElement("a");
 
@@ -3235,38 +3388,19 @@ function bindPortalEvents() {
     }
   });
 
-  supabaseClient.auth.onAuthStateChange((event) => {
-    if (event === "SIGNED_OUT") {
-      closeDocumentPreview?.();
-      document.querySelector("#documentViewerModal")?.close();
-      documentBlobCache.clear();
-      state.sessionUserId = null;
-      nativeShiftPortal.clear();
-      tripConferencePortal.clear();
-  state.nativeShiftAvailable=false;
-  state.profile = null;
-  state.boltOnlineRead = null;
-  state.shiftMileage = null;
-  state.shiftRegister = null;
-  state.shiftRegisterDay = null;
-  state.shiftRegisterFilter = null;
-  state.uberRideHistory = null;
-  state.uberRideDay = null;
-  state.uberRideFilter = null;
-  state.boltRideHistory = null;
-  state.boltRideDay = null;
-  state.boltRideFilter = null;
-  state.boltConfigCheck = null;
-  state.boltConfigSuffix = "";
-  state.cartrackIgnitionHistory = null;
-  state.cartrackIgnitionPlate = "";
-  state.cartrackIgnitionDay = "";
-      selectors.appShell.classList.add("hidden");
-      selectors.loginScreen.classList.remove("hidden");
+  supabaseClient.auth.onAuthStateChange((event, session) => {
+    const portalUserId = state.openingSessionUserId || state.sessionUserId;
+    const switched = event === "SIGNED_IN" && portalUserId && session?.user?.id !== portalUserId;
+    if (switched || event === "SIGNED_OUT") {
+      clearPortalSession();
+      // Normal startup validates the new profile. QR access requires its own driver login.
+      if (switched && !isVehicleQrMode()) window.location.reload();
     }
   });
 
+  const generation = state.sessionGeneration;
   supabaseClient.auth.getSession().then(async ({ data }) => {
+    if (generation !== state.sessionGeneration) return;
     if (isVehicleQrMode()) {
       if (data.session?.user) await supabaseClient.auth.signOut({ scope: "local" });
       selectors.loginOptions.innerHTML = '<div class="smartdocs-box"><strong>Acesso de motorista</strong><p>Entre com a conta do motorista autorizado para esta viatura.</p></div>';

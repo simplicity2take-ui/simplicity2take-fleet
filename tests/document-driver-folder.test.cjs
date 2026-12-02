@@ -50,7 +50,7 @@ function harness(portalPath) {
   const env = {
     state, supabaseClient, documentBlobCache: new Map(), showToast() {},
     // New uploads create a stable operation ID before contacting Drive.
-    crypto: { randomUUID: () => '00000000-0000-4000-8000-000000000001' },
+    TextEncoder, crypto: { subtle: require('node:crypto').webcrypto.subtle, randomUUID: () => '00000000-0000-4000-8000-000000000001' },
     validateDocumentFile() {}, fileToBase64: async () => 'JVBERi0=',
     selectors: { modalFields: { querySelector: () => ({ files: [file] }) } }
   };

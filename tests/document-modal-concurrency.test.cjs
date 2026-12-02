@@ -65,7 +65,7 @@ function modalHarness(portal, options = {}) {
   };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
-  const guardStart = source.indexOf('function hasUnresolvedDocumentSave(');
+  const guardStart = source.indexOf('function openVehicleDocumentModal(');
   const guardEnd = source.indexOf('function modalFields(', guardStart);
   assert(guardStart >= 0 && guardEnd > guardStart);
   vm.runInContext(source.slice(guardStart, guardEnd), context);
@@ -77,6 +77,20 @@ function modalHarness(portal, options = {}) {
 }
 
 for (const portal of ['app.js', 'teste/app.js']) {
+  test(portal + ': a late save leaves the next session and its submit lock alone', async () => {
+    const h = modalHarness(portal, {block: true});
+    const save = h.submit();
+    h.state.sessionGeneration = 1;
+    h.state.modalSaveInFlight = true;
+    h.unblock();
+    await save;
+    assert.equal(h.events.closes, 0);
+    assert.equal(h.events.loads, 0);
+    assert.equal(h.events.toasts.length, 0);
+    assert.equal(h.state.modalSaveInFlight, true);
+    assert.equal(h.button.disabled, true);
+  });
+
   test(portal + ': overlapping submit events share one document write', async () => {
     const h = modalHarness(portal, { block: true });
     const first = h.submit();
@@ -131,6 +145,36 @@ for (const portal of ['app.js', 'teste/app.js']) {
     assert.equal(h.events.opens, 1);
     assert.equal(h.state.editing.type, 'vehicle');
     assert.equal(h.context.allowAdminModalClose(), true);
+  });
+
+  test(portal + ': document shortcuts preserve the active form when a switch is blocked', () => {
+    const h = modalHarness(portal);
+    const fields = Object.fromEntries(['vehicleId', 'driverId', 'type'].map(name =>
+      ['[name="' + name + '"]', {value: 'original-' + name}]));
+    h.context.selectors.modalFields.querySelector = selector => fields[selector];
+    const preview = {scope: 'vehicle', vehicleId: 'original-vehicleId'};
+    h.state.smartPreview = preview;
+    const receipt = {uploadAttempted: true};
+    h.state.pendingDriveUploadRequest = receipt;
+    for (const saving of [true, false]) {
+      h.state.modalSaveInFlight = saving;
+      h.context.openVehicleDocumentModal('another-vehicle', 'DUA');
+      h.context.openDriverDocumentModal('another-driver', 'Contrato');
+      assert.deepEqual(Object.values(fields).map(field => field.value),
+        ['original-vehicleId', 'original-driverId', 'original-type']);
+      assert.strictEqual(h.state.smartPreview, preview);
+      assert.strictEqual(h.state.pendingDriveUploadRequest, receipt);
+      assert.equal(h.events.opens, 0);
+    }
+    assert.equal(h.events.confirms.length, 2);
+    h.state.pendingDriveUploadRequest = null;
+    h.state.documents = [];
+    h.context.wireSmartDocsUpload = () => {};
+    h.context.openDriverDocumentModal('another-driver', 'Contrato');
+    assert.equal(h.events.opens, 1);
+    assert.equal(fields['[name="driverId"]'].value, 'another-driver');
+    assert.equal(fields['[name="type"]'].value, 'Contrato');
+    assert.equal(h.state.smartPreview.driverId, 'another-driver');
   });
 
   test(portal + ': losing an uncertain Drive upload requires explicit confirmation', () => {

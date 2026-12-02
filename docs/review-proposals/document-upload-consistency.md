@@ -71,3 +71,33 @@ Não se criaram tabelas, migrações ou permissões adicionais. Os testes simula
 
 ## Restrições
 Este documento é apenas uma proposta de revisão. Não contém migrações executáveis, não altera RLS, não elimina ficheiros e não autoriza publicação. A implementação requer revisão das tabelas reais e aprovação explícita antes de qualquer mudança em produção.
+
+Nos dois portais, o formulário de documentos de viaturas e motoristas exige um destino. Um ficheiro pode sugerir a associação quando o nome identifica uma única viatura ou um único motorista no diretório. Nomes iguais, matrículas repetidas ou duas correspondências no mesmo ficheiro deixam a seleção manual. Ao trocar de ficheiro, o formulário recalcula o destino sugerido e mantém uma escolha feita pelo administrador ou pela ficha de origem. O teste `tests/document-owner-suggestion.test.cjs` usa ficheiros fictícios e leitura simulada.
+
+O SmartDocs procura a matrícula ou o nome completo entre separadores do nome do ficheiro. Por exemplo, `DUA_AA-00-AA.pdf` pode sugerir a viatura AA-00-AA, mas `DUA_XAA00AA9.pdf` mantém o destino por selecionar. A mesma regra distingue «João Silva» de «João Silvano». Espaços, hífenes e sublinhados podem separar as palavras do nome.
+
+Se a gravação estiver em curso ou o administrador decidir continuar no formulário atual, os atalhos da ficha da viatura e do motorista preservam o titular, o tipo, a pré-visualização e a referência de recuperação do carregamento. Os testes em `tests/document-modal-concurrency.test.cjs` verificam ambos os atalhos nos dois portais.
+
+Na área de viaturas, um ficheiro como `Licença_TVDE_AA-00-AA.pdf` pode sugerir a categoria «Licença TVDE» e a matrícula correspondente quando a leitura do conteúdo não identifica o tipo. Na área da empresa, o mesmo nome sugere «Licença / Alvará» e não associa uma viatura.
+
+### Retirar o ficheiro de substituição
+
+Se o administrador selecionar outro ficheiro e depois o retirar, o formulário repõe o nome, o tipo e a validade que estavam preenchidos antes da escolha. Isto inclui edições manuais feitas antes de selecionar o ficheiro. Uma leitura que termine depois de o ficheiro ter sido retirado já não pode substituir estes valores.
+
+Se já tiver havido uma tentativa de gravação e faltar confirmar o carregamento ou concluir a atualização dos dados ou dos visualizadores, retirar o ficheiro não permite gravar sobre a referência anterior. O formulário conserva a informação de recuperação e continua a pedir confirmação para abandonar a tentativa. Os testes `document-replacement.test.cjs` e `document-upload-retry.test.cjs` cobrem os dois portais com ficheiros e serviços simulados.
+
+### Voltar a escolher o mesmo ficheiro
+
+No mesmo formulário, o administrador pode voltar a selecionar o ficheiro original e premir «Guardar». O portal compara o nome, o formato, o tamanho, o destino e uma impressão SHA-256 do conteúdo codificado que enviou na primeira tentativa. Esta impressão fica em memória durante a recuperação. Após uma resposta perdida do Drive, o portal consulta o identificador da operação pendente. Se apenas faltar gravar os dados ou os visualizadores, reutiliza o ficheiro já confirmado.
+
+Dois ficheiros com o mesmo nome e tamanho podem ter conteúdos diferentes. Se a resposta do Drive ainda estiver por confirmar, a escolha de um conteúdo diferente mantém o pedido pendente. Mesmo que exista um carregamento confirmado mais antigo no formulário, o administrador tem de resolver a tentativa mais recente primeiro.
+
+### Fim de sessão durante uma gravação
+
+O Fleet fecha o formulário e descarta as referências temporárias do carregamento e a pré-visualização quando termina a sessão ou muda de conta. Cada gravação fica associada à sessão em que começou. Ao receber uma resposta tardia, o portal interrompe os passos seguintes, incluindo a associação do ficheiro ao documento e a atualização dos visualizadores. Uma atualização da lista iniciada na sessão anterior também é descartada.
+
+Um pedido que já tenha chegado ao Drive ou à base de dados pode ter produzido efeito antes da saída. Nesse caso, o administrador deve confirmar o resultado antes de repetir a operação. A recuperação em memória só está disponível enquanto a sessão original estiver aberta.
+
+Se outra aba do navegador mudar de conta, o Fleet fecha as fichas abertas, retira o QR apresentado e limpa os dados da sessão anterior. No portal normal, a página volta a carregar e valida o perfil da nova conta antes de apresentar a área privada. No acesso por QR, regressa ao início de sessão do motorista. Uma notificação de início de sessão repetida para a conta atual conserva o formulário aberto. Se a sessão terminar durante a consulta do perfil ou o carregamento inicial, a resposta anterior não deve reabrir o portal.
+
+O teste de navegador `tests/account-switch-browser.cjs` usa perfis fictícios e interceta todos os pedidos. Verifica a troca de administrador para motorista no portal principal com a ficha de documento aberta e a troca entre dois motoristas no portal de teste.

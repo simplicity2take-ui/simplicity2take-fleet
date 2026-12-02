@@ -2410,20 +2410,26 @@ function normalizePlate(value) {
   return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+function documentWords(value) {
+  return String(value || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
 function findVehicleFromFilename(fileName) {
-  const normalized = normalizePlate(fileName);
+  const words = " " + documentWords(fileName.replace(/\.(?:pdf|jpe?g|png)$/i, "")) + " ";
   const matches = state.vehicles.filter(vehicle => {
-    const plate = normalizePlate(vehicle.plate);
-    return plate && normalized.includes(plate);
+    const plate = normalizePlate(vehicle.plate).toLowerCase();
+    // Only the normalized alphanumeric plate enters the pattern.
+    return plate && new RegExp(" " + plate.split("").join(" ?") + " ").test(words);
   });
   return matches.length === 1 ? matches[0] : null;
 }
 
 function findDriverFromFilename(fileName) {
-  const normalized = normalizeText(fileName);
+  const words = " " + documentWords(fileName.replace(/\.(?:pdf|jpe?g|png)$/i, "")) + " ";
   const matches = state.drivers.filter(driver => {
-    const name = normalizeText(driver.name || "");
-    return name && normalized.includes(name);
+    const name = documentWords(driver.name);
+    return name && words.includes(" " + name + " ");
   });
   return matches.length === 1 ? matches[0] : null;
 }

@@ -20,7 +20,7 @@ for (const file of ['app.js','teste/app.js']) {
         form:{querySelector:()=>({})}},window:{FleetDocumentReader:{read:async()=>({})}},
         $:()=>({}), updateSmartValidityStatus(){}, checkList:()=>'', field:()=>'', escapeHtml:String,
         applySmartPreview(p){if(p[ownerField]) owner.value=p[ownerField];}});
-      for(const name of ['normalizeText','normalizePlate','findVehicleFromFilename','findDriverFromFilename','smartDocumentScope','smartDateFromFilename','analyseFileName','wireSmartDocsUpload','validateDocumentFile','modalFields','selectField']) {
+      for(const name of ['normalizeText','normalizePlate','documentWords','findVehicleFromFilename','findDriverFromFilename','smartDocumentScope','smartDateFromFilename','analyseFileName','wireSmartDocsUpload','validateDocumentFile','modalFields','selectField']) {
         const start=source.indexOf('function '+name+'(');
         vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),ctx);
       }
@@ -41,6 +41,20 @@ for (const file of ['app.js','teste/app.js']) {
       assert.equal(owner.value,'b');
       await choose(names.join(' '));
       assert.equal(owner.value,'');
+      const partialNames = scope==='vehicle'
+        ? ['DUA XAA00AA9','DUA XAA-00-AA','DUA AA00AA9']
+        : ['Contrato Joao Silvano','Contrato XJoao Silva','Contrato Joao Silva2'];
+      for (const filename of partialNames) {
+        await choose(filename);
+        assert.equal(owner.value,'',filename);
+      }
+      const separatedNames = scope==='vehicle'
+        ? ['DUA_aa-00-aa_2026','DUA (AA 00 AA)']
+        : ['Contrato_João-Silva_2026','Contrato (JOÃO.SILVA)'];
+      for (const filename of separatedNames) {
+        await choose(filename);
+        assert.equal(owner.value,'a',filename);
+      }
       const roster=scope==='vehicle'?vehicles:drivers;
       roster.reverse();
       await choose(names.join(' '));

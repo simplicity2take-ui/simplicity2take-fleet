@@ -104,7 +104,7 @@ for (const file of ['app.js', 'teste/app.js']) {
       set value(value){this.selected=options.some(option=>option.value===value)?value:'';},
       get value(){return this.selected;}};
     ctx.selectors={modalFields:{querySelector:selector=>selector==='[name="type"]'?select:null}};
-    ctx.openModal=()=>{};
+    ctx.openModal=()=>true;
     ctx.$=()=>({});
     for (const [legacy,category] of [['Seguro','Condições Particulares'],['IPO','Inspeção (INSP)']]) {
       state.documents=[{id:'current',type:category,vehicleId:vehicle.id}];

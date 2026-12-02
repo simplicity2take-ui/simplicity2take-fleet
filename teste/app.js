@@ -2196,7 +2196,7 @@ function emptyCard(message) {
 }
 
 function openVehicleDocumentModal(vehicleId, docType = "") {
-  openModal("document", "", { scope: "vehicle" });
+  if (!openModal("document", "", { scope: "vehicle" })) return;
   const vehicleSelect = selectors.modalFields.querySelector('[name="vehicleId"]');
   const typeSelect = selectors.modalFields.querySelector('[name="type"]');
   if (vehicleSelect) vehicleSelect.value = vehicleId;
@@ -2205,7 +2205,7 @@ function openVehicleDocumentModal(vehicleId, docType = "") {
 }
 
 function openDriverDocumentModal(driverId, docType = "") {
-  openModal("document", "", { scope: "driver" });
+  if (!openModal("document", "", { scope: "driver" })) return;
   const driverSelect = selectors.modalFields.querySelector('[name="driverId"]');
   const typeSelect = selectors.modalFields.querySelector('[name="type"]');
   if (driverSelect) driverSelect.value = driverId;
@@ -2243,7 +2243,7 @@ function allowAdminModalClose(event) {
 function openModal(type, id = "", options = {}) {
   // Never replace the form while a request runs, or silently discard an
   // ambiguous Drive/SQL receipt from the preceding form.
-  if (!allowAdminModalClose()) return;
+  if (!allowAdminModalClose()) return false;
   state.editing = { type, id };
   state.pendingDocumentUpload = null; // A new form must not reuse a previous upload receipt.
   state.pendingDriveUploadRequest = null; // An ambiguous upload is confined to its original form.
@@ -2258,6 +2258,7 @@ function openModal(type, id = "", options = {}) {
   selectors.form.querySelector('button[type="submit"]').disabled = false;
   selectors.modal.showModal();
   if (type === "document") wireSmartDocsUpload();
+  return true;
 }
 
 function modalFields(type, id) {

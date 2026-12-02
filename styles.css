@@ -35,6 +35,10 @@ button {
   cursor: pointer;
 }
 
+#manualOdometerDialog button[hidden] {
+  display: none;
+}
+
 .hidden {
   display: none !important;
 }

@@ -15,7 +15,15 @@
     return observation != null && kilometres(observation.odometer) !== km ? null : km;
   }
 
+  function currentEventTime(row, timestamp) {
+    // Older rows can predate storage of the original CarTrack response.
+    if (row.raw?.status == null) return row.event_ts;
+    const sourceTime = timestamp(row.raw.status.event_ts);
+    return sourceTime !== null && sourceTime === timestamp(row.event_ts) ? row.event_ts : null;
+  }
+
   const api = {
+    currentEventTime,
     current: row => verified(row, row.raw?.status, row.raw?.vehicle),
     snapshot: row => verified(row, row.raw)
   };

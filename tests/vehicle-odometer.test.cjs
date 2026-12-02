@@ -49,7 +49,7 @@ test('loaded CarTrack readings distinguish a real zero, an import default and co
   const now = Date.parse('2026-07-15T12:00:00Z');
   const observed = '2026-07-15T11:55:00Z';
   const vehicle = {plate:'AA-00-AA'};
-  const current = {registration:'AA00AA',vehicle_id:42,odometer_km:0,event_ts:observed,raw:{status:{odometer:' '}}};
+  const current = {registration:'AA00AA',vehicle_id:42,odometer_km:0,event_ts:observed,raw:{status:{odometer:' ',event_ts:observed}}};
   const snapshot = {registration:'aa-00-aa',vehicle_id:'42',odometer_km:110,observed_at:observed,raw:{event_ts:observed,odometer:110}};
   const tables = {cartrack_vehicles:[current],cartrack_vehicle_snapshots:[]};
   const client = {from(table) {
@@ -71,7 +71,13 @@ test('loaded CarTrack readings distinguish a real zero, an import default and co
   current.raw.status.odometer='0';
   current.odometer_km='0';
   assert.match(await display(),/^0 km/);
-  const sourceStatus = {registration:'AA-00-AA',vehicle_id:'42',odometer:'0'};
+  for (const rawTime of [null, undefined, 'invalid', '2026-07-15T11:55:00', '2026-07-15T09:55:00Z']) {
+    current.raw.status.event_ts=rawTime;
+    assert.match(await display(),/Data da leitura CarTrack por confirmar/);
+  }
+  current.raw.status.event_ts='2026-07-15T12:55:00+01:00';
+  assert.match(await display(),/^0 km/);
+  const sourceStatus = {event_ts:observed,registration:'AA-00-AA',vehicle_id:'42',odometer:'0'};
   current.raw.vehicle = {vehicle_id:42,registration:' aa00aa '};
   for (const change of [{vehicle_id:43},{registration:'BB00BB'}]) {
     current.raw.status = {...sourceStatus,...change};
@@ -113,4 +119,14 @@ test('loaded CarTrack readings distinguish a real zero, an import default and co
   tables.cartrack_vehicle_snapshots=[{...snapshot,odometer_km:120.5,raw:{event_ts:earlier,odometer:'120.5'},observed_at:earlier}];
   current.event_ts='2026-07-15 11:55:00+00';
   assert.doesNotMatch(await display(),/antiga/);
+  const pilot = fs.readFileSync(require.resolve('../teste/app.js'), 'utf8');
+  vm.runInContext(pilot.slice(pilot.indexOf('async function loadBackendData('),pilot.indexOf('function assignmentIsActive(')),c);
+  current.raw={status:{odometer:'120.5', event_ts:earlier}};
+  current.last_synced_at=observed;
+  await c.loadBackendData();
+  assert.equal(c.state.cartrackVehicles[0].eventTs,null);
+  assert.equal(c.state.cartrackVehicles[0].lastSyncedAt,observed);
+  current.raw.status.event_ts=observed;
+  await c.loadBackendData();
+  assert.equal(c.state.cartrackVehicles[0].eventTs,current.event_ts);
 });

@@ -315,7 +315,7 @@ async function loadBackendData() {
     speedKmh: row.speed_kmh,
     ignition: row.ignition,
     idling: row.idling,
-    eventTs: row.event_ts,
+    eventTs: CartrackOdometer.currentEventTime(row, ShiftMileage.timestamp),
     lastSyncedAt: row.last_synced_at
   }));
   state.cartrackSnapshots = (cartrackSnapshotsResult.data || []).map(row => ({

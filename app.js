@@ -311,7 +311,7 @@ async function loadBackendData() {
   state.cartrackVehicles = (cartrackVehiclesResult.data || []).map(row => ({
     registration: row.registration,
     vehicleId: row.vehicle_id,
-    odometerKm: recordedOdometer(row.odometer_km, row.raw?.status),
+    odometerKm: currentCartrackOdometer(row),
     speedKmh: row.speed_kmh,
     ignition: row.ignition,
     idling: row.idling,
@@ -1039,6 +1039,14 @@ function vehicleOdometer(vehicle) {
     }
   }
   return current;
+}
+
+function currentCartrackOdometer(row) {
+  const sources = [row, row.raw?.vehicle, row.raw?.status];
+  const ids = sources.map(source => String(source?.vehicle_id ?? "").trim()).filter(Boolean);
+  const plates = sources.map(source => normalizePlateSearch(source?.registration)).filter(Boolean);
+  if (new Set(ids).size > 1 || new Set(plates).size > 1) return null;
+  return recordedOdometer(row.odometer_km, row.raw?.status);
 }
 
 function recordedOdometer(stored, source) {

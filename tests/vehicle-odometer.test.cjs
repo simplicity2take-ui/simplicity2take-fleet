@@ -71,6 +71,17 @@ test('loaded CarTrack readings distinguish a real zero, an import default and co
   current.raw.status.odometer='0';
   current.odometer_km='0';
   assert.match(await display(),/^0 km/);
+  const sourceStatus = {registration:'AA-00-AA',vehicle_id:'42',odometer:'0'};
+  current.raw.vehicle = {vehicle_id:42,registration:' aa00aa '};
+  for (const change of [{vehicle_id:43},{registration:'BB00BB'}]) {
+    current.raw.status = {...sourceStatus,...change};
+    assert.match(await display(),/Sem leitura de odómetro/);
+  }
+  current.raw.status = sourceStatus;
+  current.raw.vehicle.vehicle_id = 43;
+  assert.match(await display(),/Sem leitura de odómetro/);
+  current.raw.vehicle.vehicle_id = 42;
+  assert.match(await display(),/^0 km/);
   current.odometer_km=100;current.raw.status.odometer=100;
   tables.cartrack_vehicle_snapshots=[snapshot];
   assert.match(await display(),/Divergência/);

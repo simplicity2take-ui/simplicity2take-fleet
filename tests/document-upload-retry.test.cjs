@@ -107,10 +107,64 @@ function harness(portalPath, failurePoint) {
     };
   `, sandbox, { timeout: 1000 });
   const values = { name: 'Seguro', type: 'Carta Verde', expiryDate: '2027-01-01' };
-  return { ...sandbox.testApi, values, file, events, state, setFile: nextFile => { selectedFile = nextFile; } };
+  return { ...sandbox.testApi, sandbox, values, file, events, state, setFile: nextFile => { selectedFile = nextFile; } };
 }
 
 for (const portalPath of ['app.js', 'teste/app.js']) {
+  test(portalPath + ': ending a session discards the form and stops a late upload response', async () => {
+    const h = harness(portalPath);
+    const c = h.sandbox;
+    const source = fs.readFileSync(path.join(__dirname, '..', portalPath), 'utf8');
+    c.document = {querySelector: () => null};
+    c.closeDocumentPreview = null;
+    const picker = c.selectors.modalFields;
+    let cleared = false, closed = false, finishUpload, started;
+    picker.replaceChildren = () => { cleared = true; };
+    c.selectors.modal = {close() {closed = true;}};
+    c.state.editing = {type: 'document', id: ''};
+    c.state.smartPreview = {name: 'Seguro de teste'};
+    const ready = new Promise(resolve => {started = resolve;});
+    c.supabaseClient.functions.invoke = () => new Promise(resolve => {finishUpload = resolve; started();});
+    vm.runInContext(source.slice(source.indexOf('function resetDocumentSession('),
+      source.indexOf('async function fetchDocumentBlob(')), c);
+    const saving = h.saveDocument(h.values, [], '');
+    await ready;
+    assert.ok(c.state.pendingDriveUploadRequest);
+    c.resetDocumentSession();
+    assert.equal(c.state.pendingDriveUploadRequest, null);
+    assert.equal(c.state.smartPreview, null);
+    assert.ok(cleared && closed);
+    // The same administrator can open another form in a fresh session.
+    const nextReceipt = {editingId: 'other-document'};
+    c.state.pendingDocumentUpload = nextReceipt;
+    finishUpload({data: {ok: true, fileId: 'synthetic-drive-file'}, error: null});
+    await assert.rejects(saving, /sessão/i);
+    assert.strictEqual(c.state.pendingDocumentUpload, nextReceipt);
+    assert.equal(h.events.inserts, 0);
+    assert.equal(h.events.viewerInserts, 0);
+  });
+
+  test(portalPath + ': a pending viewer read cannot start a permissions change in another session', async () => {
+    const h = harness(portalPath);
+    const db = h.sandbox.supabaseClient;
+    const from = db.from.bind(db);
+    let finishRead, started;
+    const ready = new Promise(resolve => {started = resolve;});
+    db.from = table => {
+      const query = from(table);
+      if (table === 'document_viewers') query.select = () => ({
+        eq: () => new Promise(resolve => {finishRead = resolve; started();})
+      });
+      return query;
+    };
+    const saving = h.saveDocument(h.values, ['driver-1'], '');
+    await ready;
+    h.state.sessionGeneration = 1;
+    finishRead({data: [], error: null});
+    await assert.rejects(saving, /sessão/i);
+    assert.equal(h.events.viewerInserts, 0);
+  });
+
   test(portalPath + ': lost Drive response is reconciled without second upload', async () => {
     const h = harness(portalPath, 'upload-response-lost');
     await assert.rejects(h.saveDocument(h.values, [], ''), /Prima Guardar novamente/);

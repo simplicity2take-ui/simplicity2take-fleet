@@ -3,6 +3,7 @@ let closeDocumentPreview = null;
 
 const state = {
   sessionUserId: null,
+  sessionGeneration: 0,
   profile: null,
   backendReady: false,
   activeView: "dashboard",
@@ -229,6 +230,7 @@ async function loadPlatformTripRecords(maxRows = 5000) {
 }
 
 async function loadBackendData() {
+  const generation = state.sessionGeneration;
   const [driversResult, vehiclesResult, assignmentsResult, documentsResult, viewersResult, applicationsResult, applicationDocumentsResult, applicationMessagesResult, activityResult, tripsResult, cartrackVehiclesResult, cartrackSnapshotsResult, uberTripCountResult] = await Promise.all([
     supabaseClient.from("drivers").select("*"),
     supabaseClient.from("vehicles").select("*"),
@@ -245,6 +247,7 @@ async function loadBackendData() {
     supabaseClient.from("platform_trip_records").select("id", { count: "exact", head: true }).eq("platform", "uber")
   ]);
 
+  if (generation !== state.sessionGeneration) throw new Error("A sessão mudou durante a atualização dos dados.");
   const firstError = [driversResult, vehiclesResult, assignmentsResult, documentsResult, viewersResult, applicationsResult, applicationDocumentsResult, applicationMessagesResult, activityResult, tripsResult, cartrackVehiclesResult, cartrackSnapshotsResult, uberTripCountResult].find(result => result.error)?.error;
   if (firstError) throw firstError;
 
@@ -2255,7 +2258,9 @@ function openModal(type, id = "", options = {}) {
   const action = type === "admin-password" ? "Definir" : id ? "Editar" : type === "document" ? "Carregar" : "Criar";
   selectors.modalTitle.textContent = `${action} ${title}`;
   selectors.modalFields.innerHTML = modalFields(type, id);
-  selectors.form.querySelector('button[type="submit"]').disabled = false;
+  const submit = selectors.form.querySelector('button[type="submit"]');
+  submit.disabled = false;
+  submit.textContent = "Guardar";
   selectors.modal.showModal();
   if (type === "document") wireSmartDocsUpload();
   return true;
@@ -2588,6 +2593,7 @@ async function submitModal(event) {
   // Lock synchronously: disabling a button alone cannot prevent overlapping
   // form submit events (e.g. repeated Enter presses during an async upload).
   if (state.modalSaveInFlight) return;
+  const generation = state.sessionGeneration;
   state.modalSaveInFlight = true;
   let saved = false;
   let submitButton = null;
@@ -2607,20 +2613,24 @@ async function submitModal(event) {
     if (type === "admin-password") await saveAdminPassword(id, values.password, values.passwordConfirm);
     // Only report a save failure when the write itself failed. A refresh
     // error after a successful save must never encourage a duplicate upload.
+    if (generation !== state.sessionGeneration) return;
     saved = true;
     selectors.modal.close();
     await loadBackendData();
-    renderApp();
+    if (generation === state.sessionGeneration) renderApp();
   } catch (error) {
+    if (generation !== state.sessionGeneration) return;
     console.error(error);
     showToast(saved
       ? "Alterações guardadas, mas não foi possível atualizar a lista. Atualize a página para ver os dados."
       : (error?.message || "Não foi possível guardar."));
   } finally {
-    state.modalSaveInFlight = false;
-    if (submitButton) {
-      submitButton.disabled = false;
-      submitButton.textContent = "Guardar";
+    if (generation === state.sessionGeneration) {
+      state.modalSaveInFlight = false;
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = "Guardar";
+      }
     }
   }
 }
@@ -2708,6 +2718,10 @@ async function documentContentHash(base64) {
 
 async function saveDocument(values, viewerDriverIds, id) {
   const file = selectors.modalFields.querySelector('[name="file"]')?.files?.[0];
+  const generation = state.sessionGeneration;
+  const checkSession = () => {
+    if (generation !== state.sessionGeneration) throw new Error("A sessão mudou durante a gravação do documento.");
+  };
   const existing = state.documents.find(item => item.id === id);
   const context = state.documentContext || "company";
 
@@ -2760,6 +2774,7 @@ async function saveDocument(values, viewerDriverIds, id) {
     const reuseConfirmedFile = !previousRequest && matches();
     const base64 = reuseConfirmedFile ? null : await fileToBase64(file);
     const contentHash = reuseConfirmedFile ? pending.contentHash : await documentContentHash(base64);
+    checkSession();
     const sameUpload = matches(contentHash);
     if (previousRequest?.uploadAttempted && !sameUpload) {
       throw new Error("Confirme primeiro o carregamento anterior com o mesmo ficheiro e destino.");
@@ -2771,6 +2786,7 @@ async function saveDocument(values, viewerDriverIds, id) {
     if (!reusingUpload && previousAttempt?.insertAttempted && !previousAttempt.savedDocumentId) {
       const { data: recovered, error: recoveryError } = await supabaseClient.from("documents")
         .select("id").eq("drive_file_id", previousAttempt.driveData.fileId).maybeSingle();
+      checkSession();
       if (recoveryError) {
         throw new Error("Não foi possível confirmar se o documento anterior já foi guardado. Tente novamente.");
       }
@@ -2803,6 +2819,7 @@ async function saveDocument(values, viewerDriverIds, id) {
           recoverOnly
         }
       });
+      checkSession();
       if (error) {
         throw new Error(recoverOnly
           ? "Não foi possível confirmar o carregamento anterior. Contacte o administrador."
@@ -2848,6 +2865,7 @@ async function saveDocument(values, viewerDriverIds, id) {
   if (!targetDocumentId && pendingSave?.insertAttempted && pendingSave.driveData?.fileId === driveData.fileId) {
     const { data: recovered, error: recoveryError } = await supabaseClient.from("documents")
       .select("id").eq("drive_file_id", driveData.fileId).maybeSingle();
+    checkSession();
     if (recoveryError) {
       throw new Error("Não foi possível confirmar se o documento já foi guardado. Tente novamente.");
     }
@@ -2862,6 +2880,7 @@ async function saveDocument(values, viewerDriverIds, id) {
     : supabaseClient.from("documents").insert(payload).select().single();
 
   const { data: saved, error } = await query;
+  checkSession();
   if (error) throw error;
 
   const documentId = targetDocumentId || saved.id;
@@ -2871,6 +2890,7 @@ async function saveDocument(values, viewerDriverIds, id) {
   // Update only changed grants. Never clear all permissions before inserting replacements.
   const { data: currentViewerRows, error: viewerReadError } = await supabaseClient
     .from("document_viewers").select("driver_id,can_view").eq("document_id", documentId);
+  checkSession();
   if (viewerReadError) throw viewerReadError;
 
   const requestedViewers = new Set(context === "driver" ? [] : viewerDriverIds);
@@ -2882,6 +2902,7 @@ async function saveDocument(values, viewerDriverIds, id) {
   if (toRevoke.length) {
     const { error: viewerDeleteError } = await supabaseClient.from("document_viewers")
       .delete().eq("document_id", documentId).in("driver_id", toRevoke);
+    checkSession();
     if (viewerDeleteError) throw viewerDeleteError;
   }
   if (toGrant.length) {
@@ -2889,6 +2910,7 @@ async function saveDocument(values, viewerDriverIds, id) {
       toGrant.map(driverId => ({ document_id: documentId, driver_id: driverId, can_view: true })),
       { onConflict: "document_id,driver_id" }
     );
+    checkSession();
     if (viewerError) throw viewerError;
   }
 
@@ -2913,6 +2935,16 @@ function fileToBase64(file) {
 }
 
 function resetDocumentSession() {
+  state.sessionGeneration = (state.sessionGeneration ?? 0) + 1;
+  state.pendingDriveUploadRequest = null;
+  state.pendingDocumentUpload = null;
+  state.smartPreview = null;
+  state.modalSaveInFlight = false;
+  if (state.editing) {
+    selectors.modal.close();
+    selectors.modalFields.replaceChildren();
+    state.editing = null;
+  }
   closeDocumentPreview?.();
   document.querySelector("#documentViewerModal")?.close();
   documentBlobCache.clear();

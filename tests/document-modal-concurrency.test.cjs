@@ -77,6 +77,20 @@ function modalHarness(portal, options = {}) {
 }
 
 for (const portal of ['app.js', 'teste/app.js']) {
+  test(portal + ': a late save leaves the next session and its submit lock alone', async () => {
+    const h = modalHarness(portal, {block: true});
+    const save = h.submit();
+    h.state.sessionGeneration = 1;
+    h.state.modalSaveInFlight = true;
+    h.unblock();
+    await save;
+    assert.equal(h.events.closes, 0);
+    assert.equal(h.events.loads, 0);
+    assert.equal(h.events.toasts.length, 0);
+    assert.equal(h.state.modalSaveInFlight, true);
+    assert.equal(h.button.disabled, true);
+  });
+
   test(portal + ': overlapping submit events share one document write', async () => {
     const h = modalHarness(portal, { block: true });
     const first = h.submit();

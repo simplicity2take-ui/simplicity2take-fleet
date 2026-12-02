@@ -54,6 +54,7 @@ const assert = require('node:assert/strict');
     context.fetch = () => new Promise(resolve => { release = resolve; started(); });
     context.document = { querySelector: () => null };
     context.closeDocumentPreview = null;
+    context.state = {};
     vm.runInContext(source.slice(source.indexOf('function resetDocumentSession('), source.indexOf('async function fetchDocumentBlob(')), context);
     const pending = context.fetchDocumentBlob('doc');
     await requested;

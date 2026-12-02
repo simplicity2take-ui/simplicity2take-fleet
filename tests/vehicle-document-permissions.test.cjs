@@ -60,6 +60,15 @@ function portal(file) {
 }
 
 for (const file of ['app.js', 'teste/app.js']) {
+  test(file + ' discards a pending list refresh when the session changes', async () => {
+    const {ctx, state} = portal(file);
+    const refresh = ctx.loadBackendData();
+    state.sessionGeneration = 1;
+    const nextDocuments = [];
+    state.documents = nextDocuments;
+    await assert.rejects(refresh, /sessão/i);
+    assert.strictEqual(state.documents, nextDocuments);
+  });
   test(file + ' filters document ownership and rechecks cached assignments at Lisbon midnight', async () => {
     const { ctx, state, ids, advance } = portal(file);
     await ctx.loadBackendData();

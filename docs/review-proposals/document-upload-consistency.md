@@ -91,3 +91,9 @@ Se já tiver havido uma tentativa de gravação e faltar confirmar o carregament
 No mesmo formulário, o administrador pode voltar a selecionar o ficheiro original e premir «Guardar». O portal compara o nome, o formato, o tamanho, o destino e uma impressão SHA-256 do conteúdo codificado que enviou na primeira tentativa. Esta impressão fica em memória durante a recuperação. Após uma resposta perdida do Drive, o portal consulta o identificador da operação pendente. Se apenas faltar gravar os dados ou os visualizadores, reutiliza o ficheiro já confirmado.
 
 Dois ficheiros com o mesmo nome e tamanho podem ter conteúdos diferentes. Se a resposta do Drive ainda estiver por confirmar, a escolha de um conteúdo diferente mantém o pedido pendente. Mesmo que exista um carregamento confirmado mais antigo no formulário, o administrador tem de resolver a tentativa mais recente primeiro.
+
+### Fim de sessão durante uma gravação
+
+O Fleet fecha o formulário e descarta as referências temporárias do carregamento e a pré-visualização quando termina a sessão ou muda de conta. Cada gravação fica associada à sessão em que começou. Ao receber uma resposta tardia, o portal interrompe os passos seguintes, incluindo a associação do ficheiro ao documento e a atualização dos visualizadores. Uma atualização da lista iniciada na sessão anterior também é descartada.
+
+Um pedido que já tenha chegado ao Drive ou à base de dados pode ter produzido efeito antes da saída. Nesse caso, o administrador deve confirmar o resultado antes de repetir a operação. A recuperação em memória só está disponível enquanto a sessão original estiver aberta.

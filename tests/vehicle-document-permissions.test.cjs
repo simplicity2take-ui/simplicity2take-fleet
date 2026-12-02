@@ -50,6 +50,11 @@ function portal(file) {
     ['function driverDocuments(', 'function showToast('],
     ['function localDay(', 'function reportDayShift('],
   ]) vm.runInContext(source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start))), ctx);
+  for (const name of ['escapeHtml','vehicleDocumentSlot','vehicleDocumentsPanel','vehicleRow','driverName']) {
+    const start = source.indexOf('function '+name+'(');
+    vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),ctx);
+  }
+  vm.runInContext(source.match(/const vehicleDocumentTypes = [^;]+;/)[0],ctx);
   return { ctx, state, ids: () => Array.from(ctx.visibleDocuments(), d => d.id).sort(),
     advance: () => { now += 1000; } };
 }
@@ -64,6 +69,24 @@ for (const file of ['app.js', 'teste/app.js']) {
     state.profile.role = 'admin';
     assert.equal(ids().length, 10);
     assert.deepEqual(Array.from(state.vehicles.find(vehicle => vehicle.id === 'no-start').driverIds), ['a']);
+  });
+  test(file + ' shows the vehicle TVDE licence only within the assigned vehicle and validity period', async () => {
+    const {ctx,state,advance} = portal(file);
+    await ctx.loadBackendData();
+    const vehicle = state.vehicles.find(item => item.id === 'old');
+    const licence = {id:'licence',type:'Licença TVDE',vehicleId:'old',name:'Licença de teste',expiryDate:'2026-07-10'};
+    state.documents = [licence,{...licence,id:'other-car',vehicleId:'new'},
+      {...licence,id:'expired-licence',expiryDate:'2026-07-09'}];
+    const panel = () => ctx.vehicleDocumentsPanel(vehicle);
+    assert.match(panel(),/data-open-doc="licence"/);
+    assert.doesNotMatch(panel(),/data-open-doc="(?:other-car|expired-licence)"/);
+    advance();
+    assert.doesNotMatch(panel(),/data-open-doc=/);
+    state.profile.role = 'admin';
+    assert.match(panel(),/data-open-doc="expired-licence"/);
+    assert.match(ctx.vehicleRow(vehicle,true),/data-open-doc="licence"/);
+    assert.match(panel(),/data-doc-type="Licença TVDE"/);
+    assert.ok(vm.runInContext('vehicleDocumentTypes.includes("Licença TVDE")',ctx));
   });
   test(file + ' requires an active driver linked to the signed-in driver profile', async () => {
     const { ctx, state, ids } = portal(file);

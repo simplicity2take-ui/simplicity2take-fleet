@@ -3,3 +3,5 @@
 Na lista de veículos, o administrador pode abrir **Odómetro** junto à matrícula para ver a leitura e a hora em Lisboa. A ficha verifica as matrículas e os identificadores CarTrack presentes no registo sincronizado, nos dados da viatura e na observação que forneceu os quilómetros. Se dois deles identificarem viaturas diferentes, a ficha apresenta «Sem leitura de odómetro CarTrack». O registo original continua disponível para conferência.
 
 O teste em `tests/vehicle-odometer.test.cjs` usa matrículas e dados fictícios. Cobre a troca de identificador com a mesma matrícula, matrículas incompatíveis, formatos equivalentes de matrícula e uma leitura válida de zero quilómetros.
+
+O resumo diário de quilómetros agrupa as observações da mesma matrícula no dia de Lisboa, incluindo variantes com espaços ou hífenes. Se as leituras desse grupo identificarem duas viaturas CarTrack diferentes, a linha apresenta «Rever odómetro» e fica fora do total. As restantes viaturas continuam a contar. Os testes em `tests/cartrack-distance.test.cjs` verificam as duas ordens das observações e as duas versões do portal com dados fictícios.

@@ -1311,16 +1311,19 @@ function cartrackDistanceSummary(range = {start:-Infinity,end:Date.now()}) {
     const time = new Date(reading.observedAt).getTime();
     const odometer = reading.odometerKm == null || reading.odometerKm === "" ? NaN : Number(reading.odometerKm);
     const registration = String(reading.registration || "").trim().toUpperCase();
-    if (!registration || !Number.isFinite(time) || time < range.start || time >= range.end || !Number.isFinite(odometer) || odometer < 0) continue;
-    const day = localDay(time), key = day + "|" + registration;
-    if (!groups.has(key)) groups.set(key,{day,registration,readings:new Map(),conflict:false});
+    const plateKey = registration.replace(/[^A-Z0-9]/g, "");
+    if (!plateKey || !Number.isFinite(time) || time < range.start || time >= range.end || !Number.isFinite(odometer) || odometer < 0) continue;
+    const day = localDay(time), key = day + "|" + plateKey;
+    if (!groups.has(key)) groups.set(key,{day,registration,vehicleIds:new Set(),readings:new Map(),conflict:false});
     const group = groups.get(key);
+    const vehicleId = String(reading.vehicleId ?? "").trim();
+    if (vehicleId) group.vehicleIds.add(vehicleId);
     if (group.readings.has(time) && group.readings.get(time) !== odometer) group.conflict = true;
     group.readings.set(time,odometer);
   }
   const rows = [...groups.values()].map(group => {
     const points = [...group.readings].sort((a,b)=>a[0]-b[0]);
-    const invalid = group.conflict || points.some((point,i)=>i>0 && point[1]<points[i-1][1]);
+    const invalid = group.vehicleIds.size > 1 || group.conflict || points.some((point,i)=>i>0 && point[1]<points[i-1][1]);
     return {day:group.day,registration:group.registration,count:points.length,firstAt:points[0][0],lastAt:points[points.length-1][0],firstOdometer:points[0][1],lastOdometer:points[points.length-1][1],distance:invalid || points.length<2 ? null : points[points.length-1][1]-points[0][1],invalid};
   }).sort((a,b)=>b.day.localeCompare(a.day)||a.registration.localeCompare(b.registration));
   const valid = rows.filter(row=>row.distance!==null);

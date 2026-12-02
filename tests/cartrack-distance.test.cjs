@@ -13,5 +13,20 @@ for(const file of ['app.js','teste/app.js']){
  c.state.cartrackSnapshots=[point('2026-07-10T12:00:00Z',100),point('2026-07-10T12:00:00Z',101)];assert.equal(c.cartrackDistanceSummary(range).rows[0].invalid,true);
  c.state.cartrackSnapshots=[point('2026-07-10T12:00:00Z',null),point('2026-07-10T13:00:00Z',-1),point('bad-date',100)];assert.equal(c.cartrackDistanceSummary(range).rows.length,0);
  c.state.cartrackSnapshots=[point('2026-07-10T00:00:00Z',0),point('2026-07-10T01:00:00Z',0),point('2026-07-12T00:00:00Z',200)];r=c.cartrackDistanceSummary(range);assert.equal(r.total,0);assert.equal(r.rows.length,1);
+ const first={...point('2026-07-10T12:00:00Z',100,'AA-00-AA'),vehicleId:17};
+ const second={...point('2026-07-10T14:00:00Z',500,'AA-00-AA'),vehicleId:18};
+ const other=[point('2026-07-10T12:00:00Z',50,'BB-11-BB'),point('2026-07-10T14:00:00Z',60,'BB-11-BB')];
+ for(const plate of ['AA-00-AA',' aa00aa ']){
+   const conflicting={...second,registration:plate};
+   for(const copies of [[first,conflicting],[conflicting,first]]){
+     c.state.cartrackSnapshots=[...copies,...other];
+     const result=c.cartrackDistanceSummary(range);
+     assert.equal(result.total,10);
+     assert.equal(result.rows.length,2);
+     assert.equal(result.rows.find(row=>row.invalid).distance,null);
+   }
+ }
+ c.state.cartrackSnapshots=[first,{...second,registration:' aa00aa ',vehicleId:'17'}];
+ assert.equal(c.cartrackDistanceSummary(range).total,400);
  console.log(file+': PASS observed km, insufficient data, duplicate/conflicting readings, odometer reset, Lisbon day boundaries and date range.');
 }

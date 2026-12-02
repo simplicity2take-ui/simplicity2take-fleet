@@ -50,7 +50,7 @@ function portal(file) {
     ['function driverDocuments(', 'function showToast('],
     ['function localDay(', 'function reportDayShift('],
   ]) vm.runInContext(source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start))), ctx);
-  for (const name of ['escapeHtml','vehicleDocumentSlot','vehicleDocumentsPanel','vehicleRow','driverName']) {
+  for (const name of ['escapeHtml','vehicleDocumentCategory','vehicleDocumentSlot','vehicleDocumentsPanel','vehicleRow','driverName']) {
     const start = source.indexOf('function '+name+'(');
     vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),ctx);
   }
@@ -87,6 +87,40 @@ for (const file of ['app.js', 'teste/app.js']) {
     assert.match(ctx.vehicleRow(vehicle,true),/data-open-doc="licence"/);
     assert.match(panel(),/data-doc-type="Licença TVDE"/);
     assert.ok(vm.runInContext('vehicleDocumentTypes.includes("Licença TVDE")',ctx));
+  });
+  test(file + ' uses selectable vehicle categories for legacy records, uploads and SmartDocs', async () => {
+    const {ctx,state} = portal(file);
+    await ctx.loadBackendData();
+    state.profile.role = 'admin';
+    state.documentContext = 'vehicle';
+    const vehicle = state.vehicles.find(item => item.id === 'old');
+    const source = fs.readFileSync(path.join(__dirname,'..',file),'utf8');
+    for (const name of ['openVehicleDocumentModal','applySmartPreview']) {
+      const start = source.indexOf('function '+name+'(');
+      vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),ctx);
+    }
+    const options = vm.runInContext('vehicleDocumentTypes.map(value=>({value}))',ctx);
+    const select = {tagName:'SELECT',options,
+      set value(value){this.selected=options.some(option=>option.value===value)?value:'';},
+      get value(){return this.selected;}};
+    ctx.selectors={modalFields:{querySelector:selector=>selector==='[name="type"]'?select:null}};
+    ctx.openModal=()=>{};
+    ctx.$=()=>({});
+    for (const [legacy,category] of [['Seguro','Condições Particulares'],['IPO','Inspeção (INSP)']]) {
+      state.documents=[{id:'current',type:category,vehicleId:vehicle.id}];
+      const panel=ctx.vehicleDocumentsPanel(vehicle);
+      const slot=panel.match(/<div class="vehicle-document-slot">[\s\S]*?data-doc-type="([^"]+)"/);
+      assert.ok(slot);
+      ctx.openVehicleDocumentModal(vehicle.id,slot[1]);
+      assert.equal(select.value,category);
+      assert.ok(!panel.includes('data-doc-type="'+legacy+'"'));
+      state.documents.push({id:'historic',type:legacy,vehicleId:vehicle.id});
+      const both=ctx.vehicleDocumentsPanel(vehicle);
+      for(const id of ['current','historic']) assert.equal(both.split('data-open-doc="'+id+'"').length,2);
+      select.value='DUA';
+      ctx.applySmartPreview({type:legacy,scope:'vehicle'});
+      assert.equal(select.value,category);
+    }
   });
   test(file + ' requires an active driver linked to the signed-in driver profile', async () => {
     const { ctx, state, ids } = portal(file);

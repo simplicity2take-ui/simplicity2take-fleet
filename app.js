@@ -937,6 +937,12 @@ function bar(label, value, max) {
   return `<div class="bar-row"><span>${escapeHtml(label)}</span><div class="bar-track"><div class="bar-fill" style="width:${width}%"></div></div><strong>${safeValue}</strong></div>`;
 }
 
+function vehicleDocumentCategory(type) {
+  if (type === "Seguro") return "Condições Particulares";
+  if (type === "IPO") return "Inspeção (INSP)";
+  return type;
+}
+
 function vehicleDocumentSlot(vehicle, type, label, doc) {
   const admin = currentUser().role === "admin";
   const upload = admin ? `<button class="mini-button" type="button" data-open-vehicle-doc="${escapeHtml(vehicle.id)}" data-doc-type="${escapeHtml(type)}">+ Documento</button>` : "";
@@ -952,17 +958,16 @@ function vehicleDocumentSlot(vehicle, type, label, doc) {
 }
 
 function vehicleDocumentsPanel(vehicle, compact = false) {
-  const slots = [["DUA", "DUA"], ["Carta Verde", "Carta Verde"], ["Seguro", "Condições particulares"], ["IPO", "INSP"], ["Licença TVDE", "Licença TVDE"]];
   const docs = visibleDocuments().filter(doc => doc.vehicleId === vehicle.id);
-  const legacy = docs.filter(doc => !slots.some(([type]) => type === doc.type));
+  const legacy = docs.filter(doc => !vehicleDocumentTypes.includes(vehicleDocumentCategory(doc.type)));
   return `<div class="vehicle-documents-panel ${compact ? "compact" : ""}">
     <div class="panel-heading"><div><h3>Documentos da viatura</h3><p class="section-copy">Tudo fica associado a esta viatura.</p></div>
     ${currentUser().role === "admin" ? `<button class="mini-button" type="button" data-open-vehicle-doc="${escapeHtml(vehicle.id)}">+ Documento</button>` : ""}</div>
-    <div class="vehicle-document-slots">${slots.map(([type, label]) => {
-      const matches = docs.filter(doc => doc.type === type);
-      return matches.length ? matches.map(doc => vehicleDocumentSlot(vehicle, type, label, doc)).join("") : vehicleDocumentSlot(vehicle, type, label);
+    <div class="vehicle-document-slots">${vehicleDocumentTypes.map(type => {
+      const matches = docs.filter(doc => vehicleDocumentCategory(doc.type) === type);
+      return matches.length ? matches.map(doc => vehicleDocumentSlot(vehicle, type, type, doc)).join("") : vehicleDocumentSlot(vehicle, type, type);
     }).join("")}
-    ${legacy.map(doc => vehicleDocumentSlot(vehicle, doc.type, doc.type || "Documento anterior", doc)).join("")}</div></div>`;
+    ${legacy.map(doc => vehicleDocumentSlot(vehicle, "Outros", doc.type || "Documento anterior", doc)).join("")}</div></div>`;
 }
 
 function normalizePlateSearch(value) {
@@ -1036,7 +1041,7 @@ function vehicleRow(vehicle, admin) {
   const vehicleDocs = state.documents.filter(doc => doc.vehicleId === vehicle.id);
   const documentSummary = vehicleDocs.length
     ? vehicleDocs.map(doc => {
-        const label = doc.type === "Seguro" ? "Condições particulares" : doc.type === "IPO" ? "INSP" : doc.type || "Documento";
+        const label = vehicleDocumentCategory(doc.type) || "Documento";
         const level = alertLevel(doc);
         const cls = level === "Expirado" ? "inactive" : level === "OK" ? "active" : level === "Sem validade" ? "" : "expiring";
         return `
@@ -2365,7 +2370,7 @@ function modalFields(type, id) {
     ${field("file", "Ficheiro original", "", "file", true, 'accept=".pdf,.jpg,.jpeg,.png"')}
     <div class="smart-preview span-full" id="smartPreview">Pré-visualização SmartDocs ainda sem ficheiro.</div>
     ${field("name", "Nome do documento", doc.name)}
-    ${selectField("type", "Tipo", vehicleDocumentTypes, doc.type || "DUA")}
+    ${selectField("type", "Tipo", vehicleDocumentTypes, vehicleDocumentCategory(doc.type) || "DUA")}
     ${field("expiryDate", "Data de validade (se aplicável)", doc.expiryDate, "date", false, "", false)}
     ${selectField("vehicleId", "Veículo associado", state.vehicles.map(vehicle => [vehicle.id, vehicle.plate + " — " + vehicle.brand + " " + vehicle.model]), selectedVehicle)}
     ${checkList("viewerDriverIds", "Visualização adicional (apenas documentos sem motorista)", state.drivers, doc.viewerDriverIds || [])}
@@ -2474,7 +2479,8 @@ function applySmartPreview(preview) {
     const input = selectors.modalFields.querySelector(`[name="${name}"]`);
     if (input && value && (input.tagName !== "SELECT" || Array.from(input.options).some(option => option.value === value))) input.value = value;
   };
-  setValue("type", preview.type);
+  const category = state.documentContext === "vehicle" ? vehicleDocumentCategory(preview.type) : preview.type;
+  setValue("type", category);
   setValue("name", preview.name);
   setValue("expiryDate", preview.expiryDate);
   if ((state.documentContext || "company") === "vehicle") setValue("vehicleId", preview.vehicleId);
@@ -2485,7 +2491,7 @@ function applySmartPreview(preview) {
   $("#smartPreview").innerHTML = `
     <strong>S2T SmartDocs — leitura do documento</strong>
     <dl>
-      <dt>Tipo:</dt><dd>${escapeHtml(preview.type === "Seguro" ? "Condições particulares" : preview.type === "IPO" ? "INSP" : preview.type)}</dd>
+      <dt>Tipo:</dt><dd>${escapeHtml(category === "Seguro" ? "Condições particulares" : category === "IPO" ? "INSP" : category)}</dd>
       <dt>Motorista:</dt><dd>${escapeHtml(driverLabel)}</dd>
       <dt>Viatura:</dt><dd>${escapeHtml(vehicleLabel)}</dd>
       <dt>Validade:</dt><dd>${escapeHtml(preview.expiryDate || "não encontrada")}</dd>

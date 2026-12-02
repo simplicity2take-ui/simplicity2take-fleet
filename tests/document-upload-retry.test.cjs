@@ -168,6 +168,23 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
     assert.equal(h.events.updatedPayload.drive_web_view_link, null);
   });
 
+  for (const failure of ['upload-response-lost', 'viewer']) {
+    test(portalPath + ': clearing a pending replacement after ' + failure + ' cannot write the old Drive reference', async () => {
+      const h = harness(portalPath, failure);
+      const id = 'existing-document';
+      h.state.documents.push({ id, driveFileId: 'originalDriveFile' });
+      await assert.rejects(h.saveDocument(h.values, ['driver-1'], id),
+        failure === 'viewer' ? /viewer insert failed/ : /Prima Guardar novamente/);
+      const updates = h.events.updates;
+      const receipt = h.state.pendingDriveUploadRequest || h.pending();
+      h.setFile(null);
+      await assert.rejects(h.saveDocument(h.values, [], id), /carregamento anterior/);
+      assert.equal(h.events.updates, updates);
+      assert.strictEqual(h.state.pendingDriveUploadRequest || h.pending(), receipt);
+      assert.equal(h.events.driveWrites, 1);
+    });
+  }
+
   test(portalPath + ': metadata-only edit retains legacy URL without creating a new Drive file', async () => {
     const h = harness(portalPath);
     const existing = {

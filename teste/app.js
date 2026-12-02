@@ -2510,14 +2510,24 @@ function wireSmartDocsUpload() {
   const fileInput = selectors.modalFields.querySelector('input[name="file"]');
   const scope = state.documentContext || "company";
   const owner = scope === "company" ? null : selectors.modalFields.querySelector(`[name="${scope}Id"]`);
+  const metadataFields = ["name", "type", "expiryDate"]
+    .map(name => selectors.modalFields.querySelector(`[name="${name}"]`)).filter(Boolean);
+  let metadataBeforeFile = [];
   let suggestedOwner = "";
   owner?.addEventListener("change", () => { suggestedOwner = ""; });
   fileInput?.addEventListener("change", async () => {
     const run = ++documentAnalysisRun;
     if (suggestedOwner && owner?.value === suggestedOwner) owner.value = "";
     suggestedOwner = "";
+    for (const [field, value] of metadataBeforeFile) field.value = value;
+    metadataBeforeFile = [];
     const file = fileInput.files[0];
-    if (!file) { selectors.form.querySelector('button[type="submit"]').disabled = false; return; }
+    if (!file) {
+      state.smartPreview = null;
+      $("#smartPreview").textContent = "Pré-visualização SmartDocs ainda sem ficheiro.";
+      selectors.form.querySelector('button[type="submit"]').disabled = false;
+      return;
+    }
     try { validateDocumentFile(file); }
     catch (error) {
       state.smartPreview = null;
@@ -2525,6 +2535,7 @@ function wireSmartDocsUpload() {
       selectors.form.querySelector('button[type="submit"]').disabled = true;
       return;
     }
+    metadataBeforeFile = metadataFields.map(field => [field, field.value]);
     const preview = analyseFileName(file.name);
     // Keep the vehicle/driver deliberately selected by the administrator.
     preview.vehicleId = selectors.modalFields.querySelector('[name="vehicleId"]')?.value || preview.vehicleId;
@@ -2690,6 +2701,9 @@ async function saveDocument(values, viewerDriverIds, id) {
   const existing = state.documents.find(item => item.id === id);
   const context = state.documentContext || "company";
 
+  if (!file && (state.pendingDriveUploadRequest || state.pendingDocumentUpload)) {
+    throw new Error("Existe um carregamento anterior por confirmar. A edição sem ficheiro está bloqueada enquanto essa tentativa estiver pendente.");
+  }
   validateDocumentFile(file);
   const finalVehicleId = context === "vehicle"
     ? (values.vehicleId || null)

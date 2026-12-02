@@ -79,3 +79,9 @@ O SmartDocs procura a matrícula ou o nome completo entre separadores do nome do
 Se a gravação estiver em curso ou o administrador decidir continuar no formulário atual, os atalhos da ficha da viatura e do motorista preservam o titular, o tipo, a pré-visualização e a referência de recuperação do carregamento. Os testes em `tests/document-modal-concurrency.test.cjs` verificam ambos os atalhos nos dois portais.
 
 Na área de viaturas, um ficheiro como `Licença_TVDE_AA-00-AA.pdf` pode sugerir a categoria «Licença TVDE» e a matrícula correspondente quando a leitura do conteúdo não identifica o tipo. Na área da empresa, o mesmo nome sugere «Licença / Alvará» e não associa uma viatura.
+
+### Retirar o ficheiro de substituição
+
+Se o administrador selecionar outro ficheiro e depois o retirar, o formulário repõe o nome, o tipo e a validade que estavam preenchidos antes da escolha. Isto inclui edições manuais feitas antes de selecionar o ficheiro. Uma leitura que termine depois de o ficheiro ter sido retirado já não pode substituir estes valores.
+
+Se já tiver havido uma tentativa de gravação e faltar confirmar o carregamento ou concluir a atualização dos dados ou dos visualizadores, retirar o ficheiro não permite gravar sobre a referência anterior. O formulário conserva a informação de recuperação e continua a pedir confirmação para abandonar a tentativa. Os testes `document-replacement.test.cjs` e `document-upload-retry.test.cjs` cobrem os dois portais com ficheiros e serviços simulados.

@@ -85,3 +85,9 @@ Na área de viaturas, um ficheiro como `Licença_TVDE_AA-00-AA.pdf` pode sugerir
 Se o administrador selecionar outro ficheiro e depois o retirar, o formulário repõe o nome, o tipo e a validade que estavam preenchidos antes da escolha. Isto inclui edições manuais feitas antes de selecionar o ficheiro. Uma leitura que termine depois de o ficheiro ter sido retirado já não pode substituir estes valores.
 
 Se já tiver havido uma tentativa de gravação e faltar confirmar o carregamento ou concluir a atualização dos dados ou dos visualizadores, retirar o ficheiro não permite gravar sobre a referência anterior. O formulário conserva a informação de recuperação e continua a pedir confirmação para abandonar a tentativa. Os testes `document-replacement.test.cjs` e `document-upload-retry.test.cjs` cobrem os dois portais com ficheiros e serviços simulados.
+
+### Voltar a escolher o mesmo ficheiro
+
+No mesmo formulário, o administrador pode voltar a selecionar o ficheiro original e premir «Guardar». O portal compara o nome, o formato, o tamanho, o destino e uma impressão SHA-256 do conteúdo codificado que enviou na primeira tentativa. Esta impressão fica em memória durante a recuperação. Após uma resposta perdida do Drive, o portal consulta o identificador da operação pendente. Se apenas faltar gravar os dados ou os visualizadores, reutiliza o ficheiro já confirmado.
+
+Dois ficheiros com o mesmo nome e tamanho podem ter conteúdos diferentes. Se a resposta do Drive ainda estiver por confirmar, a escolha de um conteúdo diferente mantém o pedido pendente. Mesmo que exista um carregamento confirmado mais antigo no formulário, o administrador tem de resolver a tentativa mais recente primeiro.

@@ -2711,13 +2711,23 @@ function driveDriverFolderName(driver, driverId) {
   return `${cleanName} [${driverId}]`;
 }
 
-function matchesPendingDocumentUpload(pending, file, context, vehicleId, driverId, editingId, folderName) {
-  return Boolean(pending && pending.file === file &&
+function matchesPendingDocumentUpload(pending, file, context, vehicleId, driverId, editingId, folderName, contentHash) {
+  if (!pending) return false;
+  const sameFile = contentHash === undefined ? pending.file === file :
+    pending.contentHash === contentHash && pending.file.name === file.name &&
+    pending.file.type === file.type && pending.file.size === file.size;
+  return Boolean(sameFile &&
     pending.context === context &&
     pending.vehicleId === vehicleId &&
     pending.driverId === driverId &&
     pending.editingId === editingId &&
     pending.folderName === folderName);
+}
+
+async function documentContentHash(base64) {
+  // Fingerprint the exact encoded payload sent to Drive, including on the first attempt.
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(base64));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 async function saveDocument(values, viewerDriverIds, id) {
@@ -2765,9 +2775,20 @@ async function saveDocument(values, viewerDriverIds, id) {
         ? driveDriverFolderName(state.drivers.find(driver => driver.id === finalDriverId), finalDriverId)
         : "";
 
-    const reusingUpload = matchesPendingDocumentUpload(
-      previousAttempt, file, context, finalVehicleId, finalDriverId, id, folderName
+    const previousRequest = state.pendingDriveUploadRequest;
+    const pending = previousRequest || previousAttempt;
+    const matches = hash => matchesPendingDocumentUpload(
+      pending, file, context, finalVehicleId, finalDriverId, id, folderName, hash
     );
+    // A confirmed upload of the very same File needs no further disk read.
+    const reuseConfirmedFile = !previousRequest && matches();
+    const base64 = reuseConfirmedFile ? null : await fileToBase64(file);
+    const contentHash = reuseConfirmedFile ? pending.contentHash : await documentContentHash(base64);
+    const sameUpload = matches(contentHash);
+    if (previousRequest?.uploadAttempted && !sameUpload) {
+      throw new Error("Confirme primeiro o carregamento anterior com o mesmo ficheiro e destino.");
+    }
+    const reusingUpload = !previousRequest && sameUpload;
     // A previous insert might have committed despite a lost SQL response.
     // Reconcile that earlier Drive file BEFORE changing the upload/destination;
     // otherwise a new file may be inserted as a second document.
@@ -2786,16 +2807,8 @@ async function saveDocument(values, viewerDriverIds, id) {
       // The Drive operation ID is created BEFORE the HTTP call. If its
       // response is lost, the next click can only look up this operation,
       // never start a second upload with a new ID.
-      const previousRequest = state.pendingDriveUploadRequest;
-      const sameRequest = matchesPendingDocumentUpload(
-        previousRequest, file, context, finalVehicleId, finalDriverId, id, folderName
-      );
-      if (previousRequest?.uploadAttempted && !sameRequest) {
-        throw new Error("Confirme primeiro o carregamento anterior com o mesmo ficheiro e destino.");
-      }
-      const base64 = await fileToBase64(file);
-      const uploadRequest = sameRequest ? previousRequest : {
-        editingId: id, file, context,
+      const uploadRequest = sameUpload ? previousRequest : {
+        editingId: id, file, contentHash, context,
         vehicleId: finalVehicleId, driverId: finalDriverId, folderName,
         uploadId: crypto.randomUUID(), uploadAttempted: false
       };
@@ -2823,7 +2836,7 @@ async function saveDocument(values, viewerDriverIds, id) {
       driveData = data;
       state.pendingDriveUploadRequest = null;
       state.pendingDocumentUpload = {
-        editingId: id, file, context,
+        editingId: id, file, contentHash, context,
         vehicleId: finalVehicleId, driverId: finalDriverId, folderName,
         driveData, savedDocumentId: previousAttempt?.savedDocumentId || null
       };

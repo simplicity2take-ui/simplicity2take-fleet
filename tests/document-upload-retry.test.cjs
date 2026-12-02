@@ -9,7 +9,7 @@ function harness(portalPath, failurePoint) {
   const start = code.indexOf('function matchesPendingDocumentUpload(');
   const end = code.indexOf('function fileToBase64(', start);
   assert(start >= 0 && end > start, 'Retry logic must remain available in the portal');
-  const file = { name: 'insurance.pdf', type: 'application/pdf', size: 120 };
+  const file = { name: 'insurance.pdf', type: 'application/pdf', size: 6, bytes: 'file-A' };
   let selectedFile = file;
   const events = { uploads: 0, driveWrites: 0, uploadCalls: [], inserts: 0, updates: 0, viewerInserts: 0, recoveries: 0, insertedPayload: null, updatedPayload: null };
   let committed = false;
@@ -62,7 +62,7 @@ function harness(portalPath, failurePoint) {
         upsert() {
           events.viewerInserts++;
           return Promise.resolve({
-            error: failurePoint === 'viewer' && events.viewerInserts === 1
+            error: ['viewer', 'viewer-then-lost'].includes(failurePoint) && events.viewerInserts === 1
               ? new Error('viewer insert failed') : null
           });
         }
@@ -75,7 +75,8 @@ function harness(portalPath, failurePoint) {
         events.uploadCalls.push(body);
         assert.match(body.uploadId, /^[0-9a-f]{8}-[0-9a-f-]{27}$/i);
         if (!body.recoverOnly) events.driveWrites++;
-        if (failurePoint === 'upload-response-lost' && events.uploads === 1) {
+        if ((failurePoint === 'upload-response-lost' && events.uploads === 1) ||
+            (failurePoint === 'viewer-then-lost' && events.uploads === 2)) {
           return { data: null, error: new Error('upload response lost') };
         }
         if (failurePoint === 'upload-recovery-missing' && events.uploads === 1) {
@@ -85,7 +86,7 @@ function harness(portalPath, failurePoint) {
           return { data: { ok: false, error: 'Carregamento anterior não localizado.' }, error: null };
         }
         return { data: {
-          ok: true, fileId: body.recoverOnly || events.driveWrites === 1
+          ok: true, fileId: events.driveWrites === 1
             ? 'validdriveid1234' : 'validdriveid5678',
           fileName: body.fileName, mimeType: body.mimeType
         }, error: null };
@@ -94,8 +95,8 @@ function harness(portalPath, failurePoint) {
   };
   const sandbox = {
     state, supabaseClient: db, documentBlobCache: new Map(), showToast() {},
-    validateDocumentFile() {}, fileToBase64: async () => 'JVBERi0=',
-    crypto: { randomUUID: () => 'd1415f5e-f93a-4b09-a87c-3e2424d882f0' },
+    validateDocumentFile() {}, fileToBase64: async file => Buffer.from(file.bytes || 'file-A').toString('base64'),
+    TextEncoder, crypto: { subtle: require('node:crypto').webcrypto.subtle, randomUUID: require('node:crypto').randomUUID },
     selectors: { modalFields: { querySelector() { return { files: [selectedFile] }; } } }
   };
   vm.createContext(sandbox);
@@ -124,6 +125,56 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
     assert.equal(h.events.uploadCalls[1].recoverOnly, true);
     assert.equal(h.events.inserts, 1);
     assert.equal(h.pending(), null);
+  });
+
+  for (const failure of ['upload-response-lost', 'viewer']) {
+    test(portalPath + ': reselecting identical bytes resumes a pending ' + failure, async () => {
+      const h = harness(portalPath, failure);
+      await assert.rejects(h.saveDocument(h.values, ['driver-1'], ''),
+        failure === 'viewer' ? /viewer insert failed/ : /Prima Guardar novamente/);
+      h.setFile({...h.file});
+      await h.saveDocument(h.values, ['driver-1'], '');
+      assert.equal(h.events.driveWrites, 1);
+      assert.equal(h.events.inserts, 1);
+      assert.equal(h.pending(), null);
+      if (failure === 'upload-response-lost') {
+        assert.equal(h.events.uploadCalls[1].recoverOnly, true);
+        assert.equal(h.events.uploadCalls[1].uploadId, h.events.uploadCalls[0].uploadId);
+      }
+    });
+  }
+
+  test(portalPath + ': a pending recovery distinguishes different bytes with identical file metadata', async () => {
+    const h = harness(portalPath, 'upload-response-lost');
+    await assert.rejects(h.saveDocument(h.values, [], ''), /Prima Guardar novamente/);
+    h.setFile({...h.file, bytes: 'file-B'});
+    await assert.rejects(h.saveDocument(h.values, [], ''), /Confirme primeiro/);
+    assert.equal(h.events.uploads, 1);
+    assert.equal(h.events.inserts, 0);
+    h.setFile({...h.file});
+    await h.saveDocument(h.values, [], '');
+    assert.equal(h.events.driveWrites, 1);
+  });
+
+  test(portalPath + ': a newer unconfirmed upload takes precedence over an earlier confirmed file', async () => {
+    const h = harness(portalPath, 'viewer-then-lost');
+    await assert.rejects(h.saveDocument(h.values, ['driver-1'], ''), /viewer insert failed/);
+    const replacement = {...h.file, bytes: 'file-B'};
+    h.setFile(replacement);
+    await assert.rejects(h.saveDocument(h.values, ['driver-1'], ''), /Prima Guardar novamente/);
+    h.setFile(h.file);
+    await assert.rejects(h.saveDocument(h.values, ['driver-1'], ''), /Confirme primeiro/);
+    assert.equal(h.events.uploads, 2);
+    assert.equal(h.events.updates, 0);
+    h.setFile({...replacement});
+    await h.saveDocument(h.values, ['driver-1'], '');
+    assert.equal(h.events.driveWrites, 2);
+    assert.equal(h.events.inserts, 1);
+    assert.equal(h.events.updates, 1);
+    assert.equal(h.events.updatedPayload.drive_file_id, 'validdriveid5678');
+    assert.equal(h.events.uploadCalls[2].recoverOnly, true);
+    assert.equal(h.events.uploadCalls[2].uploadId, h.events.uploadCalls[1].uploadId);
+    assert.notEqual(h.events.uploadCalls[2].uploadId, h.events.uploadCalls[0].uploadId);
   });
 
   test(portalPath + ': failed Drive recovery must never reupload', async () => {

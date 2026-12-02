@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#0f4c81">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <link rel="apple-touch-icon" href="./simplicity2take-logo.jpeg">
-    <link rel="stylesheet" href="./styles.css?v=v64-odometer-history" />
+    <link rel="stylesheet" href="./styles.css?v=v65-odometer-retry" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>window.pdfjsLib && (window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js');</script>
 </head>
@@ -110,6 +110,7 @@
         <label>Quilómetros inteiros no painel da viatura agora<input name="km" type="number" min="0" step="1" max="9007199254740991" required></label>
         <button class="primary-button" type="submit" disabled>Registar leitura manual</button>
         <p role="status" data-value data-status></p>
+        <button class="secondary-button" type="button" data-retry-history hidden>Voltar a consultar histórico</button>
         <h3>Histórico de leituras manuais</h3>
         <ol data-value></ol>
         <button class="secondary-button" type="button" data-older hidden>Ver leituras anteriores</button>
@@ -171,7 +172,7 @@
     <script src="./native-shift-ui.js?v=2"></script>
     <script src="./trip-conference.js?v=2"></script>
     <script src="./trip-conference-ui.js?v=3"></script>
-    <script src="./vehicle-manual-odometer.js?v=7"></script>
+    <script src="./vehicle-manual-odometer.js?v=8"></script>
     <script src="./app.js?v=v73-odometer-precision"></script>
     <script src="./uber-activity-view.js?v=v9-driver-status-only"></script>
   </body>

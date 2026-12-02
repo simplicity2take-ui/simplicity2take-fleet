@@ -4,11 +4,11 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 
 test('admin manual reading retries retain the request id and a previous dialog cannot show late data', async () => {
-  const field = {}, submit = {}, status = {}, heading = {}, auto = {}, close = {};
+  const retry = {}, field = {}, submit = {}, status = {}, heading = {}, auto = {}, close = {};
   const list = {replaceChildren(...items){this.items=items;}};
   const form = {elements:{km:field},reportValidity:()=>true,querySelector:()=>submit,reset(){field.valueAsNumber=NaN;}};
   const dialog = {
-    querySelector(selector){return {form, '[data-status]':status,ol:list,'[data-older]':{},'[data-history-status]':{},h2:heading,'[data-cartrack]':auto,'[data-close]':close}[selector];},
+    querySelector(selector){return {form, '[data-status]':status,'[data-retry-history]':retry,ol:list,'[data-older]':{},'[data-history-status]':{},h2:heading,'[data-cartrack]':auto,'[data-close]':close}[selector];},
     querySelectorAll(){return [status,heading,auto,list];}, showModal(){this.open=true;},close(){this.open=false;}
   };
   const store = new Map(), calls = [];
@@ -48,6 +48,31 @@ test('admin manual reading retries retain the request id and a previous dialog c
   assert.deepEqual(calls[0],calls[1]);
   assert.match(status.textContent,/Leitura registada/);
   assert.match(list.items[0].textContent,/0 km.*Registada por si/);
+  // The write is confirmed even if the following history read fails.
+  read=async()=>({error:{message:'offline'}});
+  field.valueAsNumber=101;
+  await send();
+  const confirmedWrites=calls.length;
+  assert.match(status.textContent,/Leitura registada.*indisponível/);
+  assert.equal(submit.disabled,true);
+  assert.equal(retry.hidden,false);
+  await send();
+  await retry.onclick();
+  assert.equal(calls.length,confirmedWrites);
+  assert.equal(retry.hidden,false);
+  let finishRefresh;
+  read=()=>new Promise(resolve=>{finishRefresh=resolve;});
+  const restoring=retry.onclick();
+  const readsAtStart=reads;
+  await retry.onclick();
+  assert.equal(reads,readsAtStart);
+  finishRefresh({data});
+  await restoring;
+  assert.equal(retry.hidden,true);
+  assert.equal(submit.disabled,false);
+  assert.match(status.textContent,/Leitura registada/);
+  assert.equal(calls.length,confirmedWrites);
+  read=async()=>({data});
   // Reload after the server committed but its response was lost. Later
   // readings can push the confirmed request outside the displayed page.
   const storageKey = 'fleet.manual-odometer.admin.v';
@@ -95,7 +120,12 @@ test('admin manual reading retries retain the request id and a previous dialog c
   exact={request_id:'in-flight',recorded_by:user.id,km:130};
   field.valueAsNumber=140;
   const beforeConfirm=calls.length;
+  read=async()=>({error:{message:'offline'}});
   await send();
+  assert.match(status.textContent,/130 km.*Histórico indisponível/);
+  assert.equal(submit.disabled,true);
+  read=async()=>({data});
+  await retry.onclick();
   assert.equal(calls.length,beforeConfirm);
   assert.match(status.textContent,/130 km/);
   assert.equal(field.valueAsNumber,140);
@@ -186,7 +216,7 @@ test('older readings are loaded per vehicle without skipping ties or repeating n
   const pageButton = {}, submit = {}, status = {}, historyStatus = {}, km = {};
   const list = {replaceChildren(...items) {this.items = items;}};
   const form = {elements:{km}, reset(){}, querySelector:()=>submit};
-  const nodes = {form, ol:list, '[data-older]':pageButton, '[data-status]':status,
+  const nodes = {form, ol:list, '[data-older]':pageButton, '[data-retry-history]':{}, '[data-status]':status,
     '[data-history-status]':historyStatus, h2:{}, '[data-cartrack]':{}, '[data-close]':{}};
   const dialog = {querySelector:s=>nodes[s], querySelectorAll:()=>[], showModal(){this.open=true;}, close(){this.open=false;}};
   const ctx = {window:{}, ShiftMileage:require('../shift-mileage.js'), document:{getElementById:()=>dialog, createElement:()=>({})},

@@ -102,11 +102,11 @@
       return km;
     }
 
-    function showConfirmedDifference(recordedKm, proposedKm, historyWarning = '') {
-      input.valueAsNumber = proposedKm;
-      status.textContent = `O pedido anterior registou ${recordedKm.toLocaleString('pt-PT')} km. Confirma o valor no painel antes de registar uma nova leitura.` + historyWarning;
+    function confirmedDifference(recordedKm) {
+      return `O pedido anterior registou ${recordedKm.toLocaleString('pt-PT')} km. Confirma o valor no painel antes de registar uma nova leitura.`;
     }
 
+    const retryHistory = dialog.querySelector('[data-retry-history]');
     const older = dialog.querySelector('[data-older]');
     const historyStatus = dialog.querySelector('[data-history-status]');
     const pageSize = 10;
@@ -170,7 +170,8 @@
       }
     };
 
-    async function refresh(saved = false) {
+    async function refresh(confirmation = '') {
+      retryHistory.hidden = true;
       revision++;
       history = [];
       older.hidden = true;
@@ -178,14 +179,14 @@
       historyStatus.textContent = '';
       ready = false;
       submit.disabled = true;
-      status.textContent = saved ? 'Leitura registada. A atualizar histórico…' : 'A consultar histórico…';
+      status.textContent = confirmation ? confirmation + ' A atualizar histórico…' : 'A consultar histórico…';
       try {
         const data = await readPage();
         if (!current()) return;
         displayPage(data);
-        status.textContent = saved ? 'Leitura registada.' : data.length ? '' : 'Sem leituras manuais.';
+        status.textContent = confirmation || (data.length ? '' : 'Sem leituras manuais.');
         const request = pendingRequest();
-        if (!saved && request?.id && Number.isSafeInteger(request.km) && request.km >= 0) {
+        if (!confirmation && request?.id && Number.isSafeInteger(request.km) && request.km >= 0) {
           const recordedKm = await findRequest(request, data);
           if (!current()) return;
           if (recordedKm !== null) {
@@ -193,7 +194,8 @@
             if (recordedKm === request.km) {
               status.textContent = 'Leitura anterior confirmada. Podes registar uma nova leitura.';
             } else {
-              showConfirmedDifference(recordedKm, request.km);
+              input.valueAsNumber = request.km;
+              status.textContent = confirmedDifference(recordedKm);
             }
           } else {
             input.valueAsNumber = request.km;
@@ -203,7 +205,12 @@
         ready = true;
         submit.disabled = false;
       } catch {
-        if (current()) status.textContent = (saved ? 'Leitura registada. ' : '') + 'Histórico indisponível. Fecha e volta a abrir para atualizar.';
+        if (!current()) return;
+        status.textContent = [confirmation, 'Histórico indisponível.'].filter(Boolean).join(' ');
+        retryHistory.hidden = false;
+        retryHistory.onclick = () => {
+          if (current() && !retryHistory.hidden) return refresh(confirmation);
+        };
       }
     }
 
@@ -225,11 +232,8 @@
           if (recordedKm !== null) {
             forgetRequest();
             form.reset();
-            await refresh(true);
-            if (current() && recordedKm !== km) {
-              const warning = ready ? '' : ' Histórico indisponível. Fecha e volta a abrir para atualizar.';
-              showConfirmedDifference(recordedKm, km, warning);
-            }
+            if (recordedKm !== km) input.valueAsNumber = km;
+            await refresh(recordedKm === km ? 'Leitura registada.' : confirmedDifference(recordedKm));
             return;
           }
         }
@@ -245,7 +249,7 @@
         if (error || !data) throw Error('unconfirmed');
         forgetRequest();
         form.reset();
-        await refresh(true);
+        await refresh('Leitura registada.');
       } catch {
         if (current()) {
           status.textContent = 'Registo por confirmar. Podes repetir o mesmo valor para confirmar o pedido.';

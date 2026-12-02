@@ -20,15 +20,25 @@ const root = path.resolve(__dirname, '..');
         km:4000-i, recorded_at:new Date(Date.UTC(2026,1,20-i)).toISOString(),
         recorded_by:'admin', request_id:String(i)
       }));
+      let offline = true;
       const client = {from() {
         let start = 0;
         const query = {select:()=>query, eq:()=>query, order:()=>query,
-          or(){start=10; return query;}, limit:async n=>({data:rows.slice(start,start+n)})};
+          or(){start=10; return query;}, limit:async n=>{
+            if (offline) {offline=false; return {error:{message:'offline'}};}
+            return {data:rows.slice(start,start+n)};
+          }};
         return query;
       }};
       await FleetManualOdometer.open({client, vehicle:{id:'vehicle',plate:'AA-00-AA'},
         getUser:()=>({id:'admin',role:'admin',status:'Ativo'}), cartrack:{label:'Sem CarTrack'}});
     });
+    const retry = page.getByRole('button',{name:'Voltar a consultar histórico'});
+    assert.equal(await retry.isVisible(),true);
+    assert.equal(await page.locator('[type=submit]').isDisabled(),true);
+    await retry.click();
+    assert.equal(await retry.isVisible(),false);
+    assert.equal(await page.locator('[type=submit]').isEnabled(),true);
     const button = page.locator('[data-older]');
     assert.equal(await page.locator('ol li').count(),10);
     await button.click();

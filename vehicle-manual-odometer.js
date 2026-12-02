@@ -107,6 +107,29 @@
       status.textContent = `O pedido anterior registou ${recordedKm.toLocaleString('pt-PT')} km. Confirma o valor no painel antes de registar uma nova leitura.` + historyWarning;
     }
 
+    const older = dialog.querySelector('[data-older]');
+    const historyStatus = dialog.querySelector('[data-history-status]');
+    const pageSize = 10;
+    let history = [];
+    let revision = 0;
+    async function readPage(last) {
+      let query = client.from('fleet_manual_odometer')
+        .select('recorded_at,km,recorded_by,request_id').eq('vehicle_id', vehicle.id);
+      if (last) {
+        // The cursor contains only the database timestamp and UUIDs from the last visible row.
+        const {recorded_at:at, recorded_by:author, request_id:id} = last;
+        query = query.or([
+          `recorded_at.lt."${at}"`,
+          `and(recorded_at.eq."${at}",recorded_by.gt.${author})`,
+          `and(recorded_at.eq."${at}",recorded_by.eq.${author},request_id.gt.${id})`
+        ].join(','));
+      }
+      const {data, error} = await query.order('recorded_at', {ascending:false})
+        .order('recorded_by').order('request_id').limit(pageSize + 1);
+      if (error || !Array.isArray(data)) throw Error('read');
+      return data;
+    }
+
     let ready = false;
     dialog.querySelector('h2').textContent = 'Leituras manuais · ' + vehicle.plate;
     dialog.querySelector('[data-cartrack]').textContent = cartrack.label;
@@ -114,27 +137,52 @@
     dialog.onclose = () => { if (!dialog.open) clear(); };
     dialog.showModal();
 
+    function displayPage(data) {
+      history = history.concat(data.slice(0, pageSize));
+      older.hidden = data.length <= pageSize;
+      const manualNotes = manualHistoryNotes(history);
+      list.replaceChildren(...history.map(row => {
+        const li = document.createElement('li');
+        const time = ShiftMileage.timestamp(row.recorded_at);
+        const km = manualKm(row);
+        const at = time === null ? 'Hora por confirmar' : new Date(time).toLocaleString('pt-PT', {timeZone:'Europe/Lisbon'}) + ' (Lisboa)';
+        li.textContent = `${Number(row.km).toLocaleString('pt-PT')} km · ${at} · ${row.recorded_by === user.id ? 'Registada por si' : 'Outro administrador'}`;
+        li.textContent += comparisonNote(km, time, row.recorded_at, cartrack.reading);
+        li.textContent += manualNotes.get(row.recorded_at) || '';
+        return li;
+      }));
+    }
+
+    older.onclick = async () => {
+      if (!current() || older.hidden || older.disabled) return;
+      const version = revision;
+      older.disabled = true;
+      historyStatus.textContent = 'A consultar leituras anteriores…';
+      try {
+        const data = await readPage(history[history.length - 1]);
+        if (!current() || version !== revision) return;
+        displayPage(data);
+        historyStatus.textContent = `${history.length} leituras apresentadas.`;
+      } catch {
+        if (current() && version === revision) historyStatus.textContent = 'Não foi possível consultar leituras anteriores. Tenta novamente.';
+      } finally {
+        if (current() && version === revision) older.disabled = false;
+      }
+    };
+
     async function refresh(saved = false) {
+      revision++;
+      history = [];
+      older.hidden = true;
+      older.disabled = false;
+      historyStatus.textContent = '';
       ready = false;
       submit.disabled = true;
       status.textContent = saved ? 'Leitura registada. A atualizar histórico…' : 'A consultar histórico…';
       try {
-        const {data, error} = await client.from('fleet_manual_odometer')
-          .select('recorded_at,km,recorded_by,request_id').eq('vehicle_id', vehicle.id)
-          .order('recorded_at', {ascending:false}).order('recorded_by').order('request_id').limit(10);
+        const data = await readPage();
         if (!current()) return;
-        if (error || !Array.isArray(data)) throw Error('read');
-        const manualNotes = manualHistoryNotes(data);
-        list.replaceChildren(...data.map(row => {
-          const li = document.createElement('li');
-          const time = ShiftMileage.timestamp(row.recorded_at);
-          const km = manualKm(row);
-          const at = time === null ? 'Hora por confirmar' : new Date(time).toLocaleString('pt-PT', {timeZone:'Europe/Lisbon'}) + ' (Lisboa)';
-          li.textContent = `${Number(row.km).toLocaleString('pt-PT')} km · ${at} · ${row.recorded_by === user.id ? 'Registada por si' : 'Outro administrador'}`;
-          li.textContent += comparisonNote(km, time, row.recorded_at, cartrack.reading);
-          li.textContent += manualNotes.get(row.recorded_at) || '';
-          return li;
-        }));
+        displayPage(data);
         status.textContent = saved ? 'Leitura registada.' : data.length ? '' : 'Sem leituras manuais.';
         const request = pendingRequest();
         if (!saved && request?.id && Number.isSafeInteger(request.km) && request.km >= 0) {

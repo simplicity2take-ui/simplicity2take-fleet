@@ -110,8 +110,10 @@
         <label>Quilómetros inteiros no painel da viatura agora<input name="km" type="number" min="0" step="1" max="9007199254740991" required></label>
         <button class="primary-button" type="submit" disabled>Registar leitura manual</button>
         <p role="status" data-value data-status></p>
-        <h3>Últimas 10 leituras manuais</h3>
+        <h3>Histórico de leituras manuais</h3>
         <ol data-value></ol>
+        <button class="secondary-button" type="button" data-older hidden>Ver leituras anteriores</button>
+        <p role="status" data-value data-history-status></p>
       </form>
     </dialog>
     <dialog id="entityModal">
@@ -169,7 +171,7 @@
     <script src="./native-shift-ui.js?v=2"></script>
     <script src="./trip-conference.js?v=2"></script>
     <script src="./trip-conference-ui.js?v=3"></script>
-    <script src="./vehicle-manual-odometer.js?v=6"></script>
+    <script src="./vehicle-manual-odometer.js?v=7"></script>
     <script src="./app.js?v=v73-odometer-precision"></script>
     <script src="./uber-activity-view.js?v=v9-driver-status-only"></script>
   </body>

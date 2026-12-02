@@ -8,7 +8,7 @@ test('admin manual reading retries retain the request id and a previous dialog c
   const list = {replaceChildren(...items){this.items=items;}};
   const form = {elements:{km:field},reportValidity:()=>true,querySelector:()=>submit,reset(){field.valueAsNumber=NaN;}};
   const dialog = {
-    querySelector(selector){return {form, '[data-status]':status,ol:list,h2:heading,'[data-cartrack]':auto,'[data-close]':close}[selector];},
+    querySelector(selector){return {form, '[data-status]':status,ol:list,'[data-older]':{},'[data-history-status]':{},h2:heading,'[data-cartrack]':auto,'[data-close]':close}[selector];},
     querySelectorAll(){return [status,heading,auto,list];}, showModal(){this.open=true;},close(){this.open=false;}
   };
   const store = new Map(), calls = [];
@@ -180,4 +180,77 @@ test('admin manual reading retries retain the request id and a previous dialog c
   await opening;
   assert.equal(dialog.open,false);
   assert.doesNotMatch(list.items[0].textContent,/9000/);
+});
+
+test('older readings are loaded per vehicle without skipping ties or repeating newly inserted readings', async () => {
+  const pageButton = {}, submit = {}, status = {}, historyStatus = {}, km = {};
+  const list = {replaceChildren(...items) {this.items = items;}};
+  const form = {elements:{km}, reset(){}, querySelector:()=>submit};
+  const nodes = {form, ol:list, '[data-older]':pageButton, '[data-status]':status,
+    '[data-history-status]':historyStatus, h2:{}, '[data-cartrack]':{}, '[data-close]':{}};
+  const dialog = {querySelector:s=>nodes[s], querySelectorAll:()=>[], showModal(){this.open=true;}, close(){this.open=false;}};
+  const ctx = {window:{}, ShiftMileage:require('../shift-mileage.js'), document:{getElementById:()=>dialog, createElement:()=>({})},
+    sessionStorage:{getItem:()=>null}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../vehicle-manual-odometer.js'),'utf8'),ctx);
+  const admin = '00000000-0000-4000-8000-000000000001';
+  const other = '00000000-0000-4000-8000-000000000002';
+  const timestamp = '2026-07-01T10:00:00.000001+00:00';
+  const rows = Array.from({length:12},(_,i)=>({km:i<10?100:101,recorded_at:timestamp,
+    recorded_by:i<11?admin:other,request_id:'00000000-0000-4000-8001-'+String(i+1).padStart(12,'0')}));
+  let stored = rows.slice(), fail = false, delayOlder = false, finish;
+  const queries = [];
+  const client = {from(table){
+    assert.equal(table,'fleet_manual_odometer');
+    const q={order:[],filter:null}; queries.push(q);
+    return {select(){return this;}, eq(key,value){assert.equal(key,'vehicle_id');q.vehicle=value;return this;},
+      order(key){q.order.push(key);return this;},or(filter){q.filter=filter;return this;},
+      async limit(n){
+        assert.equal(n,11);
+        assert.deepEqual(q.order,['recorded_at','recorded_by','request_id']);
+        if (fail) return {error:{message:'offline'}};
+        if (q.filter) {
+          const last=rows[9];
+          assert.equal(q.filter,'recorded_at.lt."'+timestamp+'",and(recorded_at.eq."'+timestamp+'",recorded_by.gt.'+admin+'),and(recorded_at.eq."'+timestamp+'",recorded_by.eq.'+admin+',request_id.gt.'+last.request_id+')');
+          if (delayOlder) return new Promise(resolve=>{finish=resolve;});
+          return {data:rows.slice(10)};
+        }
+        if(q.vehicle==='slow') return new Promise(resolve=>{finish=resolve;});
+        return {data:stored.slice(0,n)};
+      }};
+  }};
+  const open=id=>ctx.window.FleetManualOdometer.open({vehicle:{id,plate:id},client,getUser:()=>({id:admin,role:'admin',status:'Ativo'}),cartrack:{label:'Sem CarTrack'}});
+  await open('A');
+  assert.equal(list.items.length,10);
+  assert.equal(pageButton.hidden,false);
+  stored.unshift({...rows[0],recorded_at:'2026-07-02T10:00:00Z'});
+  fail=true;
+  await pageButton.onclick();
+  assert.equal(list.items.length,10);
+  assert.match(historyStatus.textContent,/tenta novamente/i);
+  assert.equal(submit.disabled,false);
+  fail=false;
+  await pageButton.onclick();
+  assert.equal(list.items.length,12);
+  assert.equal(pageButton.hidden,true);
+  assert.ok(list.items.every(item=>item.textContent.includes('diferentes no mesmo instante')));
+  assert.deepEqual(queries.map(q=>q.vehicle),['A','A','A']);
+  stored=rows.slice();
+  await open('A');
+  delayOlder=true;
+  const delayedPage=pageButton.onclick();
+  await pageButton.onclick();
+  assert.equal(queries.length,5,'double click must not start another page request');
+  stored=[];
+  await open('B');
+  finish({data:rows.slice(10)});
+  await delayedPage;
+  assert.equal(list.items.length,0);
+  assert.equal(pageButton.hidden,true);
+  const slow=open('slow');
+  stored=[];
+  await open('B');
+  finish({data:rows});
+  await slow;
+  assert.equal(list.items.length,0);
+  assert.equal(pageButton.hidden,true);
 });

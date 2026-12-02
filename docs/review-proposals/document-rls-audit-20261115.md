@@ -55,3 +55,5 @@ Os dois portais aplicam as mesmas condições de titularidade, partilha da empre
 A ficha da viatura, incluindo o acesso por QR, apresenta a categoria Licença TVDE. A lista administrativa inclui a licença e permite consultar o documento expirado para substituição. O teste de permissões usa licenças fictícias da viatura atribuída e de outra viatura, com datas válidas e expiradas, nos dois portais.
 
 Nos dois portais, o painel de documentos, os atalhos de carregamento e a sugestão de SmartDocs usam as mesmas seis categorias de viatura. Os registos históricos «Seguro» e «IPO» aparecem em «Condições Particulares» e «Inspeção (INSP)», respetivamente. A consulta mantém os documentos originais. A categoria «Outros» permanece independente da Licença TVDE.
+
+O SmartDocs avalia a validade na pré-visualização pelo dia civil de Lisboa, incluindo quando o dispositivo usa outro fuso horário. Para um período de validade escrito no documento, só propõe a data final se ambas as datas existirem no calendário e o fim for igual ou posterior ao início. Os testes usam documentos fictícios, datas bissextas e a passagem da meia-noite de Lisboa no verão e no inverno.

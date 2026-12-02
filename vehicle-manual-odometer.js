@@ -53,9 +53,13 @@
     return notes;
   }
 
+  function activeAdminId(user) {
+    return user?.role === 'admin' && user.status === 'Ativo' ? user.id : null;
+  }
+
   async function open({vehicle, client, getUser, cartrack}) {
     const user = getUser();
-    if (user?.role !== 'admin' || !user.id || !vehicle?.id) return;
+    if (!activeAdminId(user) || !vehicle?.id) return;
     clear();
     const dialog = document.getElementById('manualOdometerDialog');
     const form = dialog.querySelector('form');
@@ -65,7 +69,7 @@
     const list = dialog.querySelector('ol');
     const context = {userId:user.id, vehicleId:vehicle.id};
     active = context;
-    const current = () => active === context && dialog.open && getUser()?.id === user.id && getUser()?.role === 'admin';
+    const current = () => active === context && dialog.open && activeAdminId(getUser()) === context.userId;
     const key = 'fleet.manual-odometer.' + user.id + '.' + vehicle.id;
     function pendingRequest() {
       if (pending.has(key)) return pending.get(key);
@@ -75,6 +79,26 @@
       pending.delete(key);
       try { sessionStorage.removeItem(key); } catch {}
     }
+    async function findRequest(request, rows = []) {
+      const matches = row => row.recorded_by === user.id && row.request_id === request.id;
+      let record = rows.find(matches);
+      if (!record) {
+        const lookup = await client.from('fleet_manual_odometer').select('recorded_by,request_id,km')
+          .eq('vehicle_id', vehicle.id).eq('recorded_by', user.id).eq('request_id', request.id).maybeSingle();
+        if (lookup.error) throw Error('read');
+        record = lookup.data;
+      }
+      if (!record) return null;
+      const km = manualKm(record);
+      if (!matches(record) || km === null) throw Error('read');
+      return km;
+    }
+
+    function showConfirmedDifference(recordedKm, proposedKm, historyWarning = '') {
+      input.valueAsNumber = proposedKm;
+      status.textContent = `O pedido anterior registou ${recordedKm.toLocaleString('pt-PT')} km. Confirma o valor no painel antes de registar uma nova leitura.` + historyWarning;
+    }
+
     let ready = false;
     dialog.querySelector('h2').textContent = 'Leituras manuais · ' + vehicle.plate;
     dialog.querySelector('[data-cartrack]').textContent = cartrack.label;
@@ -106,18 +130,15 @@
         status.textContent = saved ? 'Leitura registada.' : data.length ? '' : 'Sem leituras manuais.';
         const request = pendingRequest();
         if (!saved && request?.id && Number.isSafeInteger(request.km) && request.km >= 0) {
-          const matches = row => row.recorded_by === user.id && row.request_id === request.id;
-          let record = data.find(matches);
-          if (!record) {
-            const lookup = await client.from('fleet_manual_odometer').select('recorded_by,request_id,km')
-              .eq('vehicle_id', vehicle.id).eq('recorded_by', user.id).eq('request_id', request.id).maybeSingle();
-            if (!current()) return;
-            if (lookup.error) throw Error('read');
-            record = lookup.data;
-          }
-          if (record && matches(record) && Number(record.km) === request.km) {
+          const recordedKm = await findRequest(request, data);
+          if (!current()) return;
+          if (recordedKm !== null) {
             forgetRequest();
-            status.textContent = 'Leitura anterior confirmada. Podes registar uma nova leitura.';
+            if (recordedKm === request.km) {
+              status.textContent = 'Leitura anterior confirmada. Podes registar uma nova leitura.';
+            } else {
+              showConfirmedDifference(recordedKm, request.km);
+            }
           } else {
             input.valueAsNumber = request.km;
             status.textContent = 'Leitura por confirmar. Repete o registo para confirmar este pedido.';
@@ -141,8 +162,24 @@
       status.textContent = 'A registar…';
       // Recover the same command on a transport failure, including a page reload.
       try {
-        let request = pendingRequest();
-        if (!request || request.km !== km || !request.id) request = {km, id:crypto.randomUUID()};
+        const previous = pendingRequest();
+        if (previous?.id) {
+          const recordedKm = await findRequest(previous);
+          if (!current()) return;
+          if (recordedKm !== null) {
+            forgetRequest();
+            form.reset();
+            await refresh(true);
+            if (current() && recordedKm !== km) {
+              const warning = ready ? '' : ' Histórico indisponível. Fecha e volta a abrir para atualizar.';
+              showConfirmedDifference(recordedKm, km, warning);
+            }
+            return;
+          }
+        }
+        // A missing row can still be in flight. Keeping its key lets the
+        // database accept at most one value even when the administrator edits it.
+        const request = {km, id:previous?.id || crypto.randomUUID()};
         pending.set(key, request);
         try { sessionStorage.setItem(key, JSON.stringify(request)); } catch {}
         const {data, error} = await client.rpc('fleet_record_manual_odometer', {

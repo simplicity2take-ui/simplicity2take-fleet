@@ -16,9 +16,9 @@ test('admin manual reading retries retain the request id and a previous dialog c
     sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../vehicle-manual-odometer.js'),'utf8'),c);
   const controller=c.window.FleetManualOdometer;
-  const user={id:'admin',role:'driver'};
-  let data=[], read=async()=>({data}), reads=0, exact=null;
-  const client={from(){reads++;return {select(){return this;},eq(){return this;},maybeSingle:async()=>({data:exact}),order(){return this;},limit:()=>read()};},
+  const user={id:'admin',role:'driver',status:'Ativo'};
+  let data=[], read=async()=>({data}), reads=0, exact=null, lookupError=null;
+  const client={from(){reads++;return {select(){return this;},eq(){return this;},maybeSingle:async()=>({data:exact,error:lookupError}),order(){return this;},limit:()=>read()};},
     async rpc(name,args){
       assert.equal(name,'fleet_record_manual_odometer');
       calls.push(args);
@@ -30,10 +30,18 @@ test('admin manual reading retries retain the request id and a previous dialog c
   await controller.open(options);
   assert.equal(reads,0);
   user.role='admin';
+  user.status='Inativo';
+  await controller.open(options);
+  assert.equal(reads,0);
+  user.status='Ativo';
   await controller.open(options);
   assert.equal(submit.disabled,false);
   field.valueAsNumber=0;
   const send=()=>form.onsubmit({preventDefault(){}});
+  user.status='Inativo';
+  await send();
+  assert.equal(calls.length,0);
+  user.status='Ativo';
   await send();
   assert.match(status.textContent,/por confirmar/);
   await send();
@@ -59,6 +67,54 @@ test('admin manual reading retries retain the request id and a previous dialog c
   assert.equal(field.valueAsNumber,1);
   await send();
   assert.equal(calls.at(-1).p_request_id,'not-yet-saved');
+  // A corrected value must not allocate a second request while the original is uncertain.
+  store.set(storageKey, JSON.stringify({id:'correction', km:110}));
+  exact=null;
+  await controller.open(options);
+  field.valueAsNumber=120;
+  await send();
+  assert.equal(calls.at(-1).p_request_id,'correction');
+  assert.equal(calls.at(-1).p_km,120);
+  // The earlier value can win a race against the correction. Show what was
+  // actually recorded and require another submit for a distinct observation.
+  store.set(storageKey, JSON.stringify({id:'correction', km:120}));
+  exact={request_id:'correction', recorded_by:user.id, km:110};
+  await controller.open(options);
+  assert.match(status.textContent,/110 km/);
+  assert.equal(store.has(storageKey),false);
+  assert.equal(field.valueAsNumber,120);
+  const oldCount=calls.length;
+  await send();
+  assert.equal(calls.length,oldCount+1);
+  assert.notEqual(calls.at(-1).p_request_id,'correction');
+  // If the original is already committed when the administrator edits in
+  // the open form, confirm it first without automatically writing a second row.
+  store.set(storageKey, JSON.stringify({id:'in-flight', km:130}));
+  exact=null;
+  await controller.open(options);
+  exact={request_id:'in-flight',recorded_by:user.id,km:130};
+  field.valueAsNumber=140;
+  const beforeConfirm=calls.length;
+  await send();
+  assert.equal(calls.length,beforeConfirm);
+  assert.match(status.textContent,/130 km/);
+  assert.equal(field.valueAsNumber,140);
+  await send();
+  assert.equal(calls.length,beforeConfirm+1);
+  assert.notEqual(calls.at(-1).p_request_id,'in-flight');
+  store.set(storageKey, JSON.stringify({id:'uncertain', km:150}));
+  exact=null;
+  await controller.open(options);
+  field.valueAsNumber=155;
+  lookupError={message:'offline'};
+  const beforeFailure=calls.length;
+  await send();
+  assert.equal(calls.length,beforeFailure);
+  assert.deepEqual(JSON.parse(store.get(storageKey)),{id:'uncertain',km:150});
+  lookupError=null;
+  await send();
+  assert.equal(calls.at(-1).p_request_id,'uncertain');
+  assert.equal(calls.at(-1).p_km,155);
   const before = Date.parse('2026-07-01T10:00:00Z');
   const after = before + 3600000;
   options.cartrack = {label:'CarTrack', reading:{at:before, km:100.5}};

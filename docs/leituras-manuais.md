@@ -8,6 +8,8 @@ Entre as dez leituras manuais visíveis, o portal sinaliza uma descida em relaç
 
 Ao reabrir a ficha depois de uma resposta perdida, o portal procura o pedido pelo autor, pela viatura e pelo identificador, mesmo fora das dez leituras apresentadas. Se a base confirmar a leitura, uma nova observação com os mesmos quilómetros recebe um identificador próprio. Se o pedido ainda estiver por confirmar, o formulário recupera o valor e conserva o identificador para a repetição.
 
+Se o administrador alterar os quilómetros depois de uma falha de ligação, o portal consulta o pedido antes de o repetir. Enquanto não encontrar o registo, reutiliza o identificador original, mesmo para o valor corrigido. Se as duas tentativas chegarem à base, fica registado apenas o valor aceite primeiro. O portal mostra esse valor quando confirma o pedido. Se for diferente do valor no formulário, o administrador pode conferir o painel e submeter uma nova observação. Uma falha na consulta conserva o pedido pendente.
+
 ## Dependência e verificação
 
 O SQL proposto em `supabase/sql/vehicle-manual-odometer.sql` depende de `vehicles.id`, `profiles.id/role/status`, de `auth.uid()` e das políticas de visibilidade das viaturas. A instalação é uma operação separada. Sem a tabela, o formulário mostra o histórico indisponível e a restante ficha continua funcional.

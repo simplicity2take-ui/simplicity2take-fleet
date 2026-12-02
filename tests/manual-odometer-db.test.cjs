@@ -31,6 +31,17 @@ test('manual readings enforce vehicle visibility, active admin, immutable histor
     await assert.rejects(save(car,100,request));
     await assert.rejects(save(other,100,uuid(10)));
     for(const km of [-1,1.1,'NaN','Infinity']) await assert.rejects(save(car,km,uuid(11)));
+    // Either version of a corrected request can arrive first after a lost reply.
+    // In both arrival orders the accepted value and its original time survive.
+    for (const [first, later] of [[150,155],[155,150]]) {
+      const key = uuid(first);
+      const accepted = await save(car,first,key);
+      await assert.rejects(save(car,later,key), /Pedido de leitura já utilizado/);
+      const stored = await db.query('select km, recorded_at as at from fleet_manual_odometer where request_id=$1',[key]);
+      assert.equal(stored.rows.length,1);
+      assert.equal(Number(stored.rows[0].km),first);
+      assert.deepEqual(stored.rows[0].at,accepted.rows[0].at);
+    }
     assert.equal((await db.query('select recorded_by from fleet_manual_odometer')).rows[0].recorded_by,admin);
     await assert.rejects(db.query('update fleet_manual_odometer set km=250'));
     await assert.rejects(db.query('delete from fleet_manual_odometer'));
@@ -43,12 +54,12 @@ test('manual readings enforce vehicle visibility, active admin, immutable histor
     await db.exec('reset role; set role anon');
     await assert.rejects(save(car,10));
     await db.exec('reset role');
-    assert.equal((await db.query('select count(*)::int as n from fleet_manual_odometer')).rows[0].n,1);
+    assert.equal((await db.query('select count(*)::int as n from fleet_manual_odometer')).rows[0].n,3);
     const restored = new PGlite({loadDataDir: await db.dumpDataDir()});
     try {
       await restored.exec('set role authenticated');
       await restored.query("select set_config('fixture.uid',$1,false)", [admin]);
-      const recovered = await restored.query('select vehicle_id,recorded_by,recorded_at as at,km from fleet_manual_odometer');
+      const recovered = await restored.query('select vehicle_id,recorded_by,recorded_at as at,km from fleet_manual_odometer where request_id=$1',[request]);
       assert.equal(recovered.rows[0].vehicle_id,car);
       assert.equal(recovered.rows[0].recorded_by,admin);
       assert.equal(Number(recovered.rows[0].km),0);

@@ -746,7 +746,12 @@ async function login(identifier, password) {
 }
 
 async function startAuthenticatedSession(user) {
+  resetDocumentSession();
+  const generation = state.sessionGeneration;
+  state.openingSessionUserId = user.id;
   const { data: profile, error } = await supabaseClient.from("profiles").select("*").eq("id", user.id).single();
+  if (generation !== state.sessionGeneration) return;
+  state.openingSessionUserId = null;
   if (error || !profile) {
     await supabaseClient.auth.signOut();
     throw error || new Error("Perfil não encontrado.");
@@ -759,27 +764,37 @@ async function startAuthenticatedSession(user) {
     await supabaseClient.auth.signOut();
     throw new Error("Conta inativa.");
   }
-  resetDocumentSession();
   state.profile = { ...profile, email: profile.email || user.email };
   state.sessionUserId = user.id;
   await loadBackendData();
+  if (generation !== state.sessionGeneration) return;
   await loadNativeShiftAccess();
+  if (generation !== state.sessionGeneration) return;
   state.activeView = profile.role === "admin" ? "dashboard" : state.nativeShiftAvailable ? "shift" : "vehicles";
   if(profile.role==='driver'&&state.nativeShiftAvailable)await nativeShiftPortal.load();
+  if (generation !== state.sessionGeneration) return;
   await openRequestedVehicle();
+  if (generation !== state.sessionGeneration) return;
   selectors.loginScreen.classList.add("hidden");
   selectors.appShell.classList.remove("hidden");
   renderApp();
 }
 
 async function logout() {
-  resetDocumentSession();
+  clearPortalSession();
   await supabaseClient.auth.signOut();
+}
+
+function clearPortalSession() {
+  resetDocumentSession();
+  state.openingSessionUserId = null;
+  state.backendReady = false;
+  state.vehicleSearch = "";
   state.sessionUserId = null;
+  state.profile = null;
   nativeShiftPortal.clear();
   tripConferencePortal.clear();
-  state.nativeShiftAvailable=false;
-  state.profile = null;
+  state.nativeShiftAvailable = false;
   state.boltOnlineRead = null;
   state.shiftMileage = null;
   state.shiftRegister = null;
@@ -796,7 +811,26 @@ async function logout() {
   state.cartrackIgnitionHistory = null;
   state.cartrackIgnitionPlate = "";
   state.cartrackIgnitionDay = "";
+  state.requestedVehicleId = null;
+  state.requestedDriverId = null;
+  state.drivers = [];
+  state.vehicles = [];
+  state.documents = [];
+  state.applications = [];
+  state.activityEvents = [];
+  state.tripRecords = [];
+  state.uberTripCount = 0;
+  state.cartrackVehicles = [];
+  state.cartrackSnapshots = [];
   selectors.appShell.classList.add("hidden");
+  selectors.content.innerHTML = "";
+  const qrModal = document.querySelector("#qrModal");
+  if (qrModal) {
+    qrModal.close();
+    qrModal.querySelector("#qrCode").replaceChildren();
+    qrModal.querySelector("#qrTitle").textContent = "QR da viatura";
+    qrModal.querySelector("#qrCaption").textContent = "";
+  }
   selectors.loginScreen.classList.remove("hidden");
   selectors.loginPassword.value = "";
 }
@@ -3355,38 +3389,18 @@ function bindPortalEvents() {
   });
 
   supabaseClient.auth.onAuthStateChange((event, session) => {
-    if (event === "SIGNED_IN" && state.sessionUserId && session?.user?.id !== state.sessionUserId) {
-      resetDocumentSession();
-    }
-    if (event === "SIGNED_OUT") {
-      resetDocumentSession();
-      state.sessionUserId = null;
-      nativeShiftPortal.clear();
-      tripConferencePortal.clear();
-  state.nativeShiftAvailable=false;
-  state.profile = null;
-  state.boltOnlineRead = null;
-  state.shiftMileage = null;
-  state.shiftRegister = null;
-  state.shiftRegisterDay = null;
-  state.shiftRegisterFilter = null;
-  state.uberRideHistory = null;
-  state.uberRideDay = null;
-  state.uberRideFilter = null;
-  state.boltRideHistory = null;
-  state.boltRideDay = null;
-  state.boltRideFilter = null;
-  state.boltConfigCheck = null;
-  state.boltConfigSuffix = "";
-  state.cartrackIgnitionHistory = null;
-  state.cartrackIgnitionPlate = "";
-  state.cartrackIgnitionDay = "";
-      selectors.appShell.classList.add("hidden");
-      selectors.loginScreen.classList.remove("hidden");
+    const portalUserId = state.openingSessionUserId || state.sessionUserId;
+    const switched = event === "SIGNED_IN" && portalUserId && session?.user?.id !== portalUserId;
+    if (switched || event === "SIGNED_OUT") {
+      clearPortalSession();
+      // Normal startup validates the new profile. QR access requires its own driver login.
+      if (switched && !isVehicleQrMode()) window.location.reload();
     }
   });
 
+  const generation = state.sessionGeneration;
   supabaseClient.auth.getSession().then(async ({ data }) => {
+    if (generation !== state.sessionGeneration) return;
     if (isVehicleQrMode()) {
       if (data.session?.user) await supabaseClient.auth.signOut({ scope: "local" });
       selectors.loginOptions.innerHTML = '<div class="smartdocs-box"><strong>Acesso de motorista</strong><p>Entre com a conta do motorista autorizado para esta viatura.</p></div>';

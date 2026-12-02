@@ -97,3 +97,7 @@ Dois ficheiros com o mesmo nome e tamanho podem ter conteúdos diferentes. Se a 
 O Fleet fecha o formulário e descarta as referências temporárias do carregamento e a pré-visualização quando termina a sessão ou muda de conta. Cada gravação fica associada à sessão em que começou. Ao receber uma resposta tardia, o portal interrompe os passos seguintes, incluindo a associação do ficheiro ao documento e a atualização dos visualizadores. Uma atualização da lista iniciada na sessão anterior também é descartada.
 
 Um pedido que já tenha chegado ao Drive ou à base de dados pode ter produzido efeito antes da saída. Nesse caso, o administrador deve confirmar o resultado antes de repetir a operação. A recuperação em memória só está disponível enquanto a sessão original estiver aberta.
+
+Se outra aba do navegador mudar de conta, o Fleet fecha as fichas abertas, retira o QR apresentado e limpa os dados da sessão anterior. No portal normal, a página volta a carregar e valida o perfil da nova conta antes de apresentar a área privada. No acesso por QR, regressa ao início de sessão do motorista. Uma notificação de início de sessão repetida para a conta atual conserva o formulário aberto. Se a sessão terminar durante a consulta do perfil ou o carregamento inicial, a resposta anterior não deve reabrir o portal.
+
+O teste de navegador `tests/account-switch-browser.cjs` usa perfis fictícios e interceta todos os pedidos. Verifica a troca de administrador para motorista no portal principal com a ficha de documento aberta e a troca entre dois motoristas no portal de teste.

@@ -15,9 +15,9 @@
  }
  // A platform reference identifies one service. Inspect all completed copies
  // before assigning any of them to a driver or vehicle.
- function conflictingTripOwners(trips) {
-   const owners = new Map();
-   const ambiguous = new Set();
+ function tripReferenceConflicts(trips) {
+   const firstCopies = new Map();
+   const conflicts = new Map();
    for (const trip of trips) {
      if (trip.order_status !== 'completed' || !['uber','bolt'].includes(trip.platform)) continue;
      const reference = String(trip.source_trip_id ?? '').trim();
@@ -25,10 +25,23 @@
      const key = trip.platform + '|' + reference;
      const identity = JSON.stringify([trip.driver_id, trip.platform_driver_uuid,
        trip.vehicle_id, trip.platform_vehicle_uuid, plate(trip.vehicle_plate)]);
-     if (owners.has(key) && owners.get(key) !== identity) ambiguous.add(key);
-     else owners.set(key, identity);
+     const serviceTimes = [trip.accepted_at, trip.pickup_at, trip.dropoff_at, trip.finished_at]
+       .map(value => {
+         if (value == null || value === '') return null;
+         const instant = stamp(value);
+         return Number.isFinite(instant) ? instant : String(value);
+       });
+     const times = JSON.stringify(serviceTimes);
+     const first = firstCopies.get(key);
+     if (!first) firstCopies.set(key, {identity, times});
+     else if (first.identity !== identity) conflicts.set(key, 'conflicting_trip_owners');
+     else if (first.times !== times && !conflicts.has(key)) conflicts.set(key, 'conflicting_trip_times');
    }
-   return ambiguous;
+   return conflicts;
+ }
+ function conflictingTripOwners(trips) {
+   return new Set([...tripReferenceConflicts(trips)]
+     .filter(([, reason]) => reason === 'conflicting_trip_owners').map(([key]) => key));
  }
  function reviewTrips(shift,trips,driver,partial=false){
    const flags=new Set(['platform_coverage_unconfirmed']),counts={uber:0,bolt:0};
@@ -38,7 +51,7 @@
    if(end-start>36*3600000||end===start){flags.add('shift_duration_review');conflicts++;}
    if(shift.closure_kind==='admin'){flags.add('admin_closure_requires_review');conflicts++;}
    if(partial)flags.add('partial_trip_history');
-   const ambiguous = conflictingTripOwners(trips);
+   const ambiguous = tripReferenceConflicts(trips);
    const seen=new Set();
    for(const t of trips){
      if (t.order_status !== 'completed' || !['uber','bolt'].includes(t.platform)) continue;
@@ -77,7 +90,7 @@
      }
      const key = t.platform + '|' + sourceId;
      if (ambiguous.has(key)) {
-       flags.add('conflicting_trip_owners');
+       flags.add(ambiguous.get(key));
        conflicts++;
        continue;
      }
@@ -95,6 +108,6 @@
    }
    return {state:conflicts?'review':partial||(!counts.uber&&!counts.bolt)?'pending':'checked_available_data',flags:[...flags],counts};
  }
- const api={qrToken,session,reviewTrips,conflictingTripOwners};
+ const api={qrToken,session,reviewTrips,conflictingTripOwners,tripReferenceConflicts};
  if(typeof module==='object'&&module.exports)module.exports=api;else root.NativeShifts=api;
 })(typeof globalThis==='undefined'?this:globalThis);

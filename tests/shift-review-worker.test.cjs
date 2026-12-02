@@ -48,6 +48,16 @@ const {stripTypeScriptTypes}=require('node:module');
      return {data:rows,count:rows.length,error:null};
    };
  }
+ const changedTime={...trip,id:'row-2',source_trip_id:' t ',finished_at:'2026-11-10T11:05:00Z'};
+ const independent={...trip,id:'row-3',source_trip_id:'independent'};
+ for (const records of [[trip,changedTime,independent],[changedTime,trip,independent]]) {
+   tripPage=filteredPage(records);
+   assert.equal((await call('scoped-test-key')).status,200);
+   const review=writes.at(-1).trip_review;
+   assert.equal(review.counts.uber,1);
+   assert.equal(review.state,'review');
+   assert.ok(review.flags.includes('conflicting_trip_times'));
+ }
  const cancelled={...trip,order_status:'rider_cancelled'};
  tripPage=filteredPage([cancelled]);
  assert.equal((await call('scoped-test-key')).status,200);

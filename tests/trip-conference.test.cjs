@@ -201,3 +201,33 @@ test('conflicting ownership of a completed platform reference never chooses the 
     }
   }
 });
+
+test('completed copies with different service times cannot assign the reference to a shift', () => {
+  const {reviewTrips} = require('../native-shifts.js');
+  const shift = {driver_id:'d1',vehicle_id:'v1',started_at:events[0].registered_at,ended_at:events[1].registered_at};
+  const independent = {...trip,source_trip_id:'independent'};
+  for (const change of [
+    {accepted_at:'2026-11-10T11:05:00Z'},
+    {pickup_at:'2026-11-10T11:10:00Z'},
+    {dropoff_at:'2026-11-10T11:25:00Z'},
+    {finished_at:'2026-11-10T12:05:00Z'},
+  ]) {
+    const changed = {...trip,...change,id:'second'};
+    for (const trips of [[trip,changed,independent],[changed,trip,independent]]) {
+      const panel = run({trips});
+      assert.equal(panel.completed,1);
+      assert.equal(panel.invalidTimes,1);
+      assert.equal(panel.duplicateTrips,1);
+      const review = reviewTrips(shift,trips,drivers[0]);
+      assert.equal(review.counts.bolt,1);
+      assert.equal(review.state,'review');
+      assert.ok(review.flags.includes('conflicting_trip_times'));
+    }
+  }
+  const equivalent = {...trip, id:'equivalent', accepted_at:'2026-11-10T12:00:00+01:00',
+    observed_at:'2026-11-10T12:30:00Z'};
+  const panel = run({trips:[trip,equivalent]});
+  assert.equal(panel.completed,1);
+  assert.equal(panel.invalidTimes,0);
+  assert.equal(reviewTrips(shift,[equivalent,trip],drivers[0]).counts.bolt,1);
+});

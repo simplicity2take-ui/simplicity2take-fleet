@@ -63,7 +63,7 @@
       }))s.flags.push('conflicting_declaration');
     }
     const result={groups:[],completed:0,excludedNonCompleted:0,undated:0,invalidTimes:0,identityPending:[],duplicateTrips:0,excludedTestSessions,partial,coverageVerified:false};
-    const ambiguous = nativeShifts.conflictingTripOwners(trips);
+    const ambiguous = nativeShifts.tripReferenceConflicts(trips);
     const groups=new Map(),seen=new Set();
     for(const t of trips){
       if(!['uber','bolt'].includes(t.platform))continue;
@@ -73,7 +73,9 @@
       const key=t.platform+'|'+sourceId;
       if(seen.has(key)){result.duplicateTrips++;result.partial=true;continue;}seen.add(key);
       if (ambiguous.has(key)) {
-        result.identityPending.push({source_trip_id:sourceId, platform:t.platform, reason:'conflicting_trip_owners'});
+        const reason = ambiguous.get(key);
+        if (reason === 'conflicting_trip_times') result.invalidTimes++;
+        else result.identityPending.push({source_trip_id:sourceId, platform:t.platform, reason});
         result.partial=true;
         continue;
       }

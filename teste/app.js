@@ -2334,7 +2334,7 @@ function modalFields(type, id) {
       ${field("name", "Nome do documento", doc.name)}
       ${selectField("type", "Tipo", documentTypes, doc.type || "Carta de Condução")}
       ${field("expiryDate", "Data de validade (se aplicável)", doc.expiryDate, "date", false, "", false)}
-      ${selectField("driverId", "Motorista associado (privado)", state.drivers.map(driver => [driver.id, driver.name]), selectedDriver)}
+      ${selectField("driverId", "Motorista associado (privado)", [["", "Selecione o motorista"], ...state.drivers.map(driver => [driver.id, driver.name])], selectedDriver)}
     `;
   }
 
@@ -2348,7 +2348,7 @@ function modalFields(type, id) {
     ${field("name", "Nome do documento", doc.name)}
     ${selectField("type", "Tipo", vehicleDocumentTypes, vehicleDocumentCategory(doc.type) || "DUA")}
     ${field("expiryDate", "Data de validade (se aplicável)", doc.expiryDate, "date", false, "", false)}
-    ${selectField("vehicleId", "Veículo associado", state.vehicles.map(vehicle => [vehicle.id, vehicle.plate + " — " + vehicle.brand + " " + vehicle.model]), selectedVehicle)}
+    ${selectField("vehicleId", "Veículo associado", [["", "Selecione a viatura"], ...state.vehicles.map(vehicle => [vehicle.id, vehicle.plate + " — " + vehicle.brand + " " + vehicle.model])], selectedVehicle)}
     ${checkList("viewerDriverIds", "Visualização adicional (apenas documentos sem motorista)", state.drivers, doc.viewerDriverIds || [])}
   `;
 }
@@ -2388,18 +2388,20 @@ function normalizePlate(value) {
 
 function findVehicleFromFilename(fileName) {
   const normalized = normalizePlate(fileName);
-  return state.vehicles.find(vehicle => {
+  const matches = state.vehicles.filter(vehicle => {
     const plate = normalizePlate(vehicle.plate);
     return plate && normalized.includes(plate);
-  }) || null;
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function findDriverFromFilename(fileName) {
   const normalized = normalizeText(fileName);
-  return state.drivers
-    .filter(driver => driver.name)
-    .sort((a, b) => b.name.length - a.name.length)
-    .find(driver => normalized.includes(normalizeText(driver.name))) || null;
+  const matches = state.drivers.filter(driver => {
+    const name = normalizeText(driver.name || "");
+    return name && normalized.includes(name);
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function smartDocumentScope(fileName, type, driver, vehicle) {
@@ -2498,8 +2500,14 @@ let documentAnalysisRun = 0;
 function wireSmartDocsUpload() {
   selectors.modalFields.querySelector('[name="expiryDate"]')?.addEventListener("input", updateSmartValidityStatus);
   const fileInput = selectors.modalFields.querySelector('input[name="file"]');
+  const scope = state.documentContext || "company";
+  const owner = scope === "company" ? null : selectors.modalFields.querySelector(`[name="${scope}Id"]`);
+  let suggestedOwner = "";
+  owner?.addEventListener("change", () => { suggestedOwner = ""; });
   fileInput?.addEventListener("change", async () => {
     const run = ++documentAnalysisRun;
+    if (suggestedOwner && owner?.value === suggestedOwner) owner.value = "";
+    suggestedOwner = "";
     const file = fileInput.files[0];
     if (!file) { selectors.form.querySelector('button[type="submit"]').disabled = false; return; }
     try { validateDocumentFile(file); }
@@ -2509,7 +2517,6 @@ function wireSmartDocsUpload() {
       selectors.form.querySelector('button[type="submit"]').disabled = true;
       return;
     }
-    const scope = state.documentContext || "company";
     const preview = analyseFileName(file.name);
     // Keep the vehicle/driver deliberately selected by the administrator.
     preview.vehicleId = selectors.modalFields.querySelector('[name="vehicleId"]')?.value || preview.vehicleId;
@@ -2540,6 +2547,9 @@ function wireSmartDocsUpload() {
       const edited = fields.filter(field => field.value !== initial.get(field)).map(field => [field, field.value]);
       applySmartPreview(preview);
       for (const [field, value] of edited) field.value = value;
+      if (owner && !initial.get(owner) && !edited.some(([field]) => field === owner)) {
+        suggestedOwner = owner.value;
+      }
       updateSmartValidityStatus();
     } catch (error) {
       if (!active()) return;

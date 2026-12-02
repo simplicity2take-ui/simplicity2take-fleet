@@ -71,3 +71,5 @@ Não se criaram tabelas, migrações ou permissões adicionais. Os testes simula
 
 ## Restrições
 Este documento é apenas uma proposta de revisão. Não contém migrações executáveis, não altera RLS, não elimina ficheiros e não autoriza publicação. A implementação requer revisão das tabelas reais e aprovação explícita antes de qualquer mudança em produção.
+
+Nos dois portais, o formulário de documentos de viaturas e motoristas exige um destino. Um ficheiro pode sugerir a associação quando o nome identifica uma única viatura ou um único motorista no diretório. Nomes iguais, matrículas repetidas ou duas correspondências no mesmo ficheiro deixam a seleção manual. Ao trocar de ficheiro, o formulário recalcula o destino sugerido e mantém uma escolha feita pelo administrador ou pela ficha de origem. O teste `tests/document-owner-suggestion.test.cjs` usa ficheiros fictícios e leitura simulada.

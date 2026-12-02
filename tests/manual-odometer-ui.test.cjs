@@ -67,15 +67,35 @@ test('admin manual reading retries retain the request id and a previous dialog c
   await controller.open(options);
   assert.match(list.items[0].textContent,/inferior ao CarTrack anterior/);
   assert.match(list.items[1].textContent,/mesmo instante/);
-  assert.doesNotMatch(list.items[2].textContent,/Confirmar/);
-  assert.doesNotMatch(list.items[3].textContent,/Confirmar/);
-  assert.doesNotMatch(list.items[4].textContent,/Confirmar/);
+  assert.doesNotMatch(list.items[2].textContent,/Confirmar: (?:valores diferentes|inferior ao CarTrack|superior ao CarTrack)/);
+  assert.doesNotMatch(list.items[3].textContent,/Confirmar: (?:valores diferentes|inferior ao CarTrack|superior ao CarTrack)/);
+  assert.doesNotMatch(list.items[4].textContent,/Confirmar: (?:valores diferentes|inferior ao CarTrack|superior ao CarTrack)/);
   options.cartrack.reading = {at:after, km:97};
   await controller.open(options);
   assert.match(list.items[2].textContent,/superior ao CarTrack posterior/);
   options.cartrack = {label:'Correspondência por confirmar'};
   await controller.open(options);
-  assert.ok(list.items.every(item=>!item.textContent.includes('Confirmar')));
+  assert.ok(list.items.every(item=>!/Confirmar: (?:valores diferentes|inferior ao CarTrack|superior ao CarTrack)/.test(item.textContent)));
+  // The database returns the latest manual readings first, even without CarTrack.
+  data = [manual(120, after), manual(112, before), manual('115', before-1000),
+    manual(115,before-2000), manual(100,before-3000)];
+  await controller.open(options);
+  assert.match(list.items[1].textContent,/inferior à leitura manual anterior/);
+  for (const index of [0,2,3,4]) assert.doesNotMatch(list.items[index].textContent,/Confirmar/);
+  for (const values of [[100,101],[101,100]]) {
+    data = values.map(km=>manual(km,before));
+    await controller.open(options);
+    assert.ok(list.items.every(item=>item.textContent.includes('leituras manuais diferentes no mesmo instante')));
+  }
+  data = [manual(50,after),manual(140,before),manual(140,before),manual(120,before)];
+  await controller.open(options);
+  assert.doesNotMatch(list.items[0].textContent,/Confirmar/);
+  assert.ok(list.items.slice(1).every(item=>item.textContent.includes('leituras manuais diferentes no mesmo instante')));
+  data = ['.000002Z','.000001Z'].map((fraction,index)=>({
+    km:100+index, recorded_at:'2026-07-01T10:00:00'+fraction, recorded_by:user.id
+  }));
+  await controller.open(options);
+  assert.match(list.items[0].textContent,/inferior à leitura manual anterior/);
   let finish;
   read=()=>new Promise(resolve=>{finish=resolve;});
   const opening=controller.open(options);

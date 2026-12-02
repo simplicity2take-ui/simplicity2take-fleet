@@ -24,6 +24,35 @@
     return '';
   }
 
+  function manualKm(row) {
+    const value = typeof row.km === 'string' && /^\d+(?:\.0+)?$/.test(row.km) ? Number(row.km) : row.km;
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+
+  function manualHistoryNotes(rows) {
+    // PostgreSQL returns descending timestamps in one format, including microseconds.
+    const groups = new Map();
+    for (const row of rows) {
+      const km = manualKm(row);
+      if (km === null) continue;
+      if (!groups.has(row.recorded_at)) groups.set(row.recorded_at, new Set());
+      groups.get(row.recorded_at).add(km);
+    }
+    const notes = new Map();
+    let previous = null;
+    for (const [at, values] of [...groups].reverse()) {
+      if (values.size > 1) {
+        notes.set(at, ' · Confirmar: leituras manuais diferentes no mesmo instante.');
+        previous = null;
+      } else {
+        const [km] = values;
+        if (previous !== null && km < previous) notes.set(at, ' · Confirmar: inferior à leitura manual anterior.');
+        previous = km;
+      }
+    }
+    return notes;
+  }
+
   async function open({vehicle, client, getUser, cartrack}) {
     const user = getUser();
     if (user?.role !== 'admin' || !user.id || !vehicle?.id) return;
@@ -63,13 +92,15 @@
           .order('recorded_at', {ascending:false}).order('recorded_by').order('request_id').limit(10);
         if (!current()) return;
         if (error || !Array.isArray(data)) throw Error('read');
+        const manualNotes = manualHistoryNotes(data);
         list.replaceChildren(...data.map(row => {
           const li = document.createElement('li');
           const date = new Date(row.recorded_at);
-          const km = typeof row.km === 'string' && /^\d+(?:\.0+)?$/.test(row.km) ? Number(row.km) : row.km;
+          const km = manualKm(row);
           const at = date.toLocaleString('pt-PT', {timeZone:'Europe/Lisbon'});
           li.textContent = `${Number(row.km).toLocaleString('pt-PT')} km · ${at} (Lisboa) · ${row.recorded_by === user.id ? 'Registada por si' : 'Outro administrador'}`;
           li.textContent += comparisonNote(km, date.getTime(), cartrack.reading);
+          li.textContent += manualNotes.get(row.recorded_at) || '';
           return li;
         }));
         status.textContent = saved ? 'Leitura registada.' : data.length ? '' : 'Sem leituras manuais.';

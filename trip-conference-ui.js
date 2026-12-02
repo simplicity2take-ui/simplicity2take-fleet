@@ -70,7 +70,7 @@
         const [trips,events,native,drivers,vehicles]=await Promise.all([
           read(()=>client.from('platform_trip_records').select('id,platform,source_trip_id,driver_id,vehicle_id,platform_driver_uuid,platform_vehicle_uuid,vehicle_plate,order_status,accepted_at,pickup_at,dropoff_at,finished_at,observed_at',{count:'exact'}).in('platform',['uber','bolt']).or(tripDateFilter).order('id')),
           read(()=>client.from('vehicle_shift_events').select('id,driver_id,vehicle_id,driver_name,vehicle_plate,event_kind,registered_at,source_row,review_flags',{count:'exact'}).gte('registered_at',paddedStart).lt('registered_at',paddedEnd).order('registered_at').order('id')),
-          read(()=>client.from('driver_shift_sessions').select('id,driver_id,vehicle_id,started_at,ended_at,closure_kind,is_test',{count:'exact'}).gte('started_at',paddedStart).lt('started_at',paddedEnd).order('id')),
+          read(()=>client.from('driver_shift_sessions').select('id,driver_id,vehicle_id,vehicle_plate,started_at,ended_at,closure_kind,is_test',{count:'exact'}).gte('started_at',paddedStart).lt('started_at',paddedEnd).order('id')),
           read(()=>client.from('drivers').select('id,full_name,uber_driver_uuid,bolt_driver_uuid',{count:'exact'}).order('id')),
           read(()=>client.from('vehicles').select('id,plate,uber_vehicle_uuid,bolt_vehicle_uuid',{count:'exact'}).order('id'))
         ]);

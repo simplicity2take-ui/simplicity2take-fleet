@@ -36,19 +36,16 @@
       if (seenPlates.has(registration)) repeatedPlates.add(registration);
       seenPlates.add(registration);
     }
+    let excludedTestSessions=0;
+    for (const shift of nativeSessions) {
+      if (shift.is_test) { excludedTestSessions++; continue; }
+      declarations.push({...nativeShifts.session(shift), source:'app'});
+    }
     for (const declaration of declarations) {
       const { entry, exit } = declaration;
       if (!entry || !exit) continue;
       const plates = [registeredPlates.get(entry.vehicle_id), plate(entry.vehicle_plate), plate(exit.vehicle_plate)];
       if (new Set(plates.filter(Boolean)).size > 1) declaration.flags.push('conflicting_vehicle_plate');
-    }
-    let excludedTestSessions=0;
-    for(const s of nativeSessions){
-      if(s.is_test){excludedTestSessions++;continue;}
-      const entry={driver_id:s.driver_id,vehicle_id:s.vehicle_id,registered_at:s.started_at};
-      const exit=s.ended_at?{...entry,registered_at:s.ended_at}:null;
-      const duration=stamp(s.ended_at)-stamp(s.started_at);
-      declarations.push({entry,exit,source:'app',flags:!exit?['missing_exit']:s.closure_kind==='admin'?['admin_closure_requires_review']:stamp(s.started_at)===null||stamp(s.ended_at)===null||duration<=0||duration>36*3600000?['invalid_or_long_shift']:[]});
     }
     // Native and form declarations are one review set; conflicting sources cannot validate each other.
     for(const s of declarations){

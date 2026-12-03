@@ -43,6 +43,7 @@ const root = path.resolve(__dirname,'..');
             },
             async insert(row){
               if (!records || row.vehicle_id!==vehicle.id || row.recorded_by!==user.id) throw Error('Unexpected write');
+              if (window.dropWrite) {window.dropWrite=false;throw Error('offline');}
               if (row.revision!==records.length+1) return {error:{code:'40001'}};
               records.push({...row,recorded_at:'2026-07-01T10:00:00Z'});
               if (window.loseResponse) {window.loseResponse=false; throw Error('offline');}
@@ -83,6 +84,16 @@ const root = path.resolve(__dirname,'..');
     assert.match(await modal.getByRole('status').textContent(),/duas casas/);
     await price.fill('12345,67');
     await km.fill('0');
+    await page.evaluate(()=>{window.dropWrite=true;});
+    await send.click();
+    assert.match(await modal.getByRole('status').textContent(),/por confirmar/);
+    await page.evaluate(()=>{window.failRead=true;});
+    await modal.getByRole('button',{name:'Carregar versão guardada'}).click();
+    assert.match(await modal.getByRole('status').textContent(),/Não foi possível consultar/);
+    await modal.getByRole('button',{name:'Carregar versão guardada'}).click();
+    assert.equal(await price.inputValue(),'12345,67');
+    assert.equal(await km.inputValue(),'0');
+    assert.equal(await page.evaluate(()=>window.acquisitions.length),0);
     await send.click();
     assert.match(await modal.getByRole('status').textContent(),/guardada.*1/);
     await send.click();
@@ -96,6 +107,11 @@ const root = path.resolve(__dirname,'..');
     assert.equal(await km.inputValue(),'12');
     assert.equal(await price.inputValue(),'12345,67');
     await km.fill('13');
+    await page.evaluate(()=>{window.dropWrite=true;});
+    await send.click();
+    await modal.getByRole('button',{name:'Carregar versão guardada'}).click();
+    assert.equal(await km.inputValue(),'13');
+    assert.equal(await page.evaluate(()=>window.acquisitions.length),2);
     await page.evaluate(()=>window.loseResponse=true);
     await send.click();
     assert.match(await modal.getByRole('status').textContent(),/por confirmar/);

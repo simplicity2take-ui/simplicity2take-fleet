@@ -4,7 +4,7 @@ Em **Veículos → Editar → Dados de aquisição**, um administrador ativo pod
 
 Ao guardar uma compra ou venda sem alterar os campos, a ficha consulta a última versão. Se outro administrador já tiver corrigido os dados ou anulado o registo, a ficha apresenta essa alteração e conserva o histórico. Se a consulta falhar, permite repeti-la.
 
-Cada correção acrescenta uma versão com o autor e a hora do servidor. Abrir a ficha apresenta a última versão. Se outro administrador já tiver gravado entretanto, o formulário pede para conferir a versão guardada. Depois de uma falha de ligação, o mesmo botão permite verificar se a gravação chegou à base. Carregar essa versão substitui os valores em edição pelos dados confirmados.
+Cada correção acrescenta uma versão com o autor e a hora do servidor. Abrir a ficha apresenta a última versão. Se outro administrador já tiver gravado entretanto, o formulário pede para conferir a versão guardada. Depois de uma falha de ligação, o mesmo botão permite verificar se a gravação chegou à base. Se a consulta encontrar uma nova versão, apresenta os dados confirmados. Se a versão de partida continuar a ser a mais recente, o formulário conserva o rascunho enquanto a ficha estiver aberta. O administrador pode conferi-lo e voltar a guardar. Esta recuperação também funciona no primeiro registo, quando ainda não existe uma versão na base.
 
 «Ver versões anteriores» apresenta até dez correções por consulta, da mais recente para a mais antiga. Cada linha mostra os dados guardados nessa versão, o autor e a hora em Lisboa. A consulta mantém os valores que estiveres a editar.
 

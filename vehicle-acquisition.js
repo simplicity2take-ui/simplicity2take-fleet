@@ -146,6 +146,7 @@
       }
     };
     let saved;
+    let unconfirmedBaseRevision = null;
     node.querySelector('h2').textContent = title + ' · ' + vehicle.plate;
     node.querySelector('[data-close]').onclick = clear;
     node.onclose = () => { if (!node.open) clear(); };
@@ -154,12 +155,14 @@
       if (active === context && (event === 'SIGNED_OUT' || (session?.user?.id && session.user.id !== profile.id))) clear();
     }).data.subscription;
 
-    function showVersion(data) {
+    function showVersion(data, keepDraft = false) {
       saved = data;
       resetHistory(data?.revision);
-      transactionDate.value = data?.[dateColumn] ?? '';
-      price.value = euros(data?.price_cents);
-      km.value = data?.[kmColumn] ?? '';
+      if (!keepDraft) {
+        transactionDate.value = data?.[dateColumn] ?? '';
+        price.value = euros(data?.price_cents);
+        km.value = data?.[kmColumn] ?? '';
+      }
       voidSale.hidden = !sale || !data?.sold_on;
       status.textContent = data?.void_reason ? 'Registo de venda anulado · ' + data.void_reason : data ? 'Versão ' + data.revision + '.' : 'Sem ' + name + ' registada.';
     }
@@ -177,8 +180,12 @@
           .eq('vehicle_id',vehicle.id).order('revision',{ascending:false}).limit(1).maybeSingle();
         if (!current()) return;
         if (error) throw error;
-        showVersion(data);
-        if (data && data.revision === unchangedRevision) {
+        const keepDraft = unconfirmedBaseRevision === (data?.revision ?? 0);
+        unconfirmedBaseRevision = null;
+        showVersion(data, keepDraft);
+        if (keepDraft) {
+          status.textContent = 'A consulta não encontrou uma nova versão. Confere o rascunho e volta a guardar.';
+        } else if (data && data.revision === unchangedRevision) {
           status.textContent = 'Sem alterações. Versão ' + data.revision + ' confirmada.';
         }
         fields.disabled = false;
@@ -241,7 +248,9 @@
         fields.disabled = false;
       } catch (error) {
         if (!current()) return;
-        status.textContent = ['40001','23505'].includes(error?.code)
+        const conflict = ['40001','23505'].includes(error?.code);
+        if (!conflict && !values.void_reason) unconfirmedBaseRevision = revision - 1;
+        status.textContent = conflict
           ? 'A ficha já tem outra versão. Confere a versão guardada antes de voltar a editar.'
           : 'Gravação por confirmar. Consulta a versão guardada antes de repetir.';
         reload.hidden = false;

@@ -213,6 +213,7 @@
     const status = dialog.querySelector('[data-status]');
     const refresh = dialog.querySelector('[data-refresh]');
     let rules = [], subscription, requestedKey = alertComponentKey;
+    let unconfirmedBaseRevision = null;
     const close = () => {
       if (closeActive !== close) return;
       closeActive = null;
@@ -270,7 +271,7 @@
         rule.replaceChildren(new Option('Nova regra',''),...rows.map(row=>new Option(row.component+(row.enabled?'':' (inativa)'),row.component_key)));
         const chosen = selectedKey
           ? rows.find(row => row.component_key === selectedKey || row.component === selectedKey)
-          : rows.find(row => row.component === selectedName);
+          : rows.find(row => row.component === selectedName || row.component_key === selectedName?.toLowerCase());
         if (selectedKey && !chosen) {
           form.reset();
           rule.replaceChildren();
@@ -280,7 +281,13 @@
         }
         requestedKey = null;
         if (chosen) rule.value=chosen.component_key;
-        select();
+        if (unconfirmedBaseRevision !== null && (chosen?.revision ?? 0) === unconfirmedBaseRevision) {
+          showService(chosen);
+          status.textContent = 'A consulta ainda não mostra a alteração. Confere o rascunho antes de repetir a gravação.';
+        } else {
+          select();
+        }
+        unconfirmedBaseRevision = null;
         lock(false);
       } catch {
         if (current()) {status.textContent='Não foi possível consultar as regras.';refresh.disabled=false;}
@@ -324,7 +331,9 @@
         await load(name,row?.component_key);
       } catch (error) {
         if (current()) {
-          status.textContent=['40001','23505'].includes(error?.code)
+          const conflict = ['40001','23505'].includes(error?.code);
+          if (!conflict) unconfirmedBaseRevision = row?.revision ?? 0;
+          status.textContent=conflict
             ? 'A regra já tem outra versão. Consulta as regras guardadas.'
             : 'Gravação por confirmar. Consulta as regras guardadas.';
           refresh.disabled=false;

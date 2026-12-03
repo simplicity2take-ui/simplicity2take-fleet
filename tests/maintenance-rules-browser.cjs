@@ -76,7 +76,9 @@ const root = path.resolve(__dirname,'..');
               const key=row.component.toLowerCase();
               const previous=window.rules.filter(r=>r.component_key===key).at(-1);
               if (row.revision!==(previous?.revision ?? 0)+1) return {error:{code:'40001'}};
+              if (window.ruleFailure==='before') throw Error('Offline');
               window.rules.push({...row,component_key:key});
+              if (window.ruleFailure==='after') throw Error('Offline');
               return {error:null};
             },
             then(resolve){
@@ -87,6 +89,7 @@ const root = path.resolve(__dirname,'..');
               }
               if(table==='fleet_current_maintenance_rules'){
                 if (car!==vehicle.id) throw Error('Wrong vehicle');
+                if (window.rulesOffline) return resolve({error:{message:'Offline'}});
                 if (window.hideRules) return resolve({data:[]});
                 const latest=new Map(window.rules.map(r=>[r.component_key,r]));
                 return resolve({data:[...latest.values()].filter(r=>!after || r.component_key>after).slice(0,100)});
@@ -317,6 +320,34 @@ const root = path.resolve(__dirname,'..');
     await modal.getByRole('status').filter({hasText:'Já existe uma regra'}).waitFor();
     assert.equal(await component.inputValue(),tyres[0].toUpperCase());
     assert.equal(await page.evaluate(()=>window.rules.length),revisions);
+    await component.fill(tyres[1]);
+    const interval=modal.getByLabel('Intervalo (km)',{exact:true});
+    const reload=modal.getByRole('button',{name:'Consultar regras guardadas'});
+    await interval.fill('1234');
+    await page.evaluate(()=>{window.ruleFailure='before';});
+    await save.click();
+    await page.evaluate(()=>{window.rulesOffline=true;});
+    await reload.click();
+    await page.evaluate(()=>{window.rulesOffline=false;});
+    await reload.click();
+    assert.equal(await component.inputValue(),tyres[1]);
+    assert.equal(await interval.inputValue(),'1234');
+    assert.equal(await save.isEnabled(),true);
+    assert.equal(await page.evaluate(()=>window.rules.length),revisions);
+    await page.evaluate(()=>{window.ruleFailure='after';});
+    await save.click();
+    await reload.click();
+    await modal.getByRole('status').filter({hasText:'Versão 1'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.rules.length),revisions+1);
+    await interval.fill('2345');
+    await page.evaluate(()=>{window.ruleFailure='before';});
+    await save.click();
+    await reload.click();
+    assert.equal(await interval.inputValue(),'2345');
+    await page.evaluate(()=>{window.ruleFailure=null;});
+    await save.click();
+    await modal.getByRole('status').filter({hasText:'Versão 2'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.rules.at(-1).interval_km),2345);
     assert.deepEqual(errors,[]);
     console.log('PASS mobile maintenance editor and dashboard, including expiry, midnight and page restoration');
   } finally {await browser.close();}

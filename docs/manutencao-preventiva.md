@@ -4,7 +4,7 @@ Em **Veículos → Editar → Manutenção preventiva**, um administrador ativo 
 
 Indica um intervalo em quilómetros, em dias ou em ambos. Cada intervalo admite uma antecedência opcional para o aviso. Em alternativa, escolhe **Apenas por inspeção**. O Fleet começa sem regras predefinidas. Os intervalos dependem da viatura e do plano definido pela oficina.
 
-Alterar ou desativar uma regra acrescenta uma versão com autor e hora do servidor. Uma gravação feita sobre uma versão antiga pede nova consulta. Depois de uma resposta perdida, **Consultar regras guardadas** permite verificar a versão que chegou à base.
+Alterar ou desativar uma regra acrescenta uma versão com autor e hora do servidor. Uma gravação feita sobre uma versão antiga pede nova consulta. Depois de uma resposta perdida, **Consultar regras guardadas** permite verificar a versão que chegou à base. Se a consulta ainda mostrar a versão anterior, ou se a nova regra ainda não aparecer, o formulário conserva o rascunho para conferência. Se já existir uma nova versão, a ficha apresenta os valores guardados. Só **Guardar regra** volta a enviar uma alteração.
 
 ## Avaliação dos limites
 

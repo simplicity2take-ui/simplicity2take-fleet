@@ -95,6 +95,8 @@ create table public.fleet_maintenance_services (
     references public.fleet_vehicle_maintenance_rules (vehicle_id, component_key, revision),
   unique nulls not distinct (vehicle_id, component_key, performed_on, odometer_km)
 );
+create index maintenance_service_vehicle_readings on public.fleet_maintenance_services (vehicle_id,performed_on,odometer_km)
+  where odometer_km is not null;
 alter table public.fleet_maintenance_services enable row level security;
 revoke all on public.fleet_maintenance_services from public, anon, authenticated;
 grant select on public.fleet_maintenance_services to authenticated;
@@ -123,16 +125,23 @@ language sql stable security invoker set search_path = '' as $$
     group by s.performed_on order by s.performed_on desc limit 1
   ), baseline as (
     select l.performed_on, case when not exists (
-      select 1 from public.fleet_maintenance_services previous
-      where previous.vehicle_id=p_vehicle_id and previous.component_key=lower(btrim(p_component_key))
-        and previous.performed_on < l.performed_on and previous.odometer_km > l.service_km
+      select 1 from public.fleet_maintenance_services s
+      where s.vehicle_id=p_vehicle_id and (
+        (s.performed_on < l.performed_on and s.odometer_km > l.service_km)
+        or (s.performed_on > l.performed_on and s.odometer_km < l.service_km)
+      )
     ) then l.service_km end as service_km
     from latest l
   )
   select l.performed_on, l.service_km, a.revision, a.km_remaining, a.days_remaining, a.km_status, a.time_status
   from (select 1) anchor left join baseline l on true
   cross join lateral public.fleet_assess_maintenance(
-    p_vehicle_id,p_component_key,l.service_km,p_current_km,l.performed_on,(now() at time zone 'Europe/Lisbon')::date
+    p_vehicle_id,p_component_key,l.service_km,
+    case when not exists (
+      select 1 from public.fleet_maintenance_services s where s.vehicle_id=p_vehicle_id
+        and s.performed_on < (now() at time zone 'Europe/Lisbon')::date and s.odometer_km > p_current_km
+    ) then p_current_km end,
+    l.performed_on,(now() at time zone 'Europe/Lisbon')::date
   ) a
 $$;
 revoke all on function public.fleet_maintenance_status(uuid,text,numeric) from public, anon;

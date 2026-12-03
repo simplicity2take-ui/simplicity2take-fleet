@@ -106,6 +106,26 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     for (const readings of [{},{[id(7)]:'3000'},{[id(7)]:900}]) {
       assert.equal((await combinedAlerts(readings)).items.find(r=>r.vehicle_id===id(7)).km_status,'unknown');
     }
+    const brakeReading = (daysAgo,km) => db.query(
+      `insert into fleet_maintenance_services(vehicle_id,component_key,rule_revision,performed_on,odometer_km)
+       values ($1,'travões',1,(now() at time zone 'Europe/Lisbon')::date - $2::integer,$3)`,[id(7),daysAgo,km]);
+    for (const [daysAgo,km] of [[4,1001],[2,999]]) {
+      await db.exec('begin');
+      await brakeReading(daysAgo,km);
+      const disputed = await status(7,3000);
+      assert.deepEqual([disputed.service_km,disputed.km_status,disputed.time_status],[null,'unknown','due']);
+      const alert = (await combinedAlerts({[id(7)]:3000})).items.find(r=>r.vehicle_id===id(7) && r.component_key==='filtro');
+      assert.deepEqual([alert.km_status,alert.km_remaining],['unknown',null]);
+      assert.equal((await status(8,1100)).km_status,'due');
+      await db.exec('rollback');
+    }
+    await db.exec('begin');
+    await brakeReading(3,1050); // different components may be serviced at different times on one day
+    await brakeReading(1,3001);
+    const staleReading = await status(7,3000);
+    assert.deepEqual([staleReading.service_km,staleReading.km_status,staleReading.time_status],[1000,'unknown','due']);
+    assert.equal((await status(7,3001)).km_status,'overdue');
+    await db.exec('rollback');
     let assessment = await status(7,3000);
     assert.deepEqual([assessment.service_km,assessment.km_status,assessment.time_status],[1000,'due','due']);
     const fractional = await status(7,3000.1);

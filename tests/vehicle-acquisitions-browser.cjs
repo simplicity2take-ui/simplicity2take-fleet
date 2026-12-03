@@ -1,0 +1,88 @@
+const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const root = path.resolve(__dirname,'..');
+
+(async () => {
+  const browser = await chromium.launch({executablePath:process.env.FLEET_CHROMIUM_PATH});
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(() => {
+      const user = {id:'admin-test',email:'admin@example.test'};
+      const profile = {...user,role:'admin',status:'Ativo',full_name:'Administrador de teste'};
+      const vehicle = {id:'car-test',plate:'AA-00-AA',brand:'Marca',model:'Modelo',status:'Ativo'};
+      window.acquisitions = [];
+      window.supabase = {createClient:() => ({
+        auth:{getSession:async()=>({data:{session:{user}}}),onAuthStateChange:()=>({})},
+        rpc:async()=>({data:[]}),
+        from(table) {
+          const query = {select(){return this;}, order(){return this;}, limit(){return this;}, single(){return this;},
+            range(){return this;}, in(){return this;}, eq(key,value){
+              if (table==='fleet_vehicle_acquisitions' && (key!=='vehicle_id' || value!==vehicle.id)) throw Error('Wrong vehicle');
+              return this;
+            },
+            async maybeSingle(){return {data:window.acquisitions.at(-1) ?? null};},
+            async insert(row){
+              if (table!=='fleet_vehicle_acquisitions' || row.vehicle_id!==vehicle.id || row.recorded_by!==user.id) throw Error('Unexpected write');
+              if (row.revision!==window.acquisitions.length+1) return {error:{code:'40001'}};
+              window.acquisitions.push(row);
+              if (window.loseResponse) {window.loseResponse=false; throw Error('offline');}
+              return {error:null};
+            },
+            then(resolve){return resolve({data:table==='profiles'?profile:table==='vehicles'?[vehicle]:[],count:0});}
+          };
+          return query;
+        }
+      })};
+    });
+    await page.route('**/*',async route=>{
+      const url = new URL(route.request().url());
+      if (url.origin!=='http://fleet.test') return route.abort();
+      const file = url.pathname==='/' ? 'index.html' : url.pathname.slice(1);
+      const contentType = {'.html':'text/html','.js':'application/javascript','.css':'text/css'}[path.extname(file)];
+      if (!contentType || path.basename(file)!==file) return route.abort();
+      return route.fulfill({contentType,body:await fs.readFile(path.join(root,file))});
+    });
+    await page.goto('http://fleet.test');
+    await page.locator('[data-view="vehicles"]').first().click();
+    await page.locator('[data-edit-vehicle="car-test"]').click();
+    await page.getByRole('button',{name:'Dados de aquisição'}).click();
+    const modal = page.getByRole('dialog',{name:'Aquisição · AA-00-AA'});
+    const price = modal.getByLabel('Valor de aquisição');
+    const km = modal.getByLabel('Quilómetros à aquisição');
+    const send = modal.getByRole('button',{name:'Guardar aquisição'});
+    await send.click();
+    assert.match(await modal.getByRole('status').textContent(),/pelo menos um/);
+    await price.fill('12,345');
+    await send.click();
+    assert.match(await modal.getByRole('status').textContent(),/duas casas/);
+    await price.fill('12345,67');
+    await km.fill('0');
+    await send.click();
+    assert.match(await modal.getByRole('status').textContent(),/guardada.*1/);
+    await send.click();
+    assert.deepEqual(await page.evaluate(()=>window.acquisitions.map(row=>[row.price_cents,row.purchase_km,row.purchased_on])),[[1234567,0,null]]);
+    await page.evaluate(()=>window.acquisitions.push({...window.acquisitions[0],revision:2,purchase_km:12}));
+    await km.fill('10');
+    await send.click();
+    assert.match(await modal.getByRole('status').textContent(),/outra versão/);
+    await modal.getByRole('button',{name:'Carregar versão guardada'}).click();
+    assert.equal(await km.inputValue(),'12');
+    assert.equal(await price.inputValue(),'12345,67');
+    await km.fill('13');
+    await page.evaluate(()=>window.loseResponse=true);
+    await send.click();
+    assert.match(await modal.getByRole('status').textContent(),/por confirmar/);
+    await modal.getByRole('button',{name:'Carregar versão guardada'}).click();
+    assert.equal(await km.inputValue(),'13');
+    await send.click();
+    assert.equal(await page.evaluate(()=>window.acquisitions.length),3);
+    await modal.getByRole('button',{name:'Fechar'}).click();
+    assert.equal(await modal.isVisible(),false);
+    assert.deepEqual(errors,[]);
+    console.log('PASS mobile vehicle editor: acquisition, exact cents, unknown fields, concurrent edit and lost response');
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

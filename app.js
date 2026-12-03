@@ -2255,6 +2255,8 @@ function modalFields(type, id) {
   if (type === "vehicle") {
     const vehicle = state.vehicles.find(item => item.id === id) || {};
     return [
+      vehicle.id && state.profile?.role === "admin" && state.profile.status === "Ativo"
+        ? `<button class="secondary-button" type="button" data-acquisition="${escapeHtml(vehicle.id)}">Dados de aquisição</button>` : "",
       field("plate", "Matrícula", vehicle.plate),
       field("brand", "Marca", vehicle.brand),
       field("model", "Modelo", vehicle.model),
@@ -2987,6 +2989,10 @@ function bindPortalEvents() {
     if(target.dataset.nativeShiftLookup!==undefined)return nativeShiftPortal.lookup(document.querySelector('#nativeShiftQr')?.value);
     if(target.dataset.nativeShiftStart!==undefined)return nativeShiftPortal.submit('start');
     if(target.dataset.nativeShiftEnd!==undefined)return nativeShiftPortal.submit('end');
+    if (target.dataset.acquisition) {
+      const vehicle = state.vehicles.find(row => row.id === target.dataset.acquisition);
+      return window.FleetVehicleAcquisition.open(vehicle, supabaseClient, () => state.profile);
+    }
     const view = target.dataset.view;
     if (view) return setView(view);
     if (target.dataset.viewDriverDocs && currentUser().role === "admin") {
@@ -3108,7 +3114,10 @@ function bindPortalEvents() {
     }
   });
 
-  supabaseClient.auth.onAuthStateChange((event) => {
+  supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT" || (session?.user?.id && session.user.id !== state.sessionUserId)) {
+      window.FleetVehicleAcquisition?.clear();
+    }
     if (event === "SIGNED_OUT") {
       closeDocumentPreview?.();
       document.querySelector("#documentViewerModal")?.close();

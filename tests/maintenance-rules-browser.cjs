@@ -296,6 +296,55 @@ const root = path.resolve(__dirname,'..');
       await page.locator('[data-view="dashboard"]').first().click();
       await page.getByRole('button',{name:/Prazo: no limite.*Quilometragem: vencida.*CarTrack.*km de atraso/}).waitFor();
       assert.equal(await page.evaluate(()=>window.dashboardKm['car-test']),3000.25);
+      await page.evaluate(()=>{window.delayNextCalendar=true;});
+      await plateFilter.selectOption('car-test');
+      await page.waitForFunction(()=>typeof window.releaseCalendar==='function');
+      await page.evaluate(()=>{
+        state.cartrackVehicles.push({...state.cartrackVehicles[0]});
+        window.calendarFixture=[{...window.calendarFixture[0],km_status:'unknown',km_remaining:null}];
+        window.releaseCalendar();
+        delete window.releaseCalendar;
+      });
+      const unknownKm = page.getByRole('button',{name:/Prazo: no limite.*Quilometragem: por confirmar/});
+      await unknownKm.waitFor({timeout:2500});
+      assert.deepEqual(await page.evaluate(()=>window.dashboardKm),{});
+      assert.equal(await plateFilter.inputValue(),'car-test');
+      await page.evaluate(()=>{window.delayNextCalendar=true;});
+      await plateFilter.selectOption('');
+      await page.waitForFunction(()=>typeof window.releaseCalendar==='function');
+      await page.evaluate(()=>{
+        state.cartrackVehicles.pop();
+        window.calendarFixture=[{...window.calendarFixture[0],km_status:'overdue',km_remaining:-0.25}];
+        window.releaseCalendar();
+        delete window.releaseCalendar;
+      });
+      await page.getByRole('button',{name:/Prazo: no limite.*Quilometragem: vencida.*CarTrack.*km de atraso/}).waitFor();
+      assert.equal(await page.evaluate(()=>window.dashboardKm['car-test']),3000.25);
+      const beforeChanges = await page.evaluate(()=>{
+        window.delayNextCalendar=true;
+        return window.dashboardReads;
+      });
+      await plateFilter.selectOption('car-test');
+      await page.waitForFunction(()=>typeof window.releaseCalendar==='function');
+      await page.evaluate(()=>{
+        state.cartrackVehicles[0].eventTs = new Date(Date.now()-28*60000).toISOString();
+        window.delayNextCalendar=true;
+        window.releaseCalendar();
+        delete window.releaseCalendar;
+      });
+      await page.waitForFunction(()=>typeof window.releaseCalendar==='function');
+      await page.evaluate(()=>{
+        state.cartrackVehicles[0].eventTs = new Date(Date.now()-29*60000).toISOString();
+        window.releaseCalendar();
+        delete window.releaseCalendar;
+      });
+      const retryAlerts = page.getByRole('button',{name:'Voltar a consultar prazos'});
+      await retryAlerts.waitFor();
+      assert.equal(await page.evaluate(()=>window.dashboardReads),beforeChanges+2);
+      assert.equal(await page.locator('#maintenanceCalendarAlerts li').count(),0);
+      await retryAlerts.click();
+      await page.getByRole('button',{name:/Quilometragem: vencida.*CarTrack.*km de atraso/}).waitFor();
+      assert.equal(await plateFilter.inputValue(),'car-test');
       await page.evaluate(()=>{
         window.calendarFixture[0].km_status='unknown';
         window.calendarFixture[0].km_remaining=null;

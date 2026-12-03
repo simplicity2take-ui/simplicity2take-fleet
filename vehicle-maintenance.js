@@ -404,28 +404,40 @@
     const reload = () => goTo(page);
     panel.addEventListener('maintenancechange',reload);
     try {
+      const scope = vehicleId ? vehicles.filter(vehicle => vehicle.id === vehicleId) : vehicles;
       const readings = new Map();
-      const kilometres = {};
-      let expiresAt = reportMidnight(reportDayShift(localDay(Date.now()), 1));
-      for (const vehicle of vehicles) {
-        if (vehicleId && vehicle.id !== vehicleId) continue;
-        const source = readCartrack?.(vehicle);
-        if (source) {
-          expiresAt = Math.min(expiresAt, source.expiresAt);
-          readings.set(vehicle.id,source);
-          kilometres[vehicle.id] = source.reading.km;
+      let data, error;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const kilometres = {};
+        readings.clear();
+        let expiresAt = reportMidnight(reportDayShift(localDay(Date.now()), 1));
+        for (const vehicle of scope) {
+          const source = readCartrack?.(vehicle);
+          if (source) {
+            expiresAt = Math.min(expiresAt, source.expiresAt);
+            readings.set(vehicle.id,source);
+            kilometres[vehicle.id] = source.reading.km;
+          }
         }
-      }
-      clearTimeout(calendarTimer);
-      calendarDeadline = expiresAt;
-      calendarTimer = setTimeout(refreshExpiredCalendar, Math.max(0, expiresAt - Date.now()));
-      const params = {p_page:page,p_odometer_km:kilometres};
-      if (vehicleId) params.p_vehicle_id = vehicleId;
-      const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts',params);
-      if (!current() || !panel.isConnected) return;
-      if (Date.now() >= expiresAt) {
-        refreshExpiredCalendar();
-        return;
+        clearTimeout(calendarTimer);
+        calendarDeadline = expiresAt;
+        calendarTimer = setTimeout(refreshExpiredCalendar, Math.max(0, expiresAt - Date.now()));
+        const params = {p_page:page,p_odometer_km:kilometres};
+        if (vehicleId) params.p_vehicle_id = vehicleId;
+        ({data,error} = await client.rpc('fleet_maintenance_calendar_alerts',params));
+        if (!current() || !panel.isConnected) return;
+        if (Date.now() >= expiresAt) {
+          refreshExpiredCalendar();
+          return;
+        }
+        if (error) break;
+        const changed = scope.some(vehicle => {
+          const before = readings.get(vehicle.id)?.reading;
+          const after = readCartrack?.(vehicle)?.reading;
+          return before?.at !== after?.at || before?.km !== after?.km;
+        });
+        if (!changed) break;
+        if (attempt === 1) throw Error('unstable readings');
       }
       if (error || !Number.isSafeInteger(data?.total) || !Number.isSafeInteger(data.page) ||
           data.page < 1 || !Array.isArray(data.items)) throw Error('read');

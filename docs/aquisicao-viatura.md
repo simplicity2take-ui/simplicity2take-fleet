@@ -10,6 +10,8 @@ Cada correção acrescenta uma versão com o autor e a hora do servidor. Abrir a
 
 Em **Veículos → Editar → Dados de venda**, indica a data efetiva da venda. O portal aceita o valor em euros e os quilómetros da entrega quando forem conhecidos. A base rejeita datas futuras com referência ao dia de Lisboa. Cada correção conserva os dados anteriores e identifica o administrador e a hora de registo.
 
+Se a venda tiver sido registada por engano, o administrador pode escolher **Anular registo de venda** e indicar o motivo. A ficha conserva as versões anteriores e acrescenta uma versão de anulação com autor e hora. Ao reabrir, apresenta o motivo e permite documentar uma venda posterior. Se houver uma edição concorrente ou a ligação falhar, é preciso consultar a versão guardada antes de repetir.
+
 O registo documenta a venda. A desativação operacional, a libertação de motoristas e os movimentos financeiros são operações separadas. A data de aquisição pode estar por preencher quando a venda é registada.
 
 A proposta de instalação em `supabase/sql/vehicle-sales.sql` cria uma tabela própria com as mesmas restrições de acesso administrativo. A compra e a venda têm históricos independentes. Os testes cobrem datas inválidas ou futuras, valor desconhecido, correções de preço e a preservação das versões de compra ao gravar uma venda.

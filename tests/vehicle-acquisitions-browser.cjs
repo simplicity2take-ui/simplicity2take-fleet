@@ -134,6 +134,27 @@ const root = path.resolve(__dirname,'..');
     assert.deepEqual(await page.evaluate(()=>window.sales.map(row=>[row.sold_on,row.price_cents,row.sale_km])),[
       ['2026-03-01',800050,null],['2026-03-01',810000,null]
     ]);
+    const voidSale = sale.getByRole('button',{name:'Anular registo de venda'});
+    page.once('dialog',dialog=>dialog.dismiss());
+    await voidSale.click();
+    assert.equal(await page.evaluate(()=>window.sales.length),2);
+    page.once('dialog',dialog=>dialog.accept('   '));
+    await voidSale.click();
+    assert.equal(await page.evaluate(()=>window.sales.length),2);
+    await page.evaluate(()=>{window.loseResponse=true;});
+    page.once('dialog',dialog=>dialog.accept('Matrícula incorreta'));
+    await voidSale.click();
+    assert.match(await sale.getByRole('status').textContent(),/por confirmar/);
+    await sale.getByRole('button',{name:'Carregar versão guardada'}).click();
+    assert.match(await sale.getByRole('status').textContent(),/anulado.*Matrícula incorreta/);
+    assert.equal(await voidSale.isVisible(),false);
+    assert.equal(await saleDate.inputValue(),'');
+    assert.equal(await salePrice.inputValue(),'');
+    await saleDate.fill('2026-04-02');
+    await saveSale.click();
+    await sale.getByRole('button',{name:'Ver versões anteriores'}).click();
+    assert.match(await sale.locator('[data-history] li').first().textContent(),/Versão 3.*por si.*anulado.*Matrícula incorreta/);
+    assert.equal(await page.evaluate(()=>window.sales.length),4);
     assert.equal(await page.evaluate(()=>window.acquisitions.length),13);
     await sale.getByRole('button',{name:'Fechar'}).click();
     const listeners = await page.evaluate(()=>window.authListeners.size);

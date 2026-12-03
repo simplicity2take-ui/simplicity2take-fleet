@@ -38,7 +38,7 @@
     const kmColumn = sale ? 'sale_km' : 'purchase_km';
     const title = sale ? 'Venda' : 'Aquisição';
     const name = title.toLocaleLowerCase('pt-PT');
-    const columns = ['revision',dateColumn,'price_cents',kmColumn].join(',');
+    const columns = ['revision',dateColumn,'price_cents',kmColumn].join(',') + (sale ? ',void_reason' : '');
     const profile = getProfile();
     if (!vehicle?.id || !profile?.id || profile.role !== 'admin' || profile.status !== 'Ativo') return;
     clear();
@@ -56,6 +56,8 @@
     transactionDate.max = sale ? new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()) : '';
     const status = node.querySelector('[data-status]');
     const reload = node.querySelector('[data-reload]');
+    const voidSale = fields.querySelector('[data-void-sale]');
+    voidSale.hidden = true;
     const current = () => {
       const account = getProfile();
       return active === context && node.open && account?.id === profile.id &&
@@ -95,7 +97,9 @@
           const kmLabel = row[kmColumn] == null ? 'por indicar' : row[kmColumn] + ' km';
           const author = row.recorded_by === profile.id ? 'por si' : 'por ' + row.recorded_by;
           const time = new Date(row.recorded_at).toLocaleString('pt-PT',{timeZone:'Europe/Lisbon'});
-          item.textContent = `Versão ${row.revision} · Registada ${author} em ${time} (Lisboa) · ${sale ? 'Venda' : 'Compra'}: ${row[dateColumn] ?? 'por indicar'} · Valor: ${priceLabel} · Odómetro: ${kmLabel}`;
+          const details = row.void_reason ? `Registo de venda anulado · Motivo: ${row.void_reason}`
+            : `${sale ? 'Venda' : 'Compra'}: ${row[dateColumn] ?? 'por indicar'} · Valor: ${priceLabel} · Odómetro: ${kmLabel}`;
+          item.textContent = `Versão ${row.revision} · Registada ${author} em ${time} (Lisboa) · ${details}`;
           return item;
         });
         list.append(...items);
@@ -117,6 +121,16 @@
       if (active === context && (event === 'SIGNED_OUT' || (session?.user?.id && session.user.id !== profile.id))) clear();
     }).data.subscription;
 
+    function showVersion(data) {
+      saved = data;
+      resetHistory(data?.revision);
+      transactionDate.value = data?.[dateColumn] ?? '';
+      price.value = euros(data?.price_cents);
+      km.value = data?.[kmColumn] ?? '';
+      voidSale.hidden = !sale || !data?.sold_on;
+      status.textContent = data?.void_reason ? 'Registo de venda anulado · ' + data.void_reason : data ? 'Versão ' + data.revision + '.' : 'Sem ' + name + ' registada.';
+    }
+
     async function load() {
       resetHistory();
       fields.disabled = true;
@@ -130,12 +144,7 @@
           .eq('vehicle_id',vehicle.id).order('revision',{ascending:false}).limit(1).maybeSingle();
         if (!current()) return;
         if (error) throw error;
-        saved = data;
-        resetHistory(data?.revision);
-        transactionDate.value = data?.[dateColumn] ?? '';
-        price.value = euros(data?.price_cents);
-        km.value = data?.[kmColumn] ?? '';
-        status.textContent = data ? 'Versão ' + data.revision + '.' : 'Sem ' + name + ' registada.';
+        showVersion(data);
         fields.disabled = false;
       } catch {
         if (!current()) return;
@@ -167,6 +176,20 @@
         status.textContent = 'Os dados já correspondem à versão guardada.';
         return;
       }
+      await save(values);
+    };
+    voidSale.onclick = async () => {
+      if (!current() || fields.disabled || !sale || !saved?.sold_on) return;
+      const response = window.prompt('Indica o motivo para anular o registo de venda da viatura ' + vehicle.plate + '. O histórico será conservado.');
+      if (response === null) return;
+      const reason = response.trim();
+      if (!reason || reason.length > 500) {
+        status.textContent = 'Indica um motivo com até 500 caracteres.';
+        return;
+      }
+      await save({sold_on:null, price_cents:null, sale_km:null, void_reason:reason});
+    };
+    async function save(values) {
       const revision = (saved?.revision ?? 0) + 1;
       resetHistory();
       fields.disabled = true;
@@ -177,9 +200,8 @@
         });
         if (!current()) return;
         if (error) throw error;
-        saved = {revision, ...values};
-        resetHistory(revision);
-        status.textContent = title + ' guardada. Versão ' + revision + '.';
+        showVersion({revision, ...values});
+        if (!values.void_reason) status.textContent = title + ' guardada. Versão ' + revision + '.';
         fields.disabled = false;
       } catch (error) {
         if (!current()) return;
@@ -188,7 +210,7 @@
           : 'Gravação por confirmar. Consulta a versão guardada antes de repetir.';
         reload.hidden = false;
       }
-    };
+    }
     await load();
   }
   window.FleetVehicleAcquisition = {open, clear};

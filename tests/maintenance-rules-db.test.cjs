@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {PGlite} = require('../tools/driver-lifecycle-tests/node_modules/@electric-sql/pglite');
 
-test('maintenance rules use the visible vehicle, component and latest revision for both limits', async () => {
+test('maintenance rules use the visible vehicle, component and latest revision for both limits', async t => {
   const db = new PGlite();
   const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
   const login = n => db.query("select set_config('fixture.uid',$1,false)",[id(n)]);
@@ -177,5 +177,39 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     await assert.rejects(status(8));
     await assert.rejects(alerts());
     await assert.rejects(history(7));
+
+    await t.test('recover maintenance revisions, interventions, calculations and access from a database copy', async () => {
+      await db.exec('reset role');
+      const rulesSql = `select to_jsonb(r) as record from fleet_vehicle_maintenance_rules r
+        order by vehicle_id,component_key,revision`;
+      const servicesSql = `select to_jsonb(s) as record from fleet_maintenance_services s
+        order by vehicle_id,component_key,performed_on,odometer_km nulls last`;
+      const originalRules = (await db.query(rulesSql)).rows;
+      const originalServices = (await db.query(servicesSql)).rows;
+      assert.ok(originalRules.length > 0 && originalServices.length > 0);
+      const restored = new PGlite({loadDataDir:await db.dumpDataDir()});
+      try {
+        await restored.exec('set role authenticated');
+        const restoredLogin = n => restored.query("select set_config('fixture.uid',$1,false)",[id(n)]);
+        await restoredLogin(1);
+        assert.deepEqual((await restored.query(rulesSql)).rows,originalRules);
+        assert.deepEqual((await restored.query(servicesSql)).rows,originalServices);
+        const statusSql = "select revision,km_status from fleet_maintenance_status($1,'filtro',1100)";
+        assert.deepEqual((await restored.query(statusSql,[id(7)])).rows,[]);
+        assert.deepEqual((await restored.query(statusSql,[id(8)])).rows,[{revision:1,km_status:'due'}]);
+        const insert = `insert into fleet_maintenance_services(vehicle_id,component_key,rule_revision,performed_on,odometer_km)
+          values ($1,'filtro',1,(now() at time zone 'Europe/Lisbon')::date,1100)`;
+        await restoredLogin(2);
+        assert.deepEqual((await restored.query(rulesSql)).rows,[]);
+        assert.deepEqual((await restored.query(servicesSql)).rows,[]);
+        assert.deepEqual((await restored.query(statusSql,[id(8)])).rows,[]);
+        await assert.rejects(restored.query(insert,[id(8)]),{code:'42501'});
+        await restoredLogin(1);
+        await restored.query(insert,[id(8)]);
+        await assert.rejects(restored.query(insert,[id(8)]),{code:'23505'});
+        assert.deepEqual((await restored.query(statusSql,[id(8)])).rows,[{revision:1,km_status:'ok'}]);
+        assert.deepEqual((await db.query(servicesSql)).rows,originalServices);
+      } finally {await restored.close();}
+    });
   } finally {await db.close();}
 });

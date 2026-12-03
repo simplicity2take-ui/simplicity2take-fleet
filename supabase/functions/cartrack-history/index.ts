@@ -8,6 +8,21 @@ const corsHeaders = {
 
 const BASE = "https://fleetapi-pt.cartrack.com/rest";
 
+// An unavailable or incomplete roster cannot establish that a vehicle is unlinked.
+async function registeredPlates(headers: Record<string,string>): Promise<string[] | null> {
+  try {
+    const response = await fetch(BASE + "/vehicles?limit=1000&page=1", {headers,signal:AbortSignal.timeout(10000)});
+    if (!response.ok) return null;
+    const {data,meta} = await response.json();
+    if (!Array.isArray(data) || String(meta?.current_page) !== "1" || String(meta?.last_page) !== "1" ||
+        String(meta?.total) !== String(data.length)) return null;
+    const plates = data.map(row => typeof row?.registration === "string" ? row.registration.toUpperCase().replace(/[^A-Z0-9]/g,"") : "");
+    return plates.some(plate => !plate) || new Set(plates).size !== plates.length ? null : plates;
+  } catch {
+    return null;
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
@@ -68,7 +83,8 @@ Deno.serve(async (req) => {
       durationSeconds:trip.trip_duration_seconds == null ? null : Number(trip.trip_duration_seconds),
       duration:trip.trip_duration ?? null
     }));
-    return new Response(JSON.stringify({success:true,trips,meta:payload.meta ?? null,start:start.toISOString(),end:end.toISOString(),privateTripsIncluded:false}),{status:200,headers:{...corsHeaders,"Content-Type":"application/json"}});
+    const roster = body.includeVehicleRoster === true && page === 1 ? await registeredPlates(headers) : undefined;
+    return new Response(JSON.stringify({success:true,trips,registeredPlates:roster,meta:payload.meta ?? null,start:start.toISOString(),end:end.toISOString(),privateTripsIncluded:false}),{status:200,headers:{...corsHeaders,"Content-Type":"application/json"}});
   } catch {
     return new Response(JSON.stringify({success:false,error:"Não foi possível consultar o histórico da Cartrack. Tenta novamente mais tarde."}),{status:502,headers:{...corsHeaders,"Content-Type":"application/json"}});
   }

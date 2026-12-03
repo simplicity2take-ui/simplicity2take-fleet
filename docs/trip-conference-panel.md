@@ -52,3 +52,11 @@ When two received completed copies of one platform reference give different serv
 The conference reads the plate recorded when an app shift opened and checks it against the Fleet vehicle, using the same comparison as for form declarations. A contradictory plate leaves the declaration pending. The completed service still counts when its own identifiers agree. The portal regression uses synthetic rows and returns only the fields requested by the panel.
 
 If a completed service and an unsuccessful request share a reference, the panel counts the completed record once and lists the unsuccessful request separately. Repeating the reference still marks the query as partial and withholds declaration matches. This preserves the scheduled reviewer's existing completed-service count and makes the panel independent of which status was imported first.
+
+## Quilómetros das fichas de entrada e saída
+
+A ficha associa o motorista à viatura e delimita o turno. Numa viatura com CarTrack, o painel apresenta a diferença entre as duas leituras CarTrack. Se faltar uma delas, a distância fica por confirmar. A consulta também respeita matrículas já conhecidas no Fleet e no histórico de viagens.
+
+Quando existem odómetros declarados, o painel pede à função de histórico o inventário CarTrack na primeira página. Só aceita a ausência da matrícula quando o fornecedor confirma o total e a última página e o histórico do período está completo. Matrículas em falta, inventário incompleto ou indisponível e conflitos de turno impedem o recurso à ficha. A distância apresentada como **Ficha de turno** exige quilómetros inteiros válidos na entrada e na saída, por ordem crescente ou iguais. Esta consulta cruza o inventário atual com o histórico disponível do período. O Fleet não dispõe de um histórico completo de instalações e remoções dos equipamentos.
+
+A proposta SQL `supabase/sql/vehicle-shift-declared-odometer.sql` acrescenta à importação uma coluna opcional. O importador lê a quinta coluna da ficha e distingue zero de uma célula vazia. As fichas importadas anteriormente continuam sem quilometragem declarada até uma eventual reimportação da origem. O turno nativo por QR mantém o seu circuito próprio.

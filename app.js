@@ -1453,16 +1453,16 @@ function renderShiftMileage() {
       && (!query || normalize(row.driver_name).includes(query) || normalize(row.vehicle_plate).includes(query));
   }) : [];
   const date = value => value===null||value===undefined ? "Sem registo" : new Date(value).toLocaleString("pt-PT",{timeZone:"Europe/Lisbon"});
-  const reading = value => value ? `${value.km.toFixed(2)} km<br><small>${escapeHtml(date(value.at))} · desvio ${Math.round(value.gapSeconds)} s</small>` : "Leitura por confirmar";
-  const reason = value => ({partial_history:"Histórico parcial",incomplete_shift:"Rever entrada/saída ou associação",missing_reading:"Falta leitura próxima",inconsistent_readings:"Leituras inconsistentes"})[value]||"";
-  return `<article class="panel"><h2>Quilómetros Cartrack dos turnos</h2>
-    <p class="section-copy">Usa o dia e a pesquisa dos registos de turno acima. Junta apenas entradas e saídas declaradas do mesmo motorista e viatura, incluindo turnos que atravessam a meia-noite. Leituras de odómetro no início/fim da ignição, até 15 minutos da submissão do formulário. Mostra a hora real e o desvio de cada leitura. A diferença é a distância entre leituras, não uma medição exata de todo o turno. Não usa quilómetros dos formulários nem trajetos privados.</p>
-    <button class="secondary-button" type="button" data-shift-mileage ${history?.loading?"disabled":""}>${history?.loading?"A consultar…":"Consultar quilómetros Cartrack dos turnos"}</button>
+  const reading = (value,source) => value ? `${value.km.toFixed(2)} km<br><small>${escapeHtml(date(value.at))} · ${source === "form" ? "Ficha de turno" : "CarTrack · desvio " + Math.round(value.gapSeconds) + " s"}</small>` : "Leitura por confirmar";
+  const reason = value => ({partial_history:"Histórico parcial",incomplete_shift:"Rever entrada/saída ou associação",missing_declaration:"Falta odómetro na ficha",missing_reading:"Falta leitura CarTrack próxima",inconsistent_readings:"Leituras inconsistentes"})[value]||"";
+  return `<article class="panel"><h2>Quilómetros dos turnos</h2>
+    <p class="section-copy">Usa o dia e a pesquisa dos registos de turno acima. Junta apenas entradas e saídas declaradas do mesmo motorista e viatura, incluindo turnos que atravessam a meia-noite. Leituras de odómetro no início/fim da ignição, até 15 minutos da submissão do formulário. Mostra a hora real e o desvio de cada leitura. A diferença é a distância entre leituras, não uma medição exata de todo o turno. Quando o inventário e o histórico permitem confirmar que a viatura está sem CarTrack, a distância declarada vem da ficha de entrada e saída.</p>
+    <button class="secondary-button" type="button" data-shift-mileage ${history?.loading?"disabled":""}>${history?.loading?"A consultar…":"Consultar quilómetros dos turnos"}</button>
     ${history?.error?`<p role="alert">${escapeHtml(history.error)}</p>`:""}
     ${history?.events?`<p class="section-copy">${sessions.length} turnos ou registos incompletos apresentados para ${escapeHtml(history.day)}. ${history.partial?"Consulta parcial: não são calculadas distâncias.":"Todas as páginas recebidas."} Uma entrada ou saída em falta não é preenchida automaticamente.</p>
-      <div class="table-wrap"><table><thead><tr><th>Motorista / viatura</th><th>Entrada declarada</th><th>Saída declarada</th><th>Odómetro inicial Cartrack</th><th>Odómetro final Cartrack</th><th>Distância entre leituras</th></tr></thead><tbody>${sessions.map(session=>{
-        const row=session.entry||session.exit,result=ShiftMileage.mileage(session,history.trips,history.partial);
-        return `<tr><td>${escapeHtml(row.driver_name)}<br><strong>${escapeHtml(row.vehicle_plate)}</strong></td><td>${escapeHtml(date(session.entry?.registered_at))}</td><td>${escapeHtml(date(session.exit?.registered_at))}</td><td>${reading(result.start)}</td><td>${reading(result.end)}</td><td>${result.distance===null?escapeHtml(reason(result.reason)):`${result.distance.toFixed(2)} km`}</td></tr>`;
+      <div class="table-wrap"><table><thead><tr><th>Motorista / viatura</th><th>Entrada declarada</th><th>Saída declarada</th><th>Odómetro inicial</th><th>Odómetro final</th><th>Distância entre leituras</th></tr></thead><tbody>${sessions.map(session=>{
+        const row=session.entry||session.exit,result=ShiftMileage.mileage(session,history.trips,history.partial,history.registeredPlates);
+        return `<tr><td>${escapeHtml(row.driver_name)}<br><strong>${escapeHtml(row.vehicle_plate)}</strong></td><td>${escapeHtml(date(session.entry?.registered_at))}</td><td>${escapeHtml(date(session.exit?.registered_at))}</td><td>${reading(result.start,result.source)}</td><td>${reading(result.end,result.source)}</td><td>${result.distance===null?escapeHtml(reason(result.reason)):`${result.distance.toFixed(2)} km · ${result.source === "form" ? "Ficha de turno" : "CarTrack"}`}</td></tr>`;
       }).join("")||'<tr><td colspan="6">Sem registos de turno para este dia e pesquisa.</td></tr>'}</tbody></table></div>`:""}
   </article>`;
 }
@@ -1482,12 +1482,18 @@ async function loadShiftMileage() {
     const form = await readShiftEvents(new Date(start).toISOString(), new Date(end).toISOString(), current);
     if (!form || !current()) return;
     const events = form.rows, trips = [];
+    let registeredPlates = null;
+    const hasDeclaredKm = events.some(row => Number.isSafeInteger(row.declared_odometer_km));
     let partial = form.partial;
     const checkPage=ShiftMileage.historyPagination();
     for(let page=1;page<=10;page++){
-      const {data,error}=await supabaseClient.functions.invoke("cartrack-history",{body:{start:new Date(start).toISOString(),end:new Date(end).toISOString(),page}});
+      const {data,error}=await supabaseClient.functions.invoke("cartrack-history",{body:{start:new Date(start).toISOString(),end:new Date(end).toISOString(),page,includeVehicleRoster:page===1 && hasDeclaredKm}});
       if(!current())return;
       if(error||!data?.success||!Array.isArray(data.trips))throw new Error("Não foi possível obter as leituras históricas Cartrack.");
+      if (page === 1 && Array.isArray(data.registeredPlates)) {
+        const known = (state.cartrackVehicles || []).concat(state.cartrackSnapshots || []).map(row=>String(row.registration || "").toUpperCase().replace(/[^A-Z0-9]/g,""));
+        if (known.every(Boolean)) registeredPlates = [...new Set([...data.registeredPlates,...known])];
+      }
       trips.push(...data.trips);
       const status=checkPage(page,data,true);
       if(status!=='next'){
@@ -1496,7 +1502,7 @@ async function loadShiftMileage() {
       }
       if(page===10)partial=true;
     }
-    if(current())state.shiftMileage={day,filter,dayStart,dayEnd,events,trips,partial};
+    if(current())state.shiftMileage={day,filter,dayStart,dayEnd,events,trips,partial,registeredPlates};
   }catch(error){if(current())state.shiftMileage={day,filter,error:error.message};}
   if(state.activeView==="activity"&&state.sessionUserId===userId&&state.profile?.role==="admin")renderActivity();
 }
@@ -1536,7 +1542,7 @@ function renderShiftRegister() {
   const rows = (history?.rides || []).filter(row => !query || normalize(row.driver_name).includes(query) || normalize(row.vehicle_plate).includes(query));
   const date = value => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("pt-PT", {timeZone:"Europe/Lisbon"}) : "Rever data na origem";
   return `<article id="activity-turns" class="panel activity-section" tabindex="-1"><h2>Registos de entrada e saída de turno</h2>
-    <p class="section-copy">Registos submetidos pelos motoristas no formulário Google. A hora é a submissão, não uma confirmação automática da hora de entrega da viatura. A falta de entrada ou saída não prova ausência de trabalho. Os quilómetros do formulário não são utilizados.</p>
+    <p class="section-copy">Registos submetidos pelos motoristas no formulário Google. A hora é a submissão, não uma confirmação automática da hora de entrega da viatura. A falta de entrada ou saída não prova ausência de trabalho. A ficha associa o motorista à viatura. Os quilómetros declarados só são usados quando se confirma que a viatura está sem CarTrack.</p>
     <div class="row-actions"><label>Dia dos registos <input id="shiftRegisterDay" type="date" value="${escapeHtml(state.shiftRegisterDay || localDay(Date.now()))}" max="${localDay(Date.now())}"></label><label>Motorista ou matrícula do turno <input id="shiftRegisterFilter" type="search" value="${escapeHtml(state.shiftRegisterFilter || "")}" placeholder="Ex.: Álvaro ou AC-85-ZT"></label><button type="button" class="secondary-button" data-shift-register ${history?.loading ? "disabled" : ""}>${history?.loading ? "A consultar…" : "Consultar turnos"}</button></div>
     ${history?.error ? `<p role="alert">${escapeHtml(history.error)}</p>` : ""}
     ${history?.rides ? `<p class="section-copy">${rows.length} registos apresentados. ${history.partial ? "Resultado parcial. Não foi possível confirmar todos os registos." : "Todas as páginas recebidas."} O histórico é uma cópia importada do Google Drive; esta consulta não atualiza o ficheiro de origem.</p><div class="table-wrap"><table><thead><tr><th>Motorista declarado</th><th>Matrícula declarada</th><th>Registo</th><th>Hora de submissão (Lisboa)</th><th>Conferência</th></tr></thead><tbody>${rows.map(row => `<tr><td>${escapeHtml(row.driver_name)}</td><td>${escapeHtml(row.vehicle_plate)}</td><td>${row.event_kind === "entry" ? "Entrada de turno" : row.event_kind === "exit" ? "Saída de turno" : "Rever tipo"}</td><td>${escapeHtml(date(row.registered_at))}</td><td>Linha ${Number(row.source_row)}${row.review_flags?.length ? " · Rever associação ou data" : ""}</td></tr>`).join("") || '<tr><td colspan="5">Sem registos importados para este dia e pesquisa. Não significa que não houve turno.</td></tr>'}</tbody></table></div>` : ""}

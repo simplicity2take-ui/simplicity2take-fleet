@@ -130,3 +130,21 @@ test('checks the odometer history between the selected shift readings', () => {
   assert.equal(mileage(shift, history).distance, 120);
   assert.equal(mileage(shift, [trip(8,16,1000,1000),trip(10,12,1000,1000)]).distance, 0);
 });
+
+{
+  const {sessions,mileage}=require('../shift-mileage.js');
+  const event={driver_id:'d',vehicle_id:'v',vehicle_plate:'AA-00-AA',review_flags:[]};
+  const [shift]=sessions([{...event,registered_at:'2026-10-01T08:00:00Z',event_kind:'entry',declared_odometer_km:0},
+    {...event,registered_at:'2026-10-01T10:00:00Z',event_kind:'exit',declared_odometer_km:125}]);
+  const trip={registration:'AA00AA',start:shift.entry.registered_at,end:shift.exit.registered_at,startOdometerKm:1000,endOdometerKm:1120};
+  assert.equal(mileage(shift,[trip],false,['AA00AA']).distance,120);
+  assert.equal(mileage(shift,[trip],false,[]).distance,120);
+  for (const [trips,partial,roster] of [[[],false,null],[[],false,['AA00AA']],[[],true,[]],
+    [[{...trip,startOdometerKm:null}],false,[]],[[{registration:''}],false,[]]]) {
+    assert.equal(mileage(shift,trips,partial,roster).distance,null);
+  }
+  const manual=mileage(shift,[],false,['BB11BB']);
+  assert.deepEqual([manual.source,manual.start.km,manual.distance],['form',0,125]);
+  assert.equal(mileage({...shift,entry:{...shift.entry,declared_odometer_km:130}},[],false,[]).distance,null);
+  assert.equal(mileage({...shift,exit:{...shift.exit,declared_odometer_km:null}},[],false,[]).distance,null);
+}

@@ -15,8 +15,8 @@ function installFixture() {
       finished_at: '2026-11-10T10:30:00Z'
     }],
     vehicle_shift_events: [
-      { ...vehicleEvent, id: 'entry', event_kind: 'entry', registered_at: '2026-11-10T09:00:00Z' },
-      { ...vehicleEvent, id: 'exit', event_kind: 'exit', registered_at: '2026-11-10T11:00:00Z' }
+      { ...vehicleEvent, id: 'entry', declared_odometer_km:1100, event_kind: 'entry', registered_at: '2026-11-10T09:00:00Z' },
+      { ...vehicleEvent, id: 'exit', declared_odometer_km:1200, event_kind: 'exit', registered_at: '2026-11-10T11:00:00Z' }
     ]
   };
   window.fixture = { partial: false, reads: 0 };
@@ -25,6 +25,10 @@ function installFixture() {
       onAuthStateChange() {},
       async getSession() { return { data: { session: { user: { id: profile.id } } } }; }
     },
+    functions:{async invoke(name,{body}) {
+      if (name!=='cartrack-history' || !body.includeVehicleRoster) throw Error('Unexpected request');
+      return {data:{success:true,meta:{last_page:1,total:0},trips:[],registeredPlates:window.fixture.roster}};
+    }},
     from(table) {
       let rows = tables[table] || [];
       let count = rows.length;
@@ -92,6 +96,13 @@ async function checkMobile(browser) {
     await panel.locator('summary').click();
     assert.match(await detail.innerText(), /Consulta parcial: declaração por confirmar/);
     assert.doesNotMatch(await detail.innerText(), /Entrada declarada:/);
+    const calculate = page.getByRole('button',{name:'Consultar quilómetros dos turnos'});
+    await page.evaluate(()=>{window.fixture.roster=['AA00AA'];});
+    await calculate.click();
+    await page.getByText('Falta leitura CarTrack próxima',{exact:true}).waitFor();
+    await page.evaluate(()=>{window.fixture.roster=['BB11BB'];});
+    await calculate.click();
+    await page.getByText('100.00 km · Ficha de turno',{exact:true}).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

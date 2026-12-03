@@ -97,12 +97,22 @@
   function reading(trips, plate, target, toleranceMs) {
     return nearestReading(vehicleReadings(trips, plateKey(plate)), target, toleranceMs);
   }
-  function mileage(session,trips,partial=false) {
+  function mileage(session,trips,partial=false,registeredPlates=null) {
     if(partial||session.flags.length||!session.entry||!session.exit)return {start:null,end:null,distance:null,reason:partial?'partial_history':'incomplete_shift'};
     const entryPlate = plateKey(session.entry.vehicle_plate);
     const exitPlate = plateKey(session.exit.vehicle_plate);
     if (entryPlate && exitPlate && entryPlate !== exitPlate) {
       return {start:null,end:null,distance:null,reason:'inconsistent_readings'};
+    }
+    if (entryPlate && entryPlate === exitPlate && Array.isArray(registeredPlates) &&
+        !registeredPlates.includes(entryPlate) && trips.every(trip => plateKey(trip.registration) && plateKey(trip.registration) !== entryPlate)) {
+      const declared = event => {
+        const km = event.declared_odometer_km;
+        return Number.isSafeInteger(km) && km >= 0 ? {km,at:timestamp(event.registered_at)} : null;
+      };
+      const start = declared(session.entry), end = declared(session.exit);
+      const reason = !start || !end ? 'missing_declaration' : end.km < start.km ? 'inconsistent_readings' : null;
+      return {start,end,distance:reason ? null : end.km-start.km,source:'form',reason};
     }
     const readings = vehicleReadings(trips, entryPlate || exitPlate);
     const start = entryPlate ? nearestReading(readings, session.entry.registered_at) : null;

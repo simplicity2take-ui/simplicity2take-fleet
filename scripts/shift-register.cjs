@@ -41,6 +41,10 @@ function parseRows(rows, drivers, vehicles, firstRow=2, source) {
   return rows.map((row,index) => {
     const flags=[];
     const [timestamp='',kind='',name='',plate=''] = row.map(value=>String(value ?? ''));
+    const declared = String(row[4] ?? '').trim();
+    const km = /^\d+$/.test(declared) ? Number(declared) : null;
+    const declaredKm = Number.isSafeInteger(km) ? km : null;
+    const fingerprint = row.slice(0,4).map(value=>String(value ?? ''));
     const event = normalizeName(kind);
     const eventKind = event==='entradaturno' ? 'entry' : event==='saidaturno' ? 'exit' : null;
     if (!eventKind) flags.push('unknown_event_kind');
@@ -49,10 +53,10 @@ function parseRows(rows, drivers, vehicles, firstRow=2, source) {
     return {
       source_file_id:source.fileId,source_sheet_id:source.sheetId,source_row:firstRow+index,
       source_url:source.url,source_timezone:source.timezone,
-      source_hash:createHash('sha256').update(JSON.stringify(row.slice(0,4).map(value=>String(value ?? '')))).digest('hex'),
+      source_hash:createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex'),
       source_timestamp:timestamp,registered_at:registeredTime(timestamp,flags,source.timezone),event_kind:eventKind,
       driver_name:name,vehicle_plate:plate,driver_id:driverId,vehicle_id:vehicleId,
-      review_flags:flags
+      declared_odometer_km:declaredKm, review_flags:flags
     };
   });
 }

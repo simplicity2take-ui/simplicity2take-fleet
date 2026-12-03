@@ -16,6 +16,12 @@ O registo documenta a venda. A desativação operacional, a libertação de moto
 
 A proposta de instalação em `supabase/sql/vehicle-sales.sql` cria uma tabela própria com as mesmas restrições de acesso administrativo. A compra e a venda têm históricos independentes. Os testes cobrem datas inválidas ou futuras, valor desconhecido, correções de preço e a preservação das versões de compra ao gravar uma venda.
 
+## Conferência entre compra e venda
+
+Na ficha administrativa, **Conferir compra e venda guardadas** consulta as versões mais recentes da mesma viatura numa única leitura da base. A ficha indica as versões comparadas e pede conferência se a venda preceder a compra ou se o odómetro da venda for inferior ao da compra. Datas e quilómetros são avaliados separadamente. Dados em falta ficam por confirmar e uma venda anulada deixa de contar.
+
+O administrador pode fazer a conferência enquanto edita: o botão utiliza os dados já guardados e conserva o rascunho. A consulta depende da proposta `supabase/sql/vehicle-transaction-check.sql`, a instalar após as tabelas de aquisição e venda. A função usa as permissões e políticas de acesso do utilizador autenticado.
+
 ## Dependências e verificação
 
 A proposta em `supabase/sql/vehicle-acquisitions.sql` depende de `auth.uid()`, do perfil e das políticas de visibilidade das viaturas. A tabela tem políticas próprias e só é consultada ao abrir os dados de aquisição. A área destina-se à operação interna. O portal pode continuar a editar matrícula, modelo e VIN se a tabela ainda estiver indisponível.

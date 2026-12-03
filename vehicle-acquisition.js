@@ -12,6 +12,7 @@
     node.querySelector('[data-history]').hidden = true;
     node.querySelector('[data-history] ul').replaceChildren();
     node.querySelector('[data-status]').textContent = '';
+    node.querySelector('[data-comparison]').textContent = '';
     node.querySelector('h2').textContent = '';
   }
 
@@ -69,10 +70,15 @@
     const older = history.querySelector('[data-older]');
     const historyMessage = history.querySelector('p');
     const list = history.querySelector('ul');
+    const compare = node.querySelector('[data-compare]');
+    const comparison = node.querySelector('[data-comparison]');
     let beforeRevision;
     let historyGeneration = 0;
     function resetHistory(latestRevision = 0) {
       historyGeneration++;
+      comparison.textContent = '';
+      compare.disabled = false;
+      compare.hidden = !latestRevision;
       beforeRevision = latestRevision;
       list.replaceChildren();
       historyMessage.textContent = '';
@@ -80,6 +86,33 @@
       older.disabled = false;
       history.hidden = latestRevision <= 1;
     }
+    compare.onclick = async () => {
+      if (!current() || compare.disabled || compare.hidden) return;
+      const generation = historyGeneration;
+      compare.disabled = true;
+      comparison.textContent = 'A conferir os registos guardados…';
+      try {
+        const {data, error} = await client.rpc('fleet_check_vehicle_transactions',{p_vehicle_id:vehicle.id});
+        if (!current() || generation !== historyGeneration) return;
+        if (error || !Array.isArray(data)) throw Error('comparison');
+        const [row] = data;
+        if (!row) {
+          comparison.textContent = 'A conferência requer uma aquisição e uma venda em vigor para esta viatura.';
+          return;
+        }
+        const dates = row.dates_reversed == null ? 'Data da compra por indicar.'
+          : row.dates_reversed ? `Conferir datas: venda em ${row.sold_on}, anterior à compra em ${row.purchased_on}.`
+          : 'Datas em ordem.';
+        const km = row.km_reversed == null ? 'Quilometragem insuficiente para comparar.'
+          : row.km_reversed ? `Conferir odómetro: ${row.sale_km} km na venda, abaixo dos ${row.purchase_km} km na compra.`
+          : 'Quilometragem em ordem.';
+        comparison.textContent = `Compra v${row.purchase_revision} · Venda v${row.sale_revision}. ${dates} ${km}`;
+      } catch {
+        if (current() && generation === historyGeneration) comparison.textContent = 'Conferência indisponível. Tenta novamente.';
+      } finally {
+        if (current() && generation === historyGeneration) compare.disabled = false;
+      }
+    };
     older.onclick = async () => {
       if (!current() || history.hidden || older.disabled || older.hidden) return;
       const generation = historyGeneration;

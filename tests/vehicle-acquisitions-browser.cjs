@@ -22,7 +22,11 @@ const root = path.resolve(__dirname,'..');
           window.authListeners.add(fn);
           return {data:{subscription:{unsubscribe:()=>window.authListeners.delete(fn)}}};
         }},
-        rpc:async()=>({data:[]}),
+        rpc:async(name,args)=>{
+          if (name!=='fleet_check_vehicle_transactions') return {data:[]};
+          if (args.p_vehicle_id!==vehicle.id) throw Error('Wrong vehicle');
+          return window.comparisonReply;
+        },
         from(table) {
           const records = table==='fleet_vehicle_acquisitions' ? window.acquisitions : table==='fleet_vehicle_sales' ? window.sales : null;
           let before, count, car;
@@ -127,7 +131,18 @@ const root = path.resolve(__dirname,'..');
     await saleDate.fill('2026-03-01');
     await saveSale.click();
     assert.match(await sale.getByRole('status').textContent(),/Venda guardada.*1/);
+    const compare = sale.getByRole('button',{name:'Conferir compra e venda guardadas'});
+    const comparison = sale.locator('[data-comparison]');
     await salePrice.fill('8100');
+    await page.evaluate(()=>{window.comparisonReply={error:{message:'offline'}};});
+    await compare.click();
+    assert.match(await comparison.textContent(),/indisponível/);
+    await page.evaluate(()=>{window.comparisonReply={data:[{purchase_revision:13,sale_revision:1,purchased_on:'2026-03-02',sold_on:'2026-03-01',
+      dates_reversed:true,km_reversed:true,purchase_km:12,sale_km:0}]};});
+    await compare.click();
+    assert.match(await comparison.textContent(),/Compra v13.*Venda v1.*venda em 2026-03-01.*compra em 2026-03-02.*0 km na venda.*12 km na compra/);
+    assert.equal(await salePrice.inputValue(),'8100');
+    assert.equal(await page.evaluate(()=>window.sales.length),1);
     await saveSale.click();
     await sale.getByRole('button',{name:'Ver versões anteriores'}).click();
     assert.match(await sale.locator('[data-history] li').textContent(),/Venda: 2026-03-01.*8000,50 €.*Odómetro: por indicar/);
@@ -150,6 +165,9 @@ const root = path.resolve(__dirname,'..');
     assert.equal(await voidSale.isVisible(),false);
     assert.equal(await saleDate.inputValue(),'');
     assert.equal(await salePrice.inputValue(),'');
+    await page.evaluate(()=>{window.comparisonReply={data:[]};});
+    await compare.click();
+    assert.match(await comparison.textContent(),/requer uma aquisição e uma venda em vigor/);
     await saleDate.fill('2026-04-02');
     await saveSale.click();
     await sale.getByRole('button',{name:'Ver versões anteriores'}).click();

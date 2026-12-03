@@ -25,12 +25,15 @@ test('vehicle acquisition revisions preserve exact amounts, authors, access and 
     await db.query('insert into vehicles values($1,true),($2,false)',[id(7),id(8)]);
     await db.exec(fs.readFileSync(require.resolve('../supabase/sql/vehicle-acquisitions.sql'),'utf8'));
     await db.exec(fs.readFileSync(require.resolve('../supabase/sql/vehicle-sales.sql'),'utf8'));
+    await db.exec(fs.readFileSync(require.resolve('../supabase/sql/vehicle-transaction-check.sql'),'utf8'));
+    const check = async (car=7) => (await db.query('select * from fleet_check_vehicle_transactions($1)',[id(car)])).rows;
     const sell = (car, revision, date, cents) => db.query(
       'insert into fleet_vehicle_sales(vehicle_id, revision, sold_on, price_cents) values($1,$2,$3,$4)',
       [id(car),revision,date,cents]);
     await db.exec('set role authenticated');
     await login(1);
     await write(7,1,null,0);
+    assert.deepEqual(await check(),[]);
     await assert.rejects(sell(7,1,null,100));
     await assert.rejects(sell(7,1,'2099-12-31',100));
     await assert.rejects(sell(8,1,'2026-03-01',100));
@@ -38,6 +41,8 @@ test('vehicle acquisition revisions preserve exact amounts, authors, access and 
       'insert into fleet_vehicle_sales(vehicle_id, revision, void_reason) values($1,$2,$3)',[id(7),revision,reason]);
     await assert.rejects(voidSale(1,'Viatura incorreta'));
     await sell(7,1,'2026-03-01',null);
+    assert.equal((await check())[0].dates_reversed,null);
+    assert.equal((await check())[0].km_reversed,null);
     await assert.rejects(sell(7,1,'2026-03-01',9900));
     await sell(7,2,'2026-03-01',9900);
     const saleHistory = await db.query('select price_cents,recorded_by from fleet_vehicle_sales order by revision');
@@ -49,6 +54,7 @@ test('vehicle acquisition revisions preserve exact amounts, authors, access and 
     await assert.rejects(voidSale(3,'Viatura incorreta'));
     await login(2);
     await voidSale(3,'Viatura incorreta');
+    assert.deepEqual(await check(),[]);
     await assert.rejects(voidSale(4,'Segunda anulação'));
     const cancelled = await db.query('select * from fleet_vehicle_sales where revision=3');
     assert.equal(cancelled.rows[0].void_reason,'Viatura incorreta');
@@ -78,14 +84,24 @@ test('vehicle acquisition revisions preserve exact amounts, authors, access and 
     assert.ok(rows[1].recorded_at);
     await assert.rejects(db.exec('update fleet_vehicle_acquisitions set price_cents=0'));
     await assert.rejects(db.exec('delete from fleet_vehicle_acquisitions'));
+    await db.query("insert into fleet_vehicle_sales(vehicle_id, revision, sold_on, sale_km) values ($1,5,'2026-02-20',0)",[id(7)]);
+    await write(7,3,null,100,'2026-02-21');
+    const [conflict] = await check();
+    assert.deepEqual([conflict.purchase_revision, conflict.sale_revision, conflict.dates_reversed, conflict.km_reversed],[3,5,true,true]);
+    await write(7,4,null,0,'2026-02-20');
+    const [equal] = await check();
+    assert.deepEqual([equal.dates_reversed,equal.km_reversed],[false,false]);
+    assert.deepEqual(await check(8),[]);
     for (const n of [3,4,5,6]) {
       await login(n);
+      assert.deepEqual(await check(),[]);
       assert.equal((await read()).rows.length,0);
       assert.equal((await db.query('select * from fleet_vehicle_sales')).rows.length,0);
       await assert.rejects(sell(7,1,'2026-03-01',0));
       await assert.rejects(write(7,1,99,1));
     }
     await db.exec('reset role; set role anon');
+    await assert.rejects(check());
     await assert.rejects(read());
     await assert.rejects(write(7,1,99,1));
   } finally {await db.close();}

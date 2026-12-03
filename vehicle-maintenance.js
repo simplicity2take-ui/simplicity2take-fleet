@@ -311,12 +311,12 @@
     }).data.subscription;
     await load(undefined,alertComponentKey);
   }
-  async function showCalendarAlerts(container, client, vehicles, current, page = 1) {
+  async function showCalendarAlerts(container, client, vehicles, current, readCartrack, page = 1) {
     const panel = document.createElement('section');
     panel.className = 'panel';
     panel.id = 'maintenanceCalendarAlerts';
     const title = document.createElement('h2');
-    title.textContent = 'Prazos de manutenção';
+    title.textContent = 'Avisos de manutenção';
     const summary = document.createElement('p');
     summary.setAttribute('aria-live','polite');
     summary.textContent = 'A consultar prazos…';
@@ -325,23 +325,32 @@
     if (previous) previous.replaceWith(panel);
     else container.append(panel);
     const goTo = targetPage => {
-      if (panel.isConnected && current()) void showCalendarAlerts(container, client, vehicles, current, targetPage);
+      if (panel.isConnected && current()) void showCalendarAlerts(container, client, vehicles, current, readCartrack, targetPage);
     };
     const reload = () => goTo(page);
     panel.addEventListener('maintenancechange',reload);
     try {
-      const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts',{p_page:page});
+      const readings = new Map();
+      const kilometres = {};
+      for (const vehicle of vehicles) {
+        const source = readCartrack?.(vehicle);
+        if (source) {
+          readings.set(vehicle.id,source);
+          kilometres[vehicle.id] = source.reading.km;
+        }
+      }
+      const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts',{p_page:page,p_odometer_km:kilometres});
       if (!current() || !panel.isConnected) return;
       if (error || !Number.isSafeInteger(data?.total) || !Number.isSafeInteger(data.page) ||
           data.page < 1 || !Array.isArray(data.items)) throw Error('read');
       page = data.page;
       if (!data.total) {
-        summary.textContent = 'Sem avisos de manutenção por data.';
+        summary.textContent = 'Sem avisos de manutenção.';
         return;
       }
       const first = (page - 1) * 10 + 1;
       const last = first + data.items.length - 1;
-      summary.textContent = 'Avisos por data: ' + first + ' a ' + last + ' de ' + data.total + '.';
+      summary.textContent = 'Avisos de manutenção: ' + first + ' a ' + last + ' de ' + data.total + '.';
       const list = document.createElement('ul');
       for (const item of data.items) {
         const vehicle = vehicles.find(row => row.id === item.vehicle_id);
@@ -353,8 +362,18 @@
           detail.dataset.maintenancePlan = vehicle.id;
           detail.dataset.maintenanceComponent = item.component_key || item.component;
         }
-        const label = item.time_status === 'unknown' ? 'data da intervenção por confirmar' : meanings[item.time_status];
-        detail.textContent = [vehicle?.plate || 'Viatura sem matrícula disponível',item.component,label].join(' · ');
+        const labels = [vehicle?.plate || 'Viatura sem matrícula disponível',item.component];
+        if (meanings[item.time_status] && !['ok','not_applicable'].includes(item.time_status)) {
+          labels.push(item.time_status === 'unknown' ? 'data da intervenção por confirmar' : 'Prazo: ' + meanings[item.time_status]);
+        }
+        if (meanings[item.km_status] && !['ok','not_applicable'].includes(item.km_status)) {
+          labels.push('Quilometragem: ' + meanings[item.km_status]);
+          const source = readings.get(item.vehicle_id);
+          if (source) labels.push(source.label);
+          if (item.km_remaining != null) labels.push(Math.abs(item.km_remaining).toLocaleString('pt-PT',{maximumFractionDigits:20}) +
+            (item.km_remaining < 0 ? ' km de atraso' : ' km restantes'));
+        }
+        detail.textContent = labels.join(' · ');
         entry.append(detail);
         list.append(entry);
       }

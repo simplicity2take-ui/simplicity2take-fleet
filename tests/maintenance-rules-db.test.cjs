@@ -79,6 +79,17 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     assert.equal((await alerts()).total,12);
     await service(10,900); // late entry of older work must not move the reference
     await service(1,100,1,8);
+    const combinedAlerts = async readings => (await db.query('select fleet_maintenance_calendar_alerts(1,$1::jsonb) as result',[JSON.stringify(readings)])).rows[0].result;
+    const mixed = await combinedAlerts({[id(7)]:3000.25,[id(8)]:1100});
+    assert.equal(mixed.total,13);
+    const filter7 = mixed.items.find(r=>r.vehicle_id===id(7) && r.component_key==='filtro');
+    const filter8 = mixed.items.find(r=>r.vehicle_id===id(8) && r.component_key==='filtro');
+    assert.deepEqual([filter7.time_status,filter7.km_status,filter7.km_remaining],['due','overdue',-0.25]);
+    assert.deepEqual([filter8.time_status,filter8.km_status,filter8.km_remaining],['not_applicable','due',0]);
+    assert.equal((await combinedAlerts({[id(8)]:1050})).total,12);
+    for (const readings of [{},{[id(7)]:'3000'},{[id(7)]:900}]) {
+      assert.equal((await combinedAlerts(readings)).items.find(r=>r.vehicle_id===id(7)).km_status,'unknown');
+    }
     let assessment = await status(7,3000);
     assert.deepEqual([assessment.service_km,assessment.km_status,assessment.time_status],[1000,'due','due']);
     const fractional = await status(7,3000.1);
@@ -129,6 +140,7 @@ test('maintenance rules use the visible vehicle, component and latest revision f
       assert.deepEqual(await history(7),[]);
       assert.equal(await status(8),undefined);
       assert.deepEqual(await alerts(),{total:0,page:1,items:[]});
+      assert.deepEqual((await combinedAlerts({[id(7)]:9000})).items,[]);
       await assert.rejects(service(0,2000,1,8,n));
       await assert.rejects(rule(8,'Outro',1,500,null));
     }

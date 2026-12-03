@@ -32,6 +32,7 @@ const root = path.resolve(__dirname,'..');
               recorded_by:user.id,rule_revision:1}))};
           }
           if (name==='fleet_maintenance_calendar_alerts') {
+            window.dashboardKm = args.p_odometer_km;
             if (window.calendarUnavailable) return {error:{message:'Offline'}};
             const latest=window.rules.at(-1);
             const items=latest?.enabled && latest.interval_days && !window.services.some(s=>s.rule_revision===latest.revision)
@@ -97,7 +98,7 @@ const root = path.resolve(__dirname,'..');
     });
     page.setDefaultTimeout(10000);
     await page.goto('http://fleet.test');
-    await page.getByText('Sem avisos de manutenção por data.').waitFor();
+    await page.getByText('Sem avisos de manutenção.').waitFor();
     await page.locator('[data-view="vehicles"]').first().click();
     await page.locator('[data-edit-vehicle="car-test"]').click();
     await page.getByRole('button',{name:'Manutenção preventiva'}).click();
@@ -177,7 +178,7 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>window.rules.push({...window.rules.at(-1),revision:5,enabled:true,
       inspection_only:false,interval_days:5}));
     await page.locator('[data-view="dashboard"]').first().click();
-    const alert=page.getByRole('button',{name:'AA-00-AA · Filtro sintético · vencida'});
+    const alert=page.getByRole('button',{name:'AA-00-AA · Filtro sintético · Prazo: vencida'});
     await alert.waitFor();
     await page.evaluate(()=>window.rules.push({...window.rules.at(-1),revision:6,component:'FILTRO sintético'}));
     await alert.click();
@@ -197,30 +198,45 @@ const root = path.resolve(__dirname,'..');
     await page.waitForFunction(()=>typeof window.finishService==='function');
     await modal.getByRole('button',{name:'Fechar',exact:true}).click();
     await page.evaluate(()=>window.finishService());
-    await page.getByText('Sem avisos de manutenção por data.').waitFor({timeout:3000});
+    await page.getByText('Sem avisos de manutenção.').waitFor({timeout:3000});
     assert.equal(await alert.count(),0);
     await page.evaluate(()=>{window.calendarUnavailable=true;});
     await page.locator('[data-view="dashboard"]').first().click();
     await page.getByText('Não foi possível consultar os prazos de manutenção.').waitFor();
-    assert.equal(await page.getByText('Sem avisos de manutenção por data.').count(),0);
+    assert.equal(await page.getByText('Sem avisos de manutenção.').count(),0);
     await page.evaluate(()=>{window.calendarUnavailable=false;});
     await page.getByRole('button',{name:'Voltar a consultar prazos'}).click();
-    await page.getByText('Sem avisos de manutenção por data.').waitFor();
+    await page.getByText('Sem avisos de manutenção.').waitFor();
     await page.evaluate(()=>{window.calendarFixture=Array.from({length:13},(_,i)=>({
       vehicle_id:'car-test',component:'Componente '+i,component_key:'componente '+i,time_status:'unknown'
     }));});
     await page.locator('[data-view="dashboard"]').first().click();
-    await page.getByText('Avisos por data: 1 a 10 de 13.').waitFor();
+    await page.getByText('Avisos de manutenção: 1 a 10 de 13.').waitFor();
     await page.evaluate(()=>{window.calendarUnavailable=true;});
     await page.getByRole('button',{name:'Avisos seguintes'}).click();
     await page.evaluate(()=>{window.calendarUnavailable=false;});
     await page.getByRole('button',{name:'Voltar a consultar prazos'}).click();
-    await page.getByText('Avisos por data: 11 a 13 de 13.').waitFor();
+    await page.getByText('Avisos de manutenção: 11 a 13 de 13.').waitFor();
     assert.equal(await page.locator('#maintenanceCalendarAlerts li').count(),3);
     await page.getByRole('button',{name:/Componente 12 ·/}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Avisos seguintes'}).count(),0);
     await page.getByRole('button',{name:'Avisos anteriores'}).click();
-    await page.getByText('Avisos por data: 1 a 10 de 13.').waitFor();
+    await page.getByText('Avisos de manutenção: 1 a 10 de 13.').waitFor();
+    if (integrated) {
+      await page.evaluate(()=>{window.calendarFixture=[{vehicle_id:'car-test',component:'Filtro sintético',
+        component_key:'filtro sintético',time_status:'due',km_status:'overdue',km_remaining:-0.25}];});
+      await page.locator('[data-view="dashboard"]').first().click();
+      await page.getByRole('button',{name:/Prazo: no limite.*Quilometragem: vencida.*CarTrack.*km de atraso/}).waitFor();
+      assert.equal(await page.evaluate(()=>window.dashboardKm['car-test']),3000.25);
+      await page.evaluate(()=>{
+        state.cartrackVehicles[0].eventTs = new Date(Date.now()-31*60000).toISOString();
+        window.calendarFixture[0].km_status='unknown';
+        window.calendarFixture[0].km_remaining=null;
+      });
+      await page.locator('[data-view="dashboard"]').first().click();
+      await page.getByRole('button',{name:/Quilometragem: por confirmar/}).waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.dashboardKm),{});
+    }
     assert.deepEqual(errors,[]);
     console.log('PASS mobile maintenance editor: configuration, inspection, concurrency and deactivation');
   } finally {await browser.close();}

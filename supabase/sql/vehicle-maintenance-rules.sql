@@ -132,29 +132,36 @@ revoke all on function public.fleet_maintenance_status(uuid,text,numeric) from p
 grant execute on function public.fleet_maintenance_status(uuid,text,numeric) to authenticated;
 
 -- The page, its position and the full count share a single snapshot.
-create function public.fleet_maintenance_calendar_alerts(p_page integer default 1)
+create function public.fleet_maintenance_calendar_alerts(p_page integer default 1, p_odometer_km jsonb default null)
 returns jsonb language sql stable security invoker set search_path = '' as $$
-  with alerts as (
+  with assessed as (
     select r.vehicle_id, r.component, r.component_key, a.time_status, a.days_remaining,
-      case a.time_status when 'overdue' then 1 when 'due' then 2
-        when 'approaching' then 3 else 4 end as priority
+      case when p_odometer_km is null then 'not_applicable' else a.km_status end as km_status, a.km_remaining
     from public.fleet_current_maintenance_rules r
-    cross join lateral public.fleet_maintenance_status(r.vehicle_id, r.component_key) a
-    where r.enabled and r.interval_days is not null
-      and a.time_status in ('overdue','due','approaching','unknown')
+    cross join lateral public.fleet_maintenance_status(r.vehicle_id, r.component_key,
+      case when jsonb_typeof(p_odometer_km -> r.vehicle_id::text) = 'number'
+           then (p_odometer_km ->> r.vehicle_id::text)::numeric end) a
+    where r.enabled and (r.interval_days is not null or (p_odometer_km is not null and r.interval_km is not null))
+  ), alerts as (
+    select assessed.*,
+      case when 'overdue' in (time_status,km_status) then 1 when 'due' in (time_status,km_status) then 2
+           when 'approaching' in (time_status,km_status) then 3 else 4 end as priority
+    from assessed
+    where time_status in ('overdue','due','approaching','unknown')
+       or km_status in ('overdue','due','approaching','unknown')
   ), bounds as (
     select total, least(greatest(1,p_page),greatest(1,(total + 9) / 10)) as page
     from (select count(*) as total from alerts) counts
   ), page_items as (
-    select * from alerts order by priority, days_remaining, vehicle_id, component_key
+    select * from alerts order by priority, days_remaining, km_remaining, vehicle_id, component_key
     limit 10 offset (select (page - 1) * 10 from bounds)
   )
   select jsonb_build_object('total',total,'page',page,'items',coalesce(
-    (select jsonb_agg(to_jsonb(t) - 'priority' order by priority, days_remaining, vehicle_id, component_key)
+    (select jsonb_agg(to_jsonb(t) - 'priority' order by priority, days_remaining, km_remaining, vehicle_id, component_key)
        from page_items t),'[]'::jsonb)) from bounds
 $$;
-revoke all on function public.fleet_maintenance_calendar_alerts(integer) from public, anon;
-grant execute on function public.fleet_maintenance_calendar_alerts(integer) to authenticated;
+revoke all on function public.fleet_maintenance_calendar_alerts(integer,jsonb) from public, anon;
+grant execute on function public.fleet_maintenance_calendar_alerts(integer,jsonb) to authenticated;
 
 -- Ten visible entries plus one row indicating that an older page exists.
 create function public.fleet_maintenance_service_history(

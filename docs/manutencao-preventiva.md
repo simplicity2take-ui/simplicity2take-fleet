@@ -33,7 +33,7 @@ A ficha calcula o prazo desde a data da intervenção mais recente até ao dia d
 
 Com os PRs #108 e #109 presentes, deixar o odómetro de hoje em branco permite consultar a regra com a leitura CarTrack já carregada. A ficha indica a origem, os km e a hora do evento em Lisboa. A leitura tem de pertencer à viatura identificada pela ficha CarTrack, ter no máximo 30 minutos, ser de hoje em Lisboa e passar as verificações de identidade e histórico da ficha. A consulta conserva os km fracionários. Um valor introduzido pelo administrador tem prioridade e aparece identificado no resultado.
 
-A alternativa manual continua disponível com a manutenção instalada isoladamente. A consulta não grava leituras ou intervenções. O portal do mecânico, a reconciliação com o histórico manual e os avisos automáticos por km no dashboard continuam na issue #99.
+A alternativa manual continua disponível com a manutenção instalada isoladamente. A consulta não grava leituras ou intervenções. O portal do mecânico e a reconciliação com o histórico manual continuam na issue #99.
 
 ## Histórico por componente
 
@@ -41,8 +41,8 @@ Seleciona uma regra ativa ou inativa e escolhe **Consultar histórico**. Cada li
 
 A consulta começa pelas dez intervenções mais recentes. **Ver intervenções anteriores** acrescenta a página seguinte. Dentro do mesmo dia, as leituras aparecem por quilometragem decrescente com os valores desconhecidos no fim. Essa ordem permite consultar registos divergentes e não determina a sequência real dos trabalhos no dia.
 
-## Prazos de manutenção no dashboard
+## Avisos de manutenção no dashboard
 
-O dashboard administrativo consulta os prazos por data ao abrir a vista. Quando uma gravação de regra ou intervenção termina com o painel aberto, volta a consultar a base, mesmo que a ficha já tenha sido fechada. Mostra o total e permite percorrer todos os avisos com **Avisos seguintes** e **Avisos anteriores**, em páginas de dez. Cada consulta atualiza a lista por ordem de prioridade: prazo vencido, no limite, próximo e data da intervenção por confirmar. Entre prazos vencidos aparece primeiro o mais atrasado. Selecionar um aviso abre a versão atual da regra, mesmo que a grafia do nome tenha mudado entre a consulta e o clique. Se a regra deixar de estar disponível para o administrador, a ficha suspende a edição e permite repetir a consulta.
+O dashboard administrativo consulta os prazos por data e por quilometragem ao abrir a vista. Quando uma gravação de regra ou intervenção termina com o painel aberto, volta a consultar a base, mesmo que a ficha já tenha sido fechada. Mostra o total e permite percorrer todos os avisos com **Avisos seguintes** e **Avisos anteriores**, em páginas de dez. Cada consulta atualiza a lista por ordem de prioridade: prazo vencido, no limite, próximo e data da intervenção por confirmar. Entre prazos vencidos aparece primeiro o mais atrasado. Selecionar um aviso abre a versão atual da regra, mesmo que a grafia do nome tenha mudado entre a consulta e o clique. Se a regra deixar de estar disponível para o administrador, a ficha suspende a edição e permite repetir a consulta.
 
-O cálculo usa os mesmos registos e permissões da ficha. Exclui regras inativas, regras só por inspeção e regras apenas por km. Se a consulta falhar, o painel apresenta **Voltar a consultar prazos** para repetir a leitura da página pedida. Se essa página já não existir, abre a última página disponível.
+O cálculo usa os mesmos registos e permissões da ficha. Exclui regras inativas e regras só por inspeção. Cada componente conta uma vez. Se tiver limites de tempo e distância, o estado mais urgente determina a sua prioridade. As leituras CarTrack utilizadas na consulta seguem os critérios da ficha. Sem leitura válida ou referência da intervenção, os quilómetros ficam por confirmar. A consulta é recalculada ao abrir o painel, mudar de página ou terminar uma gravação. Se a consulta falhar, o painel apresenta **Voltar a consultar prazos** para repetir a leitura da página pedida. Se essa página já não existir, abre a última página disponível.

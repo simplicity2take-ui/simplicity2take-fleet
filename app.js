@@ -845,6 +845,15 @@ function renderContent() {
   views[state.activeView]();
 }
 
+function maintenanceCartrackReading(vehicle) {
+  if (typeof vehicleOdometerDetails !== "function" || typeof CartrackOdometer === "undefined") return null;
+  const details = vehicleOdometerDetails(vehicle);
+  const at = details.reading?.at;
+  const now = Date.now();
+  return Number.isFinite(at) && !cartrackTimestampIsStale(at,now) && localDay(at) === localDay(now)
+    ? details : null;
+}
+
 function renderDashboard() {
   selectors.pageTitle.textContent = "Dashboard";
 
@@ -916,7 +925,7 @@ function renderDashboard() {
     const adminId = state.profile.id;
     window.FleetMaintenance.showCalendarAlerts(selectors.content, supabaseClient, state.vehicles,
       () => state.activeView === "dashboard" && state.profile?.id === adminId &&
-        state.profile.role === "admin" && state.profile.status === "Ativo");
+        state.profile.role === "admin" && state.profile.status === "Ativo", maintenanceCartrackReading);
   }
 }
 
@@ -2992,15 +3001,8 @@ function bindPortalEvents() {
     }
     if (target.dataset.maintenancePlan) {
       const vehicle = state.vehicles.find(row => row.id === target.dataset.maintenancePlan);
-      const readCartrack = typeof vehicleOdometerDetails === "function" && typeof CartrackOdometer !== "undefined"
-        ? () => {
-          const details = vehicleOdometerDetails(vehicle);
-          const at = details.reading?.at;
-          const now = Date.now();
-          return Number.isFinite(at) && !cartrackTimestampIsStale(at,now) && localDay(at) === localDay(now)
-            ? details : null;
-        } : null;
-      return window.FleetMaintenance.open(vehicle, supabaseClient, () => state.profile, target.dataset.maintenanceComponent, readCartrack);
+      return window.FleetMaintenance.open(vehicle, supabaseClient, () => state.profile,
+        target.dataset.maintenanceComponent, () => maintenanceCartrackReading(vehicle));
     }
     if(target.dataset.nativeShiftRefresh!==undefined)return nativeShiftPortal.load();
     if(target.dataset.tripConference!==undefined)return tripConferencePortal.load({day:document.querySelector('#tripConferenceDay')?.value,filter:document.querySelector('#tripConferenceFilter')?.value});

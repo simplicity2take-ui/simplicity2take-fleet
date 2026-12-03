@@ -149,23 +149,25 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
       case when jsonb_typeof(p_odometer_km -> r.vehicle_id::text) = 'number'
            then (p_odometer_km ->> r.vehicle_id::text)::numeric end) a
     where r.enabled and (r.interval_days is not null or (p_odometer_km is not null and r.interval_km is not null))
+  ), ranked as (
+    select assessed as item, array_position(statuses,time_status) as date_rank,
+      array_position(statuses,km_status) as km_rank
+    from assessed cross join (values (array['overdue','due','approaching','unknown'])) ranks(statuses)
   ), alerts as (
-    select assessed.*,
-      case when 'overdue' in (time_status,km_status) then 1 when 'due' in (time_status,km_status) then 2
-           when 'approaching' in (time_status,km_status) then 3 else 4 end as priority
-    from assessed
-    where time_status in ('overdue','due','approaching','unknown')
-       or km_status in ('overdue','due','approaching','unknown')
+    select item, least(date_rank,km_rank) as priority,
+      case when date_rank = least(date_rank,km_rank) then (item).days_remaining end as sort_days,
+      case when km_rank = least(date_rank,km_rank) then (item).km_remaining end as sort_km
+    from ranked where date_rank is not null or km_rank is not null
   ), bounds as (
     select total, least(greatest(1,p_page),greatest(1,(total + 9) / 10)) as page
     from (select count(*) as total from alerts) counts
   ), page_items as (
-    select * from alerts order by priority, days_remaining, km_remaining, vehicle_id, component_key
+    select * from alerts order by priority, sort_days, sort_km, (item).vehicle_id, (item).component_key
     limit 10 offset (select (page - 1) * 10 from bounds)
   )
   select jsonb_build_object('total',total,'page',page,'items',coalesce(
-    (select jsonb_agg(to_jsonb(t) - 'priority' order by priority, days_remaining, km_remaining, vehicle_id, component_key)
-       from page_items t),'[]'::jsonb)) from bounds
+    (select jsonb_agg(to_jsonb(item) order by priority, sort_days, sort_km, (item).vehicle_id, (item).component_key)
+       from page_items),'[]'::jsonb)) from bounds
 $$;
 revoke all on function public.fleet_maintenance_calendar_alerts(integer,jsonb) from public, anon;
 grant execute on function public.fleet_maintenance_calendar_alerts(integer,jsonb) to authenticated;

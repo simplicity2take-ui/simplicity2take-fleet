@@ -80,6 +80,22 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     await service(10,900); // late entry of older work must not move the reference
     await service(1,100,1,8);
     const combinedAlerts = async readings => (await db.query('select fleet_maintenance_calendar_alerts(1,$1::jsonb) as result',[JSON.stringify(readings)])).rows[0].result;
+    // A lower-priority calendar date must not move a smaller km overrun onto page one.
+    await db.exec('begin');
+    await rule(7,'Filtro',2,2000,100);
+    for (let n=1;n<=10;n++) {
+      const component='Distância '+n;
+      await rule(7,component,1,2000-n,null);
+      await db.query(`insert into fleet_maintenance_services(vehicle_id,component_key,rule_revision,performed_on,odometer_km)
+        values ($1,lower($2),1,(now() at time zone 'Europe/Lisbon')::date,1000)`,[id(7),component]);
+    }
+    const odometers = {[id(7)]:3001};
+    const distancePage = await combinedAlerts(odometers);
+    assert.deepEqual(distancePage.items.map(r=>r.km_remaining),[-11,-10,-9,-8,-7,-6,-5,-4,-3,-2]);
+    const following = (await db.query('select fleet_maintenance_calendar_alerts(2,$1::jsonb) as result',
+      [JSON.stringify(odometers)])).rows[0].result;
+    assert.deepEqual([following.items[0].component_key,following.items[0].km_remaining],['filtro',-1]);
+    await db.exec('rollback');
     const mixed = await combinedAlerts({[id(7)]:3000.25,[id(8)]:1100});
     assert.equal(mixed.total,13);
     const filter7 = mixed.items.find(r=>r.vehicle_id===id(7) && r.component_key==='filtro');

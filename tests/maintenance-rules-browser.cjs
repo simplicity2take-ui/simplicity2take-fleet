@@ -10,7 +10,8 @@ const root = path.resolve(__dirname,'..');
     const page = await browser.newPage({viewport:{width:390,height:844}});
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(() => {
+    const integrated = process.env.FLEET_TEST_CARTRACK_MAINTENANCE === '1';
+    await page.addInitScript(withCartrack => {
       const user = {id:'admin-test',email:'admin@example.test'};
       const profile = {...user,role:'admin',status:'Ativo',full_name:'Administrador de teste'};
       const vehicle = {id:'car-test',plate:'AA-00-AA',brand:'Marca',model:'Modelo',status:'Ativo'};
@@ -41,9 +42,10 @@ const root = path.resolve(__dirname,'..');
           }
           if (name!=='fleet_maintenance_status') return {data:[]};
           assertFixture(args.p_vehicle_id===vehicle.id && args.p_component_key==='filtro sintético');
+          window.assessedKm=args.p_current_km;
           const last=window.services.at(-1);
           return {data:[{revision:window.rules.at(-1).revision,performed_on:last?.performed_on,
-            service_km:last?.odometer_km,km_status:args.p_current_km===3000?'due':'unknown',
+            service_km:last?.odometer_km,km_status:args.p_current_km===3000?'due':args.p_current_km===3000.25?'overdue':'unknown',
             km_remaining:args.p_current_km===3000?0:null,time_status:'not_applicable',days_remaining:null}]};
         },
         from(table) {
@@ -67,6 +69,11 @@ const root = path.resolve(__dirname,'..');
               return {error:null};
             },
             then(resolve){
+              if (withCartrack && table==='cartrack_vehicles') {
+                const at = new Date().toISOString();
+                const row = {registration:vehicle.plate,vehicle_id:'gps-test',odometer_km:3000.25,event_ts:at};
+                return resolve({data:[{...row,raw:{status:{...row,odometer:3000.25}}}]});
+              }
               if(table==='fleet_current_maintenance_rules'){
                 if (car!==vehicle.id) throw Error('Wrong vehicle');
                 if (window.hideRules) return resolve({data:[]});
@@ -79,7 +86,7 @@ const root = path.resolve(__dirname,'..');
           return query;
         }
       })};
-    });
+    },integrated);
     await page.route('**/*',async route=>{
       const url = new URL(route.request().url());
       if (url.origin!=='http://fleet.test') return route.abort();
@@ -115,10 +122,28 @@ const root = path.resolve(__dirname,'..');
       await modal.locator('[data-service-message]').filter({hasText:attempt?'já estava registada':'Intervenção registada'}).waitFor();
     }
     await assessment.filter({hasText:'28/02/2024 (1000 km)'}).waitFor();
-    assert.match(await assessment.textContent(),/Quilometragem: por confirmar/);
+    if (integrated) {
+      assert.equal(await page.evaluate(()=>window.assessedKm),3000.25);
+      assert.match(await assessment.textContent(),/vencida.*Leitura utilizada:.*CarTrack.*Lisboa/);
+      const consult=modal.getByRole('button',{name:'Consultar estado da manutenção'});
+      await page.evaluate(()=>state.cartrackVehicles.push({...state.cartrackVehicles[0]}));
+      await consult.click();
+      assert.equal(await page.evaluate(()=>window.assessedKm),null);
+      await page.evaluate(()=>{
+        state.cartrackVehicles.pop();
+        state.cartrackVehicles[0].eventTs=new Date(Date.now()-31*60000).toISOString();
+      });
+      await consult.click();
+      assert.equal(await page.evaluate(()=>window.assessedKm),null);
+      await page.evaluate(()=>{state.cartrackVehicles[0].eventTs=new Date().toISOString();});
+    } else {
+      assert.match(await assessment.textContent(),/Quilometragem: por confirmar/);
+    }
     await modal.getByLabel('Odómetro de hoje').fill('3000');
     await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
     await assessment.filter({hasText:'Quilometragem: no limite'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.assessedKm),3000);
+    assert.match(await assessment.textContent(),/Leitura introduzida: 3000 km/);
     assert.equal(await page.evaluate(()=>window.services.length),1);
     await modal.getByLabel('Apenas por inspeção').check();
     await save.click();

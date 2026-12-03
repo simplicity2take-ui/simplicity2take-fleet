@@ -77,7 +77,7 @@
     };
   }
 
-  function bindServicePanel(dialog, client, vehicleId, adminId, current) {
+  function bindServicePanel(dialog, client, vehicleId, adminId, current, readCartrack) {
     const panel = dialog.querySelector('[data-services]');
     const serviceForm = panel.querySelector('[data-service-form]');
     const assessForm = panel.querySelector('[data-assess-form]');
@@ -95,9 +95,11 @@
       if (!active(row) || !assessForm.reportValidity()) return;
       summary.textContent = 'A consultar…';
       try {
+        const manualKm = kmValue(assessForm.elements.current_km);
+        const cartrack = manualKm === null && row.interval_km ? readCartrack?.() : null;
         const {data,error} = await client.rpc('fleet_maintenance_status',{
           p_vehicle_id:vehicleId, p_component_key:row.component_key,
-          p_current_km:kmValue(assessForm.elements.current_km)
+          p_current_km:manualKm ?? cartrack?.reading.km ?? null
         });
         if (!active(row) || ticket !== request) return;
         if (error || !Array.isArray(data)) throw Error('read');
@@ -114,6 +116,8 @@
           (remaining == null ? '' : ' (' + Math.abs(remaining) + ' ' + unit + (remaining < 0 ? ' de atraso' : ' restantes') + ')');
         summary.textContent = [baseline,metric('Prazo',result.time_status,result.days_remaining,'dias'),
           metric('Quilometragem',result.km_status,result.km_remaining,'km')].join(' · ');
+        if (cartrack) summary.textContent += ' · Leitura utilizada: ' + cartrack.label;
+        else if (manualKm !== null) summary.textContent += ' · Leitura introduzida: ' + manualKm + ' km.';
       } catch {
         if (active(row) && ticket === request) summary.textContent = 'Não foi possível consultar o estado.';
       }
@@ -170,7 +174,7 @@
     };
   }
 
-  async function open(vehicle, client, getProfile, alertComponentKey) {
+  async function open(vehicle, client, getProfile, alertComponentKey, readCartrack) {
     const admin = getProfile();
     if (!vehicle?.id || !admin?.id || admin.role !== 'admin' || admin.status !== 'Ativo') return;
     closeActive?.();
@@ -197,7 +201,7 @@
       const user = getProfile();
       return closeActive === close && dialog.open && user?.id === admin.id && user.role === 'admin' && user.status === 'Ativo';
     };
-    const showService = bindServicePanel(dialog,client,vehicle.id,admin.id,current);
+    const showService = bindServicePanel(dialog,client,vehicle.id,admin.id,current,readCartrack);
     const mode = () => {for (const key of numbers) form.elements[key].disabled = inspection.checked;};
     function select() {
       const row = rules.find(item=>item.component_key===rule.value);

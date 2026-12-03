@@ -31,7 +31,9 @@ Seleciona a regra ativa da viatura, indica a data efetiva da intervenção e, se
 
 A ficha calcula o prazo desde a data da intervenção mais recente até ao dia de hoje em Portugal continental. Introduzir uma intervenção antiga mantém a referência mais recente. Para avaliar também a quilometragem, indica o odómetro de hoje e escolhe **Consultar estado da manutenção**. Essa leitura serve apenas para a consulta. Se a intervenção mais recente não indicar km ou houver observações diferentes no mesmo dia para o componente, os km ficam por confirmar.
 
-O portal do mecânico, a ligação às fontes de quilometragem dos PRs #108 e #109 e os avisos automáticos por quilometragem continuam na issue #99.
+Com os PRs #108 e #109 presentes, deixar o odómetro de hoje em branco permite consultar a regra com a leitura CarTrack já carregada. A ficha indica a origem, os km e a hora do evento em Lisboa. A leitura tem de pertencer à viatura identificada pela ficha CarTrack, ter no máximo 30 minutos, ser de hoje em Lisboa e passar as verificações de identidade e histórico da ficha. A consulta conserva os km fracionários. Um valor introduzido pelo administrador tem prioridade e aparece identificado no resultado.
+
+A alternativa manual continua disponível com a manutenção instalada isoladamente. A consulta não grava leituras ou intervenções. O portal do mecânico, a reconciliação com o histórico manual e os avisos automáticos por km no dashboard continuam na issue #99.
 
 ## Histórico por componente
 

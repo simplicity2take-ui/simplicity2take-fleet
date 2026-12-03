@@ -103,6 +103,23 @@
       </main>
     </div>
 
+    <dialog id="entityModal">
+      <form method="dialog" class="modal-card" id="entityForm">
+        <div class="modal-heading">
+          <div>
+            <p class="eyebrow" id="modalKicker">Simplicity2Take Fleet</p>
+            <h2 id="modalTitle">Criar</h2>
+          </div>
+          <button class="icon-button" type="button" id="closeModal" aria-label="Fechar">×</button>
+        </div>
+        <div class="form-grid" id="modalFields"></div>
+        <menu class="modal-actions">
+          <button class="ghost-button" type="button" id="cancelModal">Cancelar</button>
+          <button class="primary-button" type="submit">Guardar</button>
+        </menu>
+      </form>
+    </dialog>
+
     <dialog id="maintenancePlan" aria-labelledby="maintenanceTitle">
       <form class="modal-card">
         <div class="modal-heading"><h2 id="maintenanceTitle"></h2><button class="icon-button" data-close type="button" aria-label="Fechar">×</button></div>
@@ -145,23 +162,6 @@
         <ol></ol>
         <button type="button" data-older hidden>Ver intervenções anteriores</button>
       </section>
-    </dialog>
-
-    <dialog id="entityModal">
-      <form method="dialog" class="modal-card" id="entityForm">
-        <div class="modal-heading">
-          <div>
-            <p class="eyebrow" id="modalKicker">Simplicity2Take Fleet</p>
-            <h2 id="modalTitle">Criar</h2>
-          </div>
-          <button class="icon-button" type="button" id="closeModal" aria-label="Fechar">×</button>
-        </div>
-        <div class="form-grid" id="modalFields"></div>
-        <menu class="modal-actions">
-          <button class="ghost-button" type="button" id="cancelModal">Cancelar</button>
-          <button class="primary-button" type="submit">Guardar</button>
-        </menu>
-      </form>
     </dialog>
 
     <dialog id="qrModal">

@@ -2992,7 +2992,15 @@ function bindPortalEvents() {
     }
     if (target.dataset.maintenancePlan) {
       const vehicle = state.vehicles.find(row => row.id === target.dataset.maintenancePlan);
-      return window.FleetMaintenance.open(vehicle, supabaseClient, () => state.profile, target.dataset.maintenanceComponent);
+      const readCartrack = typeof vehicleOdometerDetails === "function" && typeof CartrackOdometer !== "undefined"
+        ? () => {
+          const details = vehicleOdometerDetails(vehicle);
+          const at = details.reading?.at;
+          const now = Date.now();
+          return Number.isFinite(at) && !cartrackTimestampIsStale(at,now) && localDay(at) === localDay(now)
+            ? details : null;
+        } : null;
+      return window.FleetMaintenance.open(vehicle, supabaseClient, () => state.profile, target.dataset.maintenanceComponent, readCartrack);
     }
     if(target.dataset.nativeShiftRefresh!==undefined)return nativeShiftPortal.load();
     if(target.dataset.tripConference!==undefined)return tripConferencePortal.load({day:document.querySelector('#tripConferenceDay')?.value,filter:document.querySelector('#tripConferenceFilter')?.value});

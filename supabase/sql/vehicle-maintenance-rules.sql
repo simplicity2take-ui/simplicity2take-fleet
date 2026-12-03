@@ -53,9 +53,9 @@ revoke all on function public.fleet_check_maintenance_revision() from public, an
 
 -- Evaluate the latest visible rule against explicitly supplied observations.
 create function public.fleet_assess_maintenance(
-  p_vehicle_id uuid, p_component text, p_service_km bigint, p_current_km bigint,
+  p_vehicle_id uuid, p_component text, p_service_km bigint, p_current_km numeric,
   p_service_date date, p_as_of date
-) returns table (revision integer, inspection_only boolean, km_remaining bigint, days_remaining bigint,
+) returns table (revision integer, inspection_only boolean, km_remaining numeric, days_remaining bigint,
                  km_status text, time_status text)
 language sql stable security invoker set search_path = '' as $$
   with latest as (
@@ -64,7 +64,7 @@ language sql stable security invoker set search_path = '' as $$
     order by revision desc limit 1
   ), remaining as (
     select r.*,
-      case when p_service_km >= 0 and p_current_km >= p_service_km
+      case when p_service_km >= 0 and p_current_km >= p_service_km and p_current_km < 'Infinity'::numeric
            then r.interval_km::bigint - (p_current_km - p_service_km) end as km_left,
       case when isfinite(p_service_date) and isfinite(p_as_of) and p_as_of >= p_service_date
            then r.interval_days::bigint - (p_as_of - p_service_date) end as days_left
@@ -79,8 +79,8 @@ language sql stable security invoker set search_path = '' as $$
          when r.days_left <= r.warn_days then 'approaching' else 'ok' end
   from remaining r
 $$;
-revoke all on function public.fleet_assess_maintenance(uuid,text,bigint,bigint,date,date) from public, anon;
-grant execute on function public.fleet_assess_maintenance(uuid,text,bigint,bigint,date,date) to authenticated;
+revoke all on function public.fleet_assess_maintenance(uuid,text,bigint,numeric,date,date) from public, anon;
+grant execute on function public.fleet_assess_maintenance(uuid,text,bigint,numeric,date,date) to authenticated;
 
 -- Completed work only. Multiple observations on one day have no implied time order.
 create table public.fleet_maintenance_services (
@@ -111,8 +111,8 @@ create policy maintenance_service_record on public.fleet_maintenance_services fo
       and r.component_key=fleet_maintenance_services.component_key
       and r.revision=fleet_maintenance_services.rule_revision and r.enabled));
 
-create function public.fleet_maintenance_status(p_vehicle_id uuid, p_component_key text, p_current_km integer default null)
-returns table (performed_on date, service_km integer, revision integer, km_remaining bigint,
+create function public.fleet_maintenance_status(p_vehicle_id uuid, p_component_key text, p_current_km numeric default null)
+returns table (performed_on date, service_km integer, revision integer, km_remaining numeric,
                days_remaining bigint, km_status text, time_status text)
 language sql stable security invoker set search_path = '' as $$
   with latest as (
@@ -128,8 +128,8 @@ language sql stable security invoker set search_path = '' as $$
     p_vehicle_id,p_component_key,l.service_km,p_current_km,l.performed_on,(now() at time zone 'Europe/Lisbon')::date
   ) a
 $$;
-revoke all on function public.fleet_maintenance_status(uuid,text,integer) from public, anon;
-grant execute on function public.fleet_maintenance_status(uuid,text,integer) to authenticated;
+revoke all on function public.fleet_maintenance_status(uuid,text,numeric) from public, anon;
+grant execute on function public.fleet_maintenance_status(uuid,text,numeric) to authenticated;
 
 -- The page, its position and the full count share a single snapshot.
 create function public.fleet_maintenance_calendar_alerts(p_page integer default 1)

@@ -81,6 +81,9 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     await service(1,100,1,8);
     let assessment = await status(7,3000);
     assert.deepEqual([assessment.service_km,assessment.km_status,assessment.time_status],[1000,'due','due']);
+    const fractional = await status(7,3000.1);
+    assert.deepEqual([fractional.km_status,Number(fractional.km_remaining)],['overdue',-0.1]);
+    for (const invalid of ['NaN','Infinity','-Infinity']) assert.equal((await status(7,invalid)).km_status,'unknown');
     assert.equal((await status(7)).km_status,'unknown');
     await assert.rejects(service(3,1000)); // replay after a lost response
     await assert.rejects(service(-1,1100));

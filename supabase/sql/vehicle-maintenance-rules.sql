@@ -148,7 +148,7 @@ revoke all on function public.fleet_maintenance_status(uuid,text,numeric) from p
 grant execute on function public.fleet_maintenance_status(uuid,text,numeric) to authenticated;
 
 -- The page, its position and the full count share a single snapshot.
-create function public.fleet_maintenance_calendar_alerts(p_page integer default 1, p_odometer_km jsonb default null)
+create function public.fleet_maintenance_calendar_alerts(p_page integer default 1, p_odometer_km jsonb default null, p_vehicle_id uuid default null)
 returns jsonb language sql stable security invoker set search_path = '' as $$
   with assessed as (
     select r.vehicle_id, r.component, r.component_key, a.time_status, a.days_remaining,
@@ -157,7 +157,8 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
     cross join lateral public.fleet_maintenance_status(r.vehicle_id, r.component_key,
       case when jsonb_typeof(p_odometer_km -> r.vehicle_id::text) = 'number'
            then (p_odometer_km ->> r.vehicle_id::text)::numeric end) a
-    where r.enabled and (r.interval_days is not null or (p_odometer_km is not null and r.interval_km is not null))
+    where r.enabled and (p_vehicle_id is null or r.vehicle_id = p_vehicle_id)
+      and (r.interval_days is not null or (p_odometer_km is not null and r.interval_km is not null))
   ), ranked as (
     select assessed as item, array_position(statuses,time_status) as date_rank,
       array_position(statuses,km_status) as km_rank
@@ -178,8 +179,8 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
     (select jsonb_agg(to_jsonb(item) order by priority, sort_days, sort_km, (item).vehicle_id, (item).component_key)
        from page_items),'[]'::jsonb)) from bounds
 $$;
-revoke all on function public.fleet_maintenance_calendar_alerts(integer,jsonb) from public, anon;
-grant execute on function public.fleet_maintenance_calendar_alerts(integer,jsonb) to authenticated;
+revoke all on function public.fleet_maintenance_calendar_alerts(integer,jsonb,uuid) from public, anon;
+grant execute on function public.fleet_maintenance_calendar_alerts(integer,jsonb,uuid) to authenticated;
 
 -- Ten visible entries plus one row indicating that an older page exists.
 create function public.fleet_maintenance_service_history(

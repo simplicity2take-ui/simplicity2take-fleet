@@ -27,6 +27,30 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     await db.exec(fs.readFileSync(require.resolve('../supabase/sql/vehicle-maintenance-rules.sql'),'utf8'));
     await db.exec('set role authenticated');
     await login(1);
+    await t.test('fleet dashboard returns the last page for 43 vehicles with 17 components each', async () => {
+      await db.exec('begin; reset role');
+      try {
+        await db.exec(`insert into vehicles select md5('car-'||n)::uuid,true from generate_series(1,43) n;
+          set role authenticated;
+          insert into fleet_vehicle_maintenance_rules(vehicle_id,component,revision,interval_km)
+          select md5('car-'||v)::uuid,'Componente '||c,1,1000+c
+          from generate_series(1,43) v cross join generate_series(1,17) c;
+          insert into fleet_maintenance_services(vehicle_id,component_key,rule_revision,performed_on,odometer_km)
+          select vehicle_id,component_key,revision,(now() at time zone 'Europe/Lisbon')::date - 1,100
+          from fleet_current_maintenance_rules;`);
+        const query = `select fleet_maintenance_calendar_alerts($1,
+          (select jsonb_object_agg(md5('car-'||v)::uuid,2000) from generate_series(1,43) v), $2) as page`;
+        const {page} = (await db.query(query,[74,null])).rows[0];
+        assert.deepEqual([page.total,page.page,page.items.length],[731,74,1]);
+        assert.deepEqual([page.items[0].component,page.items[0].km_remaining],['Componente 17',-883]);
+        const vehicleId = page.items[0].vehicle_id;
+        const filtered = (await db.query(query,[74,vehicleId])).rows[0].page;
+        assert.deepEqual([filtered.total,filtered.page,filtered.items.length],[17,2,7]);
+        assert.ok(filtered.items.every(item => item.vehicle_id === vehicleId));
+        await login(2);
+        assert.deepEqual((await db.query(query,[1,vehicleId])).rows[0].page,{total:0,page:1,items:[]});
+      } finally {await db.exec('rollback');}
+    });
     await assert.rejects(db.query('insert into fleet_vehicle_maintenance_rules(vehicle_id,component,revision,inspection_only,recorded_by) values($1,$2,1,true,$3)',[id(7),'Travões',id(2)]));
     await rule(7,'Filtro',1,2000,3,200,1);
     await rule(8,'Filtro',1,1000,null);

@@ -374,7 +374,7 @@
     }).data.subscription;
     await load(undefined,alertComponentKey);
   }
-  async function showCalendarAlerts(container, client, vehicles, current, readCartrack, page = 1) {
+  async function showCalendarAlerts(container, client, vehicles, current, readCartrack, page = 1, vehicleId = null) {
     const panel = document.createElement('section');
     panel.className = 'panel';
     panel.id = 'maintenanceCalendarAlerts';
@@ -383,13 +383,24 @@
     const summary = document.createElement('p');
     summary.setAttribute('aria-live','polite');
     summary.textContent = 'A consultar prazos…';
-    panel.append(title,summary);
+    const label = document.createElement('label');
+    label.textContent = 'Filtrar avisos por matrícula';
+    const filter = document.createElement('select');
+    filter.add(new Option('Todas as viaturas',''));
+    const byPlate = [...vehicles].sort((a,b) => (a.plate || '').localeCompare(b.plate || '', 'pt'));
+    for (const vehicle of byPlate) filter.add(new Option(vehicle.plate || 'Viatura sem matrícula',vehicle.id));
+    filter.value = vehicleId || '';
+    label.append(filter);
+    panel.append(title,label,summary);
     const previous = container.querySelector('#maintenanceCalendarAlerts');
+    const filterHadFocus = previous?.querySelector('select') === document.activeElement;
     if (previous) previous.replaceWith(panel);
     else container.append(panel);
-    const goTo = targetPage => {
-      if (panel.isConnected && current()) void showCalendarAlerts(container, client, vehicles, current, readCartrack, targetPage);
+    if (filterHadFocus) filter.focus();
+    const goTo = (targetPage, targetVehicle = vehicleId) => {
+      if (panel.isConnected && current()) void showCalendarAlerts(container, client, vehicles, current, readCartrack, targetPage, targetVehicle);
     };
+    filter.onchange = () => goTo(1,filter.value || null);
     const reload = () => goTo(page);
     panel.addEventListener('maintenancechange',reload);
     try {
@@ -397,6 +408,7 @@
       const kilometres = {};
       let expiresAt = reportMidnight(reportDayShift(localDay(Date.now()), 1));
       for (const vehicle of vehicles) {
+        if (vehicleId && vehicle.id !== vehicleId) continue;
         const source = readCartrack?.(vehicle);
         if (source) {
           expiresAt = Math.min(expiresAt, source.expiresAt);
@@ -407,7 +419,9 @@
       clearTimeout(calendarTimer);
       calendarDeadline = expiresAt;
       calendarTimer = setTimeout(refreshExpiredCalendar, Math.max(0, expiresAt - Date.now()));
-      const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts',{p_page:page,p_odometer_km:kilometres});
+      const params = {p_page:page,p_odometer_km:kilometres};
+      if (vehicleId) params.p_vehicle_id = vehicleId;
+      const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts',params);
       if (!current() || !panel.isConnected) return;
       if (Date.now() >= expiresAt) {
         refreshExpiredCalendar();

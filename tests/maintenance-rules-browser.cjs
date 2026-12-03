@@ -38,7 +38,7 @@ const root = path.resolve(__dirname,'..');
             const latest=window.rules.at(-1);
             const items=latest?.enabled && latest.interval_days && !window.services.some(s=>s.rule_revision===latest.revision)
               ? [{vehicle_id:vehicle.id,component:latest.component,component_key:latest.component_key,time_status:'overdue',days_remaining:-3}] : [];
-            const alerts = window.calendarFixture || items;
+            const alerts = (window.calendarFixture || items).filter(item => !args.p_vehicle_id || item.vehicle_id === args.p_vehicle_id);
             const page = Math.min(args.p_page,Math.max(1,Math.ceil(alerts.length / 10)));
             const result = {data:{total:alerts.length,page,items:alerts.slice((page-1)*10,page*10)}};
             if (window.delayNextCalendar) {
@@ -264,7 +264,7 @@ const root = path.resolve(__dirname,'..');
     await page.getByRole('button',{name:'Voltar a consultar prazos'}).click();
     await page.getByText('Sem avisos de manutenção.').waitFor();
     await page.evaluate(()=>{window.calendarFixture=Array.from({length:13},(_,i)=>({
-      vehicle_id:'car-test',component:'Componente '+i,component_key:'componente '+i,time_status:'unknown'
+      vehicle_id:i===0?'other-test':'car-test',component:'Componente '+i,component_key:'componente '+i,time_status:'unknown'
     }));});
     await page.locator('[data-view="dashboard"]').first().click();
     await page.getByText('Avisos de manutenção: 1 a 10 de 13.').waitFor();
@@ -276,6 +276,15 @@ const root = path.resolve(__dirname,'..');
     assert.equal(await page.locator('#maintenanceCalendarAlerts li').count(),3);
     await page.getByRole('button',{name:/Componente 12 ·/}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Avisos seguintes'}).count(),0);
+    const plateFilter = page.getByLabel('Filtrar avisos por matrícula');
+    await plateFilter.selectOption('car-test');
+    await page.getByText('Avisos de manutenção: 1 a 10 de 12.').waitFor();
+    await page.getByRole('button',{name:'Avisos seguintes'}).click();
+    await page.getByText('Avisos de manutenção: 11 a 12 de 12.').waitFor();
+    assert.equal(await plateFilter.inputValue(),'car-test');
+    await plateFilter.selectOption('');
+    await page.getByText('Avisos de manutenção: 1 a 10 de 13.').waitFor();
+    await page.getByRole('button',{name:'Avisos seguintes'}).click();
     await page.getByRole('button',{name:'Avisos anteriores'}).click();
     await page.getByText('Avisos de manutenção: 1 a 10 de 13.').waitFor();
     await page.clock.setSystemTime(new Date('2026-07-15T22:55:00Z'));

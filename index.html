@@ -121,6 +121,23 @@
         <p data-status role="status"></p>
         <button data-refresh type="button">Consultar regras guardadas</button>
       </form>
+      <section data-services hidden class="modal-card">
+        <h3 data-service-title></h3>
+        <form data-service-form>
+          <fieldset class="form-grid">
+            <legend>Intervenção concluída</legend>
+            <label>Data da intervenção<input type="date" name="performed_on" required></label>
+            <label>Odómetro na intervenção (km, opcional)<input name="service_km" type="number" min="0" max="2147483647" step="1"></label>
+            <button type="submit">Registar intervenção concluída</button>
+          </fieldset>
+          <p data-service-message aria-live="polite"></p>
+        </form>
+        <form data-assess-form>
+          <label>Odómetro de hoje (km, opcional)<input name="current_km" type="number" min="0" max="2147483647" step="1"></label>
+          <button type="submit">Consultar estado da manutenção</button>
+          <p data-assessment aria-live="polite"></p>
+        </form>
+      </section>
     </dialog>
 
     <dialog id="entityModal">

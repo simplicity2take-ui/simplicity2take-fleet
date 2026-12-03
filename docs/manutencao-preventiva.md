@@ -25,4 +25,10 @@ Os dias são dias de calendário. Um odómetro inferior ao da intervenção deix
 
 O SQL em `supabase/sql/vehicle-maintenance-rules.sql` depende de `auth.uid()`, dos perfis e da visibilidade das viaturas. Foi ensaiado em PGlite com dados fictícios. O teste `tests/maintenance-rules-db.test.cjs` cobre os cálculos, permissões, autoria, revisões concorrentes e desativação. O teste móvel `tests/maintenance-rules-browser.cjs` percorre o editor com uma ligação simulada.
 
-A ficha permite configurar regras. A ligação às intervenções do mecânico e às leituras confirmadas do odómetro, bem como a apresentação diária dos avisos no painel, continuam na issue #99.
+## Registar e consultar uma intervenção concluída
+
+Seleciona a regra ativa da viatura, indica a data efetiva da intervenção e, se conhecida, a leitura do odómetro nessa data. O registo administrativo guarda o autor, a hora do registo e a versão da regra. Repetir a mesma data e leitura para o mesmo componente e viatura, mesmo com quilometragem em branco, conserva um único registo.
+
+A ficha calcula o prazo desde a data da intervenção mais recente até ao dia de hoje em Portugal continental. Introduzir uma intervenção antiga mantém a referência mais recente. Para avaliar também a quilometragem, indica o odómetro de hoje e escolhe **Consultar estado da manutenção**. Essa leitura serve apenas para a consulta. Se a intervenção mais recente não indicar km ou houver observações diferentes no mesmo dia para o componente, os km ficam por confirmar.
+
+O portal do mecânico, a ligação às fontes de quilometragem dos PRs #108 e #109 e os avisos gerais do painel continuam na issue #99.

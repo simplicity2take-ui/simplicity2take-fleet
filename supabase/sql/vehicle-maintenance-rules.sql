@@ -81,4 +81,53 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke all on function public.fleet_assess_maintenance(uuid,text,bigint,bigint,date,date) from public, anon;
 grant execute on function public.fleet_assess_maintenance(uuid,text,bigint,bigint,date,date) to authenticated;
+
+-- Completed work only. Multiple observations on one day have no implied time order.
+create table public.fleet_maintenance_services (
+  vehicle_id uuid not null,
+  component_key text not null,
+  rule_revision integer not null,
+  performed_on date not null check (isfinite(performed_on) and performed_on <= (now() at time zone 'Europe/Lisbon')::date),
+  odometer_km integer check (odometer_km >= 0),
+  recorded_by uuid not null default auth.uid(),
+  recorded_at timestamptz not null default clock_timestamp(),
+  foreign key (vehicle_id, component_key, rule_revision)
+    references public.fleet_vehicle_maintenance_rules (vehicle_id, component_key, revision),
+  unique nulls not distinct (vehicle_id, component_key, performed_on, odometer_km)
+);
+alter table public.fleet_maintenance_services enable row level security;
+revoke all on public.fleet_maintenance_services from public, anon, authenticated;
+grant select on public.fleet_maintenance_services to authenticated;
+grant insert (vehicle_id,component_key,rule_revision,performed_on,odometer_km,recorded_by)
+  on public.fleet_maintenance_services to authenticated;
+create policy maintenance_service_read on public.fleet_maintenance_services for select to authenticated
+  using (exists (select 1 from public.fleet_vehicle_maintenance_rules r
+    where r.vehicle_id=fleet_maintenance_services.vehicle_id
+      and r.component_key=fleet_maintenance_services.component_key
+      and r.revision=fleet_maintenance_services.rule_revision));
+create policy maintenance_service_record on public.fleet_maintenance_services for insert to authenticated
+  with check (recorded_by=auth.uid() and exists (select 1 from public.fleet_current_maintenance_rules r
+    where r.vehicle_id=fleet_maintenance_services.vehicle_id
+      and r.component_key=fleet_maintenance_services.component_key
+      and r.revision=fleet_maintenance_services.rule_revision and r.enabled));
+
+create function public.fleet_maintenance_status(p_vehicle_id uuid, p_component_key text, p_current_km integer default null)
+returns table (performed_on date, service_km integer, revision integer, km_remaining bigint,
+               days_remaining bigint, km_status text, time_status text)
+language sql stable security invoker set search_path = '' as $$
+  with latest as (
+    select s.performed_on,
+      case when count(*)=1 then min(s.odometer_km) end as service_km
+    from public.fleet_maintenance_services s
+    where s.vehicle_id=p_vehicle_id and s.component_key=p_component_key
+    group by s.performed_on order by s.performed_on desc limit 1
+  )
+  select l.performed_on, l.service_km, a.revision, a.km_remaining, a.days_remaining, a.km_status, a.time_status
+  from (select 1) anchor left join latest l on true
+  cross join lateral public.fleet_assess_maintenance(
+    p_vehicle_id,p_component_key,l.service_km,p_current_km,l.performed_on,(now() at time zone 'Europe/Lisbon')::date
+  ) a
+$$;
+revoke all on function public.fleet_maintenance_status(uuid,text,integer) from public, anon;
+grant execute on function public.fleet_maintenance_status(uuid,text,integer) to authenticated;
 commit;

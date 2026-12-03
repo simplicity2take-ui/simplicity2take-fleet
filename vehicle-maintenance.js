@@ -1,6 +1,99 @@
 (() => {
   let closeActive;
 
+  const meanings = {
+    ok:'dentro do intervalo', approaching:'próxima', due:'no limite', overdue:'vencida',
+    unknown:'por confirmar', not_applicable:'não aplicável'
+  };
+
+  function bindServicePanel(dialog, client, vehicleId, adminId, current) {
+    const panel = dialog.querySelector('[data-services]');
+    const serviceForm = panel.querySelector('[data-service-form]');
+    const assessForm = panel.querySelector('[data-assess-form]');
+    const summary = panel.querySelector('[data-assessment]');
+    const message = panel.querySelector('[data-service-message]');
+    const fields = serviceForm.querySelector('fieldset');
+    let selected, request = 0;
+    const active = row => row && current() && selected === row;
+    const kmValue = input => input.value === '' ? null : input.valueAsNumber;
+
+    async function assess() {
+      const row = selected;
+      const ticket = ++request;
+      if (!active(row) || !assessForm.reportValidity()) return;
+      summary.textContent = 'A consultar…';
+      try {
+        const {data,error} = await client.rpc('fleet_maintenance_status',{
+          p_vehicle_id:vehicleId, p_component_key:row.component_key,
+          p_current_km:kmValue(assessForm.elements.current_km)
+        });
+        if (!active(row) || ticket !== request) return;
+        if (error || !Array.isArray(data)) throw Error('read');
+        const result = data[0];
+        if (!result || result.revision !== row.revision) {
+          summary.textContent = 'A regra mudou. Consulta as regras guardadas.';
+          return;
+        }
+        const baseline = result.performed_on
+          ? 'Última intervenção: ' + result.performed_on.split('-').reverse().join('/') +
+            (result.service_km == null ? ' (km por confirmar).' : ' (' + result.service_km + ' km).')
+          : 'Sem intervenção registada.';
+        const metric = (label,state,remaining,unit) => label + ': ' + (meanings[state] || 'por confirmar') +
+          (remaining == null ? '' : ' (' + Math.abs(remaining) + ' ' + unit + (remaining < 0 ? ' de atraso' : ' restantes') + ')');
+        summary.textContent = [baseline,metric('Prazo',result.time_status,result.days_remaining,'dias'),
+          metric('Quilometragem',result.km_status,result.km_remaining,'km')].join(' · ');
+      } catch {
+        if (active(row) && ticket === request) summary.textContent = 'Não foi possível consultar o estado.';
+      }
+    }
+
+    assessForm.onsubmit = event => {event.preventDefault(); assess();};
+    assessForm.elements.current_km.oninput = () => {
+      request++;
+      summary.textContent = 'Consulta novamente o estado com esta leitura.';
+    };
+    serviceForm.onsubmit = async event => {
+      event.preventDefault();
+      const row = selected;
+      if (!active(row) || fields.disabled || !serviceForm.reportValidity()) return;
+      fields.disabled = true;
+      message.textContent = 'A registar…';
+      try {
+        const {error} = await client.from('fleet_maintenance_services').insert({
+          vehicle_id:vehicleId, component_key:row.component_key, rule_revision:row.revision,
+          performed_on:serviceForm.elements.performed_on.value,
+          odometer_km:kmValue(serviceForm.elements.service_km), recorded_by:adminId
+        });
+        if (!active(row)) return;
+        if (error && error.code !== '23505') throw error;
+        message.textContent = error ? 'Esta intervenção já estava registada.' : 'Intervenção registada.';
+        serviceForm.reset();
+        await assess();
+      } catch {
+        if (active(row)) message.textContent = 'Registo por confirmar. Consulta o estado e verifica a regra e a data antes de repetir.';
+      } finally {
+        if (active(row)) fields.disabled = false;
+      }
+    };
+    return function show(row) {
+      // Give each selection its own identity, even when the same component is reopened.
+      selected = row?.enabled ? {...row} : null;
+      request++;
+      panel.hidden = !selected;
+      fields.disabled = !selected;
+      serviceForm.reset();
+      assessForm.reset();
+      message.textContent = summary.textContent = '';
+      panel.querySelector('[data-service-title]').textContent = selected ? 'Manutenção · ' + row.component : '';
+      if (selected) {
+        serviceForm.elements.performed_on.max = new Intl.DateTimeFormat('sv-SE',{
+          timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'
+        }).format(new Date());
+        assess();
+      }
+    };
+  }
+
   async function open(vehicle, client, getProfile) {
     const admin = getProfile();
     if (!vehicle?.id || !admin?.id || admin.role !== 'admin' || admin.status !== 'Ativo') return;
@@ -17,6 +110,7 @@
       closeActive = null;
       subscription?.unsubscribe();
       if (dialog.open) dialog.close();
+      showService(null);
       form.reset();
       rule.replaceChildren();
       status.textContent = '';
@@ -27,6 +121,7 @@
       const user = getProfile();
       return closeActive === close && dialog.open && user?.id === admin.id && user.role === 'admin' && user.status === 'Ativo';
     };
+    const showService = bindServicePanel(dialog,client,vehicle.id,admin.id,current);
     const mode = () => {for (const key of numbers) form.elements[key].disabled = inspection.checked;};
     function select() {
       const row = rules.find(item=>item.component_key===rule.value);
@@ -36,9 +131,13 @@
       inspection.checked = row?.inspection_only ?? false;
       for (const key of numbers) form.elements[key].value = row?.[key] ?? '';
       mode();
+      showService(row);
       status.textContent = row ? 'Versão ' + row.revision + '.' : 'Nova regra.';
     }
-    function lock(value) {fields.disabled=value;rule.disabled=value;refresh.disabled=value;}
+    function lock(value) {
+      fields.disabled = rule.disabled = refresh.disabled = value;
+      if (value) showService(null);
+    }
     async function load(selected) {
       lock(true);
       status.textContent = 'A consultar regras…';

@@ -14,15 +14,31 @@ const root = path.resolve(__dirname,'..');
       const user = {id:'admin-test',email:'admin@example.test'};
       const profile = {...user,role:'admin',status:'Ativo',full_name:'Administrador de teste'};
       const vehicle = {id:'car-test',plate:'AA-00-AA',brand:'Marca',model:'Modelo',status:'Ativo'};
+      function assertFixture(ok) { if (!ok) throw Error('Unexpected maintenance request'); }
       window.rules = [];
+      window.services = [];
       window.supabase = {createClient:() => ({
         auth:{getSession:async()=>({data:{session:{user}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
-        rpc:async()=>({data:[]}),
+        rpc:async(name,args)=>{
+          if (name!=='fleet_maintenance_status') return {data:[]};
+          assertFixture(args.p_vehicle_id===vehicle.id && args.p_component_key==='filtro sintético');
+          const last=window.services.at(-1);
+          return {data:[{revision:window.rules.at(-1).revision,performed_on:last?.performed_on,
+            service_km:last?.odometer_km,km_status:args.p_current_km===3000?'due':'unknown',
+            km_remaining:args.p_current_km===3000?0:null,time_status:'not_applicable',days_remaining:null}]};
+        },
         from(table) {
           let after, car;
           const query = {select(){return this;}, order(){return this;}, limit(){return this;}, single(){return this;},
             range(){return this;}, gt(key,value){if(key!=='component_key')throw Error('Wrong cursor');after=value;return this;}, in(){return this;}, eq(key,value){if(key==='vehicle_id') car=value;return this;},
             async insert(row){
+              if (table==='fleet_maintenance_services') {
+                assertFixture(row.vehicle_id===vehicle.id && row.recorded_by===user.id &&
+                  row.component_key==='filtro sintético' && row.rule_revision===1);
+                if (window.services.length) return {error:{code:'23505'}};
+                window.services.push(row);
+                return {error:null};
+              }
               if (table!=='fleet_vehicle_maintenance_rules' || row.vehicle_id!==vehicle.id || row.recorded_by!==user.id) throw Error('Wrong write');
               const key=row.component.toLowerCase();
               const previous=window.rules.filter(r=>r.component_key===key).at(-1);
@@ -67,6 +83,20 @@ const root = path.resolve(__dirname,'..');
     await modal.getByLabel('Avisar com quantos km de antecedência').fill('200');
     await save.click();
     assert.match(await modal.getByRole('status').textContent(),/Versão 1/);
+    const assessment=modal.locator('[data-assessment]');
+    await assessment.filter({hasText:'Sem intervenção registada'}).waitFor();
+    for (let attempt=0;attempt<2;attempt++) {
+      await modal.getByLabel('Data da intervenção').fill('2024-02-28');
+      await modal.getByLabel('Odómetro na intervenção').fill('1000');
+      await modal.getByRole('button',{name:'Registar intervenção concluída'}).click();
+      await modal.locator('[data-service-message]').filter({hasText:attempt?'já estava registada':'Intervenção registada'}).waitFor();
+    }
+    await assessment.filter({hasText:'28/02/2024 (1000 km)'}).waitFor();
+    assert.match(await assessment.textContent(),/Quilometragem: por confirmar/);
+    await modal.getByLabel('Odómetro de hoje').fill('3000');
+    await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
+    await assessment.filter({hasText:'Quilometragem: no limite'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.services.length),1);
     await modal.getByLabel('Apenas por inspeção').check();
     await save.click();
     assert.deepEqual(await page.evaluate(()=>window.rules.map(r=>[r.revision,r.interval_km,r.warn_km,r.inspection_only])),[[1,2000,200,false],[2,null,null,true]]);

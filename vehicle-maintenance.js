@@ -1,5 +1,21 @@
 (() => {
   let closeActive;
+  let calendarTimer;
+  let calendarDeadline = Infinity;
+
+  function refreshExpiredCalendar() {
+    if (document.hidden || !Number.isFinite(calendarDeadline)) return;
+    clearTimeout(calendarTimer);
+    const remaining = calendarDeadline - Date.now();
+    if (remaining > 0) {
+      calendarTimer = setTimeout(refreshExpiredCalendar, remaining);
+      return;
+    }
+    calendarDeadline = Infinity;
+    document.getElementById('maintenanceCalendarAlerts')?.dispatchEvent(new Event('maintenancechange'));
+  }
+  document.addEventListener('visibilitychange', refreshExpiredCalendar);
+  window.addEventListener('pageshow', refreshExpiredCalendar);
 
   const meanings = {
     ok:'dentro do intervalo', approaching:'próxima', due:'no limite', overdue:'vencida',
@@ -332,15 +348,24 @@
     try {
       const readings = new Map();
       const kilometres = {};
+      let expiresAt = reportMidnight(reportDayShift(localDay(Date.now()), 1));
       for (const vehicle of vehicles) {
         const source = readCartrack?.(vehicle);
         if (source) {
+          expiresAt = Math.min(expiresAt, source.expiresAt);
           readings.set(vehicle.id,source);
           kilometres[vehicle.id] = source.reading.km;
         }
       }
+      clearTimeout(calendarTimer);
+      calendarDeadline = expiresAt;
+      calendarTimer = setTimeout(refreshExpiredCalendar, Math.max(0, expiresAt - Date.now()));
       const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts',{p_page:page,p_odometer_km:kilometres});
       if (!current() || !panel.isConnected) return;
+      if (Date.now() >= expiresAt) {
+        refreshExpiredCalendar();
+        return;
+      }
       if (error || !Number.isSafeInteger(data?.total) || !Number.isSafeInteger(data.page) ||
           data.page < 1 || !Array.isArray(data.items)) throw Error('read');
       page = data.page;

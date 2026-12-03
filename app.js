@@ -851,7 +851,7 @@ function maintenanceCartrackReading(vehicle) {
   const at = details.reading?.at;
   const now = Date.now();
   return Number.isFinite(at) && !cartrackTimestampIsStale(at,now) && localDay(at) === localDay(now)
-    ? details : null;
+    ? {...details, expiresAt:cartrackReadingExpiresAt(at)} : null;
 }
 
 function renderDashboard() {
@@ -1377,7 +1377,11 @@ function cartrackCurrentStateLabel(item) {
 
 function cartrackTimestampIsStale(iso, now = Date.now()) {
   const time = iso ? new Date(iso).getTime() : NaN;
-  return !Number.isFinite(time) || time > now || now - time > 30 * 60 * 1000;
+  return !Number.isFinite(time) || time > now || now >= cartrackReadingExpiresAt(time);
+}
+
+function cartrackReadingExpiresAt(time) {
+  return time + 30 * 60 * 1000 + 1;
 }
 
 

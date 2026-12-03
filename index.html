@@ -103,6 +103,26 @@
       </main>
     </div>
 
+    <dialog id="maintenancePlan" aria-labelledby="maintenanceTitle">
+      <form class="modal-card">
+        <div class="modal-heading"><h2 id="maintenanceTitle"></h2><button class="icon-button" data-close type="button" aria-label="Fechar">×</button></div>
+        <label>Regra da viatura<select name="rule"></select></label>
+        <fieldset name="fields" class="form-grid" disabled>
+          <legend>Intervalos de manutenção</legend>
+          <label>Componente ou intervenção<input name="component" required></label>
+          <label><input type="checkbox" name="inspection"> Apenas por inspeção</label>
+          <label>Intervalo (km)<input name="interval_km" type="number" min="1" max="2147483647" step="1"></label>
+          <label>Avisar com quantos km de antecedência<input name="warn_km" type="number" min="0" max="2147483647" step="1"></label>
+          <label>Intervalo (dias)<input name="interval_days" type="number" min="1" max="2147483647" step="1"></label>
+          <label>Avisar com quantos dias de antecedência<input name="warn_days" type="number" min="0" max="2147483647" step="1"></label>
+          <label><input name="enabled" type="checkbox" checked> Regra ativa</label>
+          <button type="submit" class="primary-button">Guardar regra</button>
+        </fieldset>
+        <p data-status role="status"></p>
+        <button data-refresh type="button">Consultar regras guardadas</button>
+      </form>
+    </dialog>
+
     <dialog id="entityModal">
       <form method="dialog" class="modal-card" id="entityForm">
         <div class="modal-heading">
@@ -151,6 +171,7 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <script src="./vehicle-maintenance.js?v=1"></script>
     <script src="./smartdocs-reader.js?v=v4-pdf-loader"></script>
     <script src="./cartrack-ignition.js?v=v3-day"></script>
     <script src="./shift-mileage.js?v=v1"></script>

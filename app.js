@@ -2258,6 +2258,8 @@ function modalFields(type, id) {
       field("plate", "Matrícula", vehicle.plate),
       field("brand", "Marca", vehicle.brand),
       field("model", "Modelo", vehicle.model),
+      vehicle.id && state.profile?.role === "admin" && state.profile.status === "Ativo"
+        ? `<button type="button" class="secondary-button" data-maintenance-plan="${escapeHtml(vehicle.id)}">Manutenção preventiva</button>` : "",
       field("year", "Ano", vehicle.year, "number"),
       field("vin", "VIN", vehicle.vin, "text", false, "", false),
       selectField("status", "Estado", ["Ativo", "Manutenção", "Inativo"], vehicle.status || "Ativo"),
@@ -2981,6 +2983,10 @@ function bindPortalEvents() {
       const note=window.prompt('Encerrar este turno agora para libertar a viatura? A hora de agora não confirma a saída real. Indica o motivo (8 a 500 caracteres):');
       if(note!==null)return nativeShiftPortal.adminClose(target.dataset.nativeShiftAdminClose,note);
       return;
+    }
+    if (target.dataset.maintenancePlan) {
+      const vehicle = state.vehicles.find(row => row.id === target.dataset.maintenancePlan);
+      return window.FleetMaintenance.open(vehicle, supabaseClient, () => state.profile);
     }
     if(target.dataset.nativeShiftRefresh!==undefined)return nativeShiftPortal.load();
     if(target.dataset.tripConference!==undefined)return tripConferencePortal.load({day:document.querySelector('#tripConferenceDay')?.value,filter:document.querySelector('#tripConferenceFilter')?.value});

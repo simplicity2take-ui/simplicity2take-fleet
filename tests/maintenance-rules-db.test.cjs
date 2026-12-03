@@ -1,0 +1,69 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const {PGlite} = require('../tools/driver-lifecycle-tests/node_modules/@electric-sql/pglite');
+
+test('maintenance rules use the visible vehicle, component and latest revision for both limits', async () => {
+  const db = new PGlite();
+  const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12,'0');
+  const login = n => db.query("select set_config('fixture.uid',$1,false)",[id(n)]);
+  const rule = (car, name, rev, km, days, warnKm=null, warnDays=null, inspection=false, enabled=true) => db.query(
+    'insert into fleet_vehicle_maintenance_rules(vehicle_id,component,revision,interval_km,interval_days,warn_km,warn_days,inspection_only,enabled) values($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [id(car),name,rev,km,days,warnKm,warnDays,inspection,enabled]);
+  const assess = async (car, component, km, date, serviceKm=100, serviceDate='2024-02-28') => (await db.query(
+    'select * from fleet_assess_maintenance($1,$2,$3,$4,$5,$6)',[id(car),component,serviceKm,km,serviceDate,date])).rows;
+  try {
+    await db.exec(`create role anon; create role authenticated; create schema auth;
+      create function auth.uid() returns uuid language sql stable as $$select current_setting('fixture.uid',true)::uuid$$;
+      grant usage on schema auth to authenticated;
+      create table profiles(id uuid primary key, role text, status text);
+      create table vehicles(id uuid primary key, visible boolean);
+      alter table vehicles enable row level security;
+      create policy fixture_visible on vehicles for select using (visible);
+      grant select on profiles,vehicles to authenticated;`);
+    for (const [n,role,status] of [[1,'admin','Ativo'],[2,'driver','Ativo'],[3,'mechanic','Ativo'],[4,'admin','Inativo'],[5,'accountant','Ativo']])
+      await db.query('insert into profiles values($1,$2,$3)',[id(n),role,status]);
+    await db.query('insert into vehicles values($1,true),($2,true),($3,false)',[id(7),id(8),id(9)]);
+    await db.exec(fs.readFileSync(require.resolve('../supabase/sql/vehicle-maintenance-rules.sql'),'utf8'));
+    await db.exec('set role authenticated');
+    await login(1);
+    await assert.rejects(db.query('insert into fleet_vehicle_maintenance_rules(vehicle_id,component,revision,inspection_only,recorded_by) values($1,$2,1,true,$3)',[id(7),'Travões',id(2)]));
+    await rule(7,'Filtro',1,2000,3,200,1);
+    await rule(8,'Filtro',1,1000,null);
+    await rule(7,'Travões',1,null,null,null,null,true);
+    for (const [km,date,kmStatus,timeStatus] of [
+      [1899,'2024-02-29','ok','ok'],[1900,'2024-03-01','approaching','approaching'],
+      [2100,'2024-03-02','due','due'],[2101,'2024-03-03','overdue','overdue'],
+      [null,'2024-03-03','unknown','overdue'],[99,'2024-02-27','unknown','unknown'],
+      [2100,null,'due','unknown']
+    ]) {
+      const [row] = await assess(7,' filtro ',km,date);
+      assert.deepEqual([row.km_status,row.time_status],[kmStatus,timeStatus]);
+    }
+    const [other] = await assess(8,'Filtro',1100,null);
+    assert.deepEqual([Number(other.km_remaining),other.time_status],[0,'not_applicable']);
+    const [inspection] = await assess(7,'Travões',null,null);
+    assert.deepEqual([inspection.inspection_only,inspection.km_status,inspection.time_status],[true,'not_applicable','not_applicable']);
+    for (const args of [[7,'filtro',1,100,null],[7,'Filtro',3,100,null],[7,'Filtro',2,0,null],
+      [7,'Filtro',2,null,null],[7,'Filtro',2,100,null,101],[7,'Filtro',2,null,10,1],[9,'Filtro',1,100,null]]) {
+      await assert.rejects(rule(...args));
+    }
+    await rule(7,'Filtro',2,2000,3,200,1,false,false);
+    assert.deepEqual(await assess(7,'Filtro',2101,'2024-03-03'),[]);
+    const current = await db.query("select revision,enabled from fleet_current_maintenance_rules where vehicle_id=$1 and component_key='filtro'",[id(7)]);
+    assert.deepEqual(current.rows,[{revision:2,enabled:false}]);
+    const rows = await db.query("select recorded_by from fleet_vehicle_maintenance_rules where vehicle_id=$1 and component_key='filtro'",[id(7)]);
+    assert.deepEqual(rows.rows.map(row=>row.recorded_by),[id(1),id(1)]);
+    await assert.rejects(db.exec('delete from fleet_vehicle_maintenance_rules'));
+    await assert.rejects(db.exec('update fleet_vehicle_maintenance_rules set enabled=false'));
+    for (const n of [2,3,4,5]) {
+      await login(n);
+      assert.deepEqual((await db.query('select * from fleet_vehicle_maintenance_rules')).rows,[]);
+      assert.deepEqual((await db.query('select * from fleet_current_maintenance_rules')).rows,[]);
+      assert.deepEqual(await assess(8,'Filtro',1100,null),[]);
+      await assert.rejects(rule(8,'Outro',1,500,null));
+    }
+    await db.exec('reset role; set role anon');
+    await assert.rejects(assess(8,'Filtro',1100,null));
+  } finally {await db.close();}
+});

@@ -36,7 +36,7 @@ const root = path.resolve(__dirname,'..');
             window.dashboardKm = args.p_odometer_km;
             if (window.calendarUnavailable) return {error:{message:'Offline'}};
             const latest=window.rules.at(-1);
-            const items=latest?.enabled && latest.interval_days && !window.services.some(s=>s.rule_revision===latest.revision)
+            const items=!window.hideRules && latest?.enabled && latest.interval_days && !window.services.some(s=>s.rule_revision===latest.revision)
               ? [{vehicle_id:vehicle.id,component:latest.component,component_key:latest.component_key,time_status:'overdue',days_remaining:-3}] : [];
             const alerts = (window.calendarFixture || items).filter(item => !args.p_vehicle_id || item.vehicle_id === args.p_vehicle_id);
             const page = Math.min(args.p_page,Math.max(1,Math.ceil(alerts.length / 10)));
@@ -236,15 +236,41 @@ const root = path.resolve(__dirname,'..');
     await page.locator('[data-view="dashboard"]').first().click();
     const alert=page.getByRole('button',{name:'AA-00-AA · Filtro sintético · Prazo: vencida'});
     await alert.waitFor();
-    await page.evaluate(()=>window.rules.push({...window.rules.at(-1),revision:6,component:'FILTRO sintético'}));
+    const noticePlate = page.getByLabel('Filtrar avisos por matrícula');
+    await noticePlate.selectOption('car-test');
+    for (const change of [{enabled:false},{inspection_only:true,interval_days:null}]) {
+      await alert.waitFor();
+      await page.evaluate(change => {
+        const previous = window.rules.at(-1);
+        window.rules.push({...previous,...change,revision:previous.revision+1});
+      },change);
+      await alert.click();
+      await modal.getByLabel('Regra da viatura').waitFor();
+      assert.equal(await modal.getByLabel('Regra da viatura').inputValue(),'filtro sintético');
+      assert.match(await modal.getByRole('status').textContent(),change.enabled === false ? /desativada/ : /apenas por inspeção/);
+      if (change.enabled === false) assert.equal(await modal.locator('[data-services]').isVisible(),false);
+      await versions.getByRole('button',{name:'Consultar versões'}).click();
+      assert.match(await versions.locator('li').first().textContent(),change.enabled === false ? /Inativa/ : /Apenas por inspeção/);
+      await modal.getByRole('button',{name:'Fechar',exact:true}).click();
+      await page.getByText('Sem avisos de manutenção.').waitFor({timeout:2000});
+      assert.equal(await noticePlate.inputValue(),'car-test');
+      await page.evaluate(()=>{
+        const previous = window.rules.at(-1);
+        window.rules.push({...previous,revision:previous.revision+1,enabled:true,inspection_only:false,interval_days:5});
+      });
+      await page.locator('[data-view="dashboard"]').first().click();
+      await noticePlate.selectOption('car-test');
+    }
+    await page.evaluate(()=>window.rules.push({...window.rules.at(-1),revision:10,component:'FILTRO sintético'}));
     await alert.click();
     assert.equal(await modal.getByLabel('Regra da viatura').inputValue(),'filtro sintético');
-    assert.match(await modal.getByRole('status').textContent(),/Versão 6/);
+    assert.match(await modal.getByRole('status').textContent(),/Versão 10/);
     await modal.getByRole('button',{name:'Fechar',exact:true}).click();
     await page.evaluate(()=>{window.hideRules=true;});
     await alert.click();
     await modal.getByText('A regra deste aviso já não está disponível.').waitFor();
     assert.equal(await save.isEnabled(),false);
+    await page.locator('#maintenanceCalendarAlerts p').filter({hasText:'Sem avisos de manutenção.'}).waitFor();
     await page.evaluate(()=>{window.hideRules=false;});
     await modal.getByRole('button',{name:'Consultar regras guardadas'}).click();
     assert.equal(await modal.getByLabel('Regra da viatura').inputValue(),'filtro sintético');

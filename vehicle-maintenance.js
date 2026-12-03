@@ -12,7 +12,7 @@
       return;
     }
     calendarDeadline = Infinity;
-    document.getElementById('maintenanceCalendarAlerts')?.dispatchEvent(new Event('maintenancechange'));
+    refreshCalendarAlerts();
   }
   document.addEventListener('visibilitychange', refreshExpiredCalendar);
   window.addEventListener('pageshow', refreshExpiredCalendar);
@@ -22,12 +22,16 @@
     unknown:'por confirmar', not_applicable:'não aplicável'
   };
 
+  function refreshCalendarAlerts() {
+    document.getElementById('maintenanceCalendarAlerts')?.dispatchEvent(new Event('maintenancechange'));
+  }
+
   async function recordMaintenance(client, table, values) {
     try {
       return await client.from(table).insert(values);
     } finally {
       // The write may have reached the server even if its response was lost.
-      document.getElementById('maintenanceCalendarAlerts')?.dispatchEvent(new Event('maintenancechange'));
+      refreshCalendarAlerts();
     }
   }
 
@@ -236,6 +240,7 @@
     const refresh = dialog.querySelector('[data-refresh]');
     let rules = [], subscription, requestedKey = alertComponentKey;
     let unconfirmedBaseRevision = null;
+    let openingAlert = Boolean(alertComponentKey);
     const close = () => {
       if (closeActive !== close) return;
       closeActive = null;
@@ -294,6 +299,9 @@
         const chosen = selectedKey
           ? rows.find(row => row.component_key === selectedKey || row.component === selectedKey)
           : rows.find(row => row.component === selectedName || row.component_key === selectedName?.toLowerCase());
+        const obsoleteAlert = openingAlert && (!chosen?.enabled || chosen.inspection_only);
+        openingAlert = false;
+        if (obsoleteAlert) refreshCalendarAlerts();
         if (selectedKey && !chosen) {
           form.reset();
           rule.replaceChildren();
@@ -308,6 +316,9 @@
           status.textContent = 'A consulta ainda não mostra a alteração. Confere o rascunho antes de repetir a gravação.';
         } else {
           select();
+          if (obsoleteAlert) status.textContent += chosen.enabled
+            ? ' A regra passou a ser apenas por inspeção.'
+            : ' A regra deste aviso foi desativada.';
         }
         unconfirmedBaseRevision = null;
         lock(false);

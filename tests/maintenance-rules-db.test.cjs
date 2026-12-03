@@ -96,6 +96,18 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     assert.deepEqual([fractional.km_status,Number(fractional.km_remaining)],['overdue',-0.1]);
     for (const invalid of ['NaN','Infinity','-Infinity']) assert.equal((await status(7,invalid)).km_status,'unknown');
     assert.equal((await status(7)).km_status,'unknown');
+    await db.exec('begin');
+    await service(20,1500); // earlier work entered later, with a higher odometer
+    const rollback = await status(7,3000);
+    assert.deepEqual([rollback.service_km,rollback.km_status,rollback.km_remaining,rollback.time_status],
+      [null,'unknown',null,'due']);
+    const disputed = (await combinedAlerts({[id(7)]:3000})).items.find(r=>r.vehicle_id===id(7));
+    assert.deepEqual([disputed.km_status,disputed.km_remaining,disputed.time_status],['unknown',null,'due']);
+    assert.equal((await status(8,1100)).km_status,'due');
+    await service(1,1500); // equality with the earlier maximum is consistent
+    const recovered = await status(7,3000);
+    assert.deepEqual([recovered.service_km,recovered.km_status,Number(recovered.km_remaining)],[1500,'ok',500]);
+    await db.exec('rollback');
     await assert.rejects(service(3,1000)); // replay after a lost response
     await assert.rejects(service(-1,1100));
     await assert.rejects(service(1,-1));

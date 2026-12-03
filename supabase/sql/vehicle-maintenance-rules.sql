@@ -121,9 +121,16 @@ language sql stable security invoker set search_path = '' as $$
     from public.fleet_maintenance_services s
     where s.vehicle_id=p_vehicle_id and s.component_key=lower(btrim(p_component_key))
     group by s.performed_on order by s.performed_on desc limit 1
+  ), baseline as (
+    select l.performed_on, case when not exists (
+      select 1 from public.fleet_maintenance_services previous
+      where previous.vehicle_id=p_vehicle_id and previous.component_key=lower(btrim(p_component_key))
+        and previous.performed_on < l.performed_on and previous.odometer_km > l.service_km
+    ) then l.service_km end as service_km
+    from latest l
   )
   select l.performed_on, l.service_km, a.revision, a.km_remaining, a.days_remaining, a.km_status, a.time_status
-  from (select 1) anchor left join latest l on true
+  from (select 1) anchor left join baseline l on true
   cross join lateral public.fleet_assess_maintenance(
     p_vehicle_id,p_component_key,l.service_km,p_current_km,l.performed_on,(now() at time zone 'Europe/Lisbon')::date
   ) a

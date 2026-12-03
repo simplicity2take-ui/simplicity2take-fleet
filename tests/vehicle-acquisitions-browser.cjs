@@ -37,7 +37,10 @@ const root = path.resolve(__dirname,'..');
               if (key==='vehicle_id') car=value;
               return this;
             },
-            async maybeSingle(){return {data:records.at(-1) ?? null};},
+            async maybeSingle(){
+              if (window.failRead) {window.failRead=false;return {error:{message:'offline'}};}
+              return {data:records.at(-1) ?? null};
+            },
             async insert(row){
               if (!records || row.vehicle_id!==vehicle.id || row.recorded_by!==user.id) throw Error('Unexpected write');
               if (row.revision!==records.length+1) return {error:{code:'40001'}};
@@ -83,6 +86,7 @@ const root = path.resolve(__dirname,'..');
     await send.click();
     assert.match(await modal.getByRole('status').textContent(),/guardada.*1/);
     await send.click();
+    assert.match(await modal.getByRole('status').textContent(),/Versão 1 confirmada/);
     assert.deepEqual(await page.evaluate(()=>window.acquisitions.map(row=>[row.price_cents,row.purchase_km,row.purchased_on])),[[1234567,0,null]]);
     await page.evaluate(()=>window.acquisitions.push({...window.acquisitions[0],revision:2,purchase_km:12}));
     await km.fill('10');
@@ -173,6 +177,12 @@ const root = path.resolve(__dirname,'..');
     await sale.getByRole('button',{name:'Ver versões anteriores'}).click();
     assert.match(await sale.locator('[data-history] li').first().textContent(),/Versão 3.*por si.*anulado.*Matrícula incorreta/);
     assert.equal(await page.evaluate(()=>window.sales.length),4);
+    // Another administrator voids the sale after this editor has loaded revision 4.
+    await page.evaluate(()=>window.sales.push({...window.sales.at(-1),revision:5,sold_on:null,void_reason:'Outra matrícula'}));
+    await saveSale.click();
+    assert.match(await sale.getByRole('status').textContent(),/anulado.*Outra matrícula/);
+    assert.equal(await saleDate.inputValue(),'');
+    assert.equal(await page.evaluate(()=>window.sales.length),5);
     assert.equal(await page.evaluate(()=>window.acquisitions.length),13);
     await sale.getByRole('button',{name:'Fechar'}).click();
     const listeners = await page.evaluate(()=>window.authListeners.size);
@@ -182,6 +192,13 @@ const root = path.resolve(__dirname,'..');
     await older.click();
     const versions = (await modal.locator('[data-history] li').allTextContents()).map(line=>Number(line.match(/Versão (\d+)/)[1]));
     assert.deepEqual(versions,[12,11,10,9,8,7,6,5,4,3,2,1]);
+    await page.evaluate(()=>{window.acquisitions.push({...window.acquisitions.at(-1),revision:14,purchase_km:123});window.failRead=true;});
+    await send.click();
+    assert.match(await modal.getByRole('status').textContent(),/Não foi possível consultar/);
+    await modal.getByRole('button',{name:'Carregar versão guardada'}).click();
+    assert.equal(await km.inputValue(),'123');
+    assert.match(await modal.getByRole('status').textContent(),/Versão 14/);
+    assert.equal(await page.evaluate(()=>window.acquisitions.length),14);
     assert.equal(await page.evaluate(()=>window.authListeners.size),listeners+1);
     await page.evaluate(()=>{for (const fn of window.authListeners) fn('SIGNED_IN',{user:{id:'another-test-admin'}});});
     assert.equal(await modal.isVisible(),false);

@@ -164,7 +164,7 @@
       status.textContent = data?.void_reason ? 'Registo de venda anulado · ' + data.void_reason : data ? 'Versão ' + data.revision + '.' : 'Sem ' + name + ' registada.';
     }
 
-    async function load() {
+    async function load(unchangedRevision) {
       resetHistory();
       fields.disabled = true;
       reload.hidden = true;
@@ -178,6 +178,9 @@
         if (!current()) return;
         if (error) throw error;
         showVersion(data);
+        if (data && data.revision === unchangedRevision) {
+          status.textContent = 'Sem alterações. Versão ' + data.revision + ' confirmada.';
+        }
         fields.disabled = false;
       } catch {
         if (!current()) return;
@@ -206,7 +209,7 @@
         return;
       }
       if (saved && Object.entries(values).every(([key,value]) => String(value) === String(saved[key]))) {
-        status.textContent = 'Os dados já correspondem à versão guardada.';
+        await load(saved.revision);
         return;
       }
       await save(values);

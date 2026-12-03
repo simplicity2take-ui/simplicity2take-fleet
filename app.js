@@ -2255,6 +2255,8 @@ function modalFields(type, id) {
   if (type === "vehicle") {
     const vehicle = state.vehicles.find(item => item.id === id) || {};
     return [
+      vehicle.id && state.profile?.role === "admin" && state.profile.status === "Ativo"
+        ? `<button class="secondary-button" type="button" data-acquisition="${escapeHtml(vehicle.id)}">Dados de aquisição</button><button class="secondary-button" type="button" data-sale="${escapeHtml(vehicle.id)}">Dados de venda</button>` : "",
       field("plate", "Matrícula", vehicle.plate),
       field("brand", "Marca", vehicle.brand),
       field("model", "Modelo", vehicle.model),
@@ -2987,6 +2989,10 @@ function bindPortalEvents() {
     if(target.dataset.nativeShiftLookup!==undefined)return nativeShiftPortal.lookup(document.querySelector('#nativeShiftQr')?.value);
     if(target.dataset.nativeShiftStart!==undefined)return nativeShiftPortal.submit('start');
     if(target.dataset.nativeShiftEnd!==undefined)return nativeShiftPortal.submit('end');
+    if (target.dataset.acquisition || target.dataset.sale) {
+      const vehicle = state.vehicles.find(row => row.id === (target.dataset.acquisition || target.dataset.sale));
+      return window.FleetVehicleAcquisition.open(vehicle, supabaseClient, () => state.profile, Boolean(target.dataset.sale));
+    }
     const view = target.dataset.view;
     if (view) return setView(view);
     if (target.dataset.viewDriverDocs && currentUser().role === "admin") {

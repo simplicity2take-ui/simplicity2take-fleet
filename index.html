@@ -148,12 +148,37 @@
       </div>
     </dialog>
 
+    <dialog id="acquisitionDialog" aria-labelledby="acquisitionTitle">
+      <form class="modal-card">
+        <div class="modal-heading"><h2 id="acquisitionTitle"></h2><button class="icon-button" type="button" data-close aria-label="Fechar">×</button></div>
+        <fieldset name="fields" class="form-grid" disabled>
+          <legend>Dados da aquisição</legend>
+          <label><span data-label="date">Data de aquisição</span><input type="date" name="transactionDate"></label>
+          <label><span data-label="price">Valor de aquisição (€)</span><input type="text" inputmode="decimal" name="price"></label>
+          <label><span data-label="km">Quilómetros à aquisição</span><input type="text" inputmode="numeric" name="km"></label>
+          <button type="submit" class="primary-button">Guardar aquisição</button>
+          <button type="button" class="secondary-button" data-void-sale hidden>Anular registo de venda</button>
+        </fieldset>
+        <p data-status role="status"></p>
+        <button type="button" class="secondary-button" data-reload hidden>Carregar versão guardada</button>
+        <button type="button" class="secondary-button" data-compare hidden>Conferir compra e venda guardadas</button>
+        <p data-comparison aria-live="polite"></p>
+        <section data-history hidden aria-label="Histórico de aquisição">
+          <h3>Histórico de aquisição</h3>
+          <ul></ul>
+          <button type="button" class="secondary-button" data-older>Ver versões anteriores</button>
+          <p aria-live="polite"></p>
+        </section>
+      </form>
+    </dialog>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
     <script src="./smartdocs-reader.js?v=v4-pdf-loader"></script>
     <script src="./cartrack-ignition.js?v=v3-day"></script>
     <script src="./shift-mileage.js?v=v1"></script>
+    <script src="./vehicle-acquisition.js?v=7"></script>
     <script src="./native-shifts.js?v=1"></script>
     <script src="./native-shift-ui.js?v=2"></script>
     <script src="./trip-conference.js?v=2"></script>

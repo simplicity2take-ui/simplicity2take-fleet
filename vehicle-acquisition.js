@@ -4,6 +4,7 @@
   const dialog = () => document.getElementById('acquisitionDialog');
 
   function clear() {
+    active?.subscription?.unsubscribe();
     active = null;
     const node = dialog();
     if (!node) return;
@@ -51,6 +52,9 @@
     node.querySelector('[data-close]').onclick = clear;
     node.onclose = () => { if (!node.open) clear(); };
     node.showModal();
+    context.subscription = client.auth.onAuthStateChange((event, session) => {
+      if (active === context && (event === 'SIGNED_OUT' || (session?.user?.id && session.user.id !== profile.id))) clear();
+    }).data.subscription;
 
     async function load() {
       fields.disabled = true;

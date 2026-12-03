@@ -16,7 +16,11 @@ const root = path.resolve(__dirname,'..');
       const vehicle = {id:'car-test',plate:'AA-00-AA',brand:'Marca',model:'Modelo',status:'Ativo'};
       window.acquisitions = [];
       window.supabase = {createClient:() => ({
-        auth:{getSession:async()=>({data:{session:{user}}}),onAuthStateChange:()=>({})},
+        auth:{getSession:async()=>({data:{session:{user}}}),onAuthStateChange:fn=>{
+          window.authListeners ??= new Set();
+          window.authListeners.add(fn);
+          return {data:{subscription:{unsubscribe:()=>window.authListeners.delete(fn)}}};
+        }},
         rpc:async()=>({data:[]}),
         from(table) {
           const query = {select(){return this;}, order(){return this;}, limit(){return this;}, single(){return this;},
@@ -82,6 +86,13 @@ const root = path.resolve(__dirname,'..');
     assert.equal(await page.evaluate(()=>window.acquisitions.length),3);
     await modal.getByRole('button',{name:'Fechar'}).click();
     assert.equal(await modal.isVisible(),false);
+    const listeners = await page.evaluate(()=>window.authListeners.size);
+    await page.getByRole('button',{name:'Dados de aquisição'}).click();
+    await price.waitFor();
+    assert.equal(await page.evaluate(()=>window.authListeners.size),listeners+1);
+    await page.evaluate(()=>{for (const fn of window.authListeners) fn('SIGNED_IN',{user:{id:'another-test-admin'}});});
+    assert.equal(await modal.isVisible(),false);
+    assert.equal(await page.evaluate(()=>window.authListeners.size),listeners);
     assert.deepEqual(errors,[]);
     console.log('PASS mobile vehicle editor: acquisition, exact cents, unknown fields, concurrent edit and lost response');
   } finally {await browser.close();}

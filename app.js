@@ -3114,10 +3114,7 @@ function bindPortalEvents() {
     }
   });
 
-  supabaseClient.auth.onAuthStateChange((event, session) => {
-    if (event === "SIGNED_OUT" || (session?.user?.id && session.user.id !== state.sessionUserId)) {
-      window.FleetVehicleAcquisition?.clear();
-    }
+  supabaseClient.auth.onAuthStateChange((event) => {
     if (event === "SIGNED_OUT") {
       closeDocumentPreview?.();
       document.querySelector("#documentViewerModal")?.close();

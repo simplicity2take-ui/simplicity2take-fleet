@@ -23,20 +23,29 @@ const root = path.resolve(__dirname,'..');
         }},
         rpc:async()=>({data:[]}),
         from(table) {
-          const query = {select(){return this;}, order(){return this;}, limit(){return this;}, single(){return this;},
+          let before, count, car;
+          const query = {select(){return this;}, order(){return this;}, limit(n){count=n;return this;}, single(){return this;},
+            lt(key,n){if (key!=='revision') throw Error('Wrong cursor'); before=n; return this;},
             range(){return this;}, in(){return this;}, eq(key,value){
               if (table==='fleet_vehicle_acquisitions' && (key!=='vehicle_id' || value!==vehicle.id)) throw Error('Wrong vehicle');
+              if (key==='vehicle_id') car=value;
               return this;
             },
             async maybeSingle(){return {data:window.acquisitions.at(-1) ?? null};},
             async insert(row){
               if (table!=='fleet_vehicle_acquisitions' || row.vehicle_id!==vehicle.id || row.recorded_by!==user.id) throw Error('Unexpected write');
               if (row.revision!==window.acquisitions.length+1) return {error:{code:'40001'}};
-              window.acquisitions.push(row);
+              window.acquisitions.push({...row,recorded_at:'2026-07-01T10:00:00Z'});
               if (window.loseResponse) {window.loseResponse=false; throw Error('offline');}
               return {error:null};
             },
-            then(resolve){return resolve({data:table==='profiles'?profile:table==='vehicles'?[vehicle]:[],count:0});}
+            then(resolve){
+              if (table==='fleet_vehicle_acquisitions') {
+                if (window.failHistory) {window.failHistory=false;return resolve({error:{message:'offline'}});}
+                if (!car || count!==10) throw Error('Missing filter or limit');
+                return resolve({data:window.acquisitions.filter(row=>row.vehicle_id===car && row.revision<before).reverse().slice(0,count)});
+              }
+              return resolve({data:table==='profiles'?profile:table==='vehicles'?[vehicle]:[],count:0});}
           };
           return query;
         }
@@ -84,15 +93,36 @@ const root = path.resolve(__dirname,'..');
     assert.equal(await km.inputValue(),'13');
     await send.click();
     assert.equal(await page.evaluate(()=>window.acquisitions.length),3);
+    const older = modal.getByRole('button',{name:'Ver versões anteriores'});
+    await km.fill('14');
+    await page.evaluate(()=>{window.failHistory=true;});
+    await older.click();
+    assert.match(await modal.locator('[data-history] p').textContent(),/indisponível/);
+    await older.click();
+    const entries = await modal.locator('[data-history] li').allTextContents();
+    assert.equal(entries.length,2);
+    assert.match(entries[0],/Versão 2.*12 km/);
+    assert.match(entries[1],/Versão 1.*por si.*11:00:00.*Compra: por indicar.*12345,67 €.*0 km/);
+    assert.equal(await older.isVisible(),false);
+    assert.equal(await km.inputValue(),'14');
+    assert.equal(await page.evaluate(()=>window.acquisitions.length),3);
     await modal.getByRole('button',{name:'Fechar'}).click();
     assert.equal(await modal.isVisible(),false);
+    await page.evaluate(()=>{
+      for (let revision=4; revision<=13; revision++) window.acquisitions.push({...window.acquisitions[0],revision});
+    });
     const listeners = await page.evaluate(()=>window.authListeners.size);
     await page.getByRole('button',{name:'Dados de aquisição'}).click();
-    await price.waitFor();
+    await older.click();
+    assert.equal(await modal.locator('[data-history] li').count(),10);
+    await older.click();
+    const versions = (await modal.locator('[data-history] li').allTextContents()).map(line=>Number(line.match(/Versão (\d+)/)[1]));
+    assert.deepEqual(versions,[12,11,10,9,8,7,6,5,4,3,2,1]);
     assert.equal(await page.evaluate(()=>window.authListeners.size),listeners+1);
     await page.evaluate(()=>{for (const fn of window.authListeners) fn('SIGNED_IN',{user:{id:'another-test-admin'}});});
     assert.equal(await modal.isVisible(),false);
     assert.equal(await page.evaluate(()=>window.authListeners.size),listeners);
+    assert.equal(await page.locator('#acquisitionDialog [data-history] li').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS mobile vehicle editor: acquisition, exact cents, unknown fields, concurrent edit and lost response');
   } finally {await browser.close();}

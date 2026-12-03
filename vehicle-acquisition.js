@@ -10,6 +10,8 @@
     if (!node) return;
     if (node.open) node.close();
     node.querySelector('form').reset();
+    node.querySelector('[data-history]').hidden = true;
+    node.querySelector('[data-history] ul').replaceChildren();
     node.querySelector('[data-status]').textContent = '';
     node.querySelector('h2').textContent = '';
   }
@@ -47,6 +49,51 @@
       return active === context && node.open && account?.id === profile.id &&
         account.role === 'admin' && account.status === 'Ativo';
     };
+    const history = node.querySelector('[data-history]');
+    const older = history.querySelector('[data-older]');
+    const historyMessage = history.querySelector('p');
+    const list = history.querySelector('ul');
+    let beforeRevision;
+    let historyGeneration = 0;
+    function resetHistory(latestRevision = 0) {
+      historyGeneration++;
+      beforeRevision = latestRevision;
+      list.replaceChildren();
+      historyMessage.textContent = '';
+      older.hidden = false;
+      older.disabled = false;
+      history.hidden = latestRevision <= 1;
+    }
+    older.onclick = async () => {
+      if (!current() || history.hidden || older.disabled || older.hidden) return;
+      const generation = historyGeneration;
+      older.disabled = true;
+      historyMessage.textContent = 'A consultar versões anteriores…';
+      try {
+        const {data, error} = await client.from(table)
+          .select('revision,purchased_on,price_cents,purchase_km,recorded_at,recorded_by')
+          .eq('vehicle_id',vehicle.id).lt('revision',beforeRevision).order('revision',{ascending:false}).limit(10);
+        if (!current() || generation !== historyGeneration) return;
+        if (error || !data?.length) throw Error('history');
+        const items = data.map(row => {
+          const item = document.createElement('li');
+          const priceLabel = row.price_cents == null ? 'por indicar' : euros(row.price_cents) + ' €';
+          const kmLabel = row.purchase_km == null ? 'por indicar' : row.purchase_km + ' km';
+          const author = row.recorded_by === profile.id ? 'por si' : 'por ' + row.recorded_by;
+          const time = new Date(row.recorded_at).toLocaleString('pt-PT',{timeZone:'Europe/Lisbon'});
+          item.textContent = `Versão ${row.revision} · Registada ${author} em ${time} (Lisboa) · Compra: ${row.purchased_on ?? 'por indicar'} · Valor: ${priceLabel} · Odómetro: ${kmLabel}`;
+          return item;
+        });
+        list.append(...items);
+        beforeRevision = data[data.length-1].revision;
+        older.hidden = beforeRevision <= 1;
+        historyMessage.textContent = older.hidden ? 'Início do histórico.' : '';
+      } catch {
+        if (current() && generation === historyGeneration) historyMessage.textContent = 'Histórico indisponível. Tenta novamente.';
+      } finally {
+        if (current() && generation === historyGeneration) older.disabled = false;
+      }
+    };
     let saved;
     node.querySelector('h2').textContent = 'Aquisição · ' + vehicle.plate;
     node.querySelector('[data-close]').onclick = clear;
@@ -57,6 +104,7 @@
     }).data.subscription;
 
     async function load() {
+      resetHistory();
       fields.disabled = true;
       reload.hidden = true;
       status.textContent = 'A consultar a aquisição…';
@@ -69,6 +117,7 @@
         if (!current()) return;
         if (error) throw error;
         saved = data;
+        resetHistory(data?.revision);
         purchasedOn.value = data?.purchased_on ?? '';
         price.value = euros(data?.price_cents);
         km.value = data?.purchase_km ?? '';
@@ -105,6 +154,7 @@
         return;
       }
       const revision = (saved?.revision ?? 0) + 1;
+      resetHistory();
       fields.disabled = true;
       status.textContent = 'A guardar…';
       try {
@@ -114,6 +164,7 @@
         if (!current()) return;
         if (error) throw error;
         saved = {revision, ...values};
+        resetHistory(revision);
         status.textContent = 'Aquisição guardada. Versão ' + revision + '.';
         fields.disabled = false;
       } catch (error) {

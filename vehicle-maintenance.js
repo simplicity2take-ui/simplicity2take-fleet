@@ -100,6 +100,11 @@
     const summary = panel.querySelector('[data-assessment]');
     const message = panel.querySelector('[data-service-message]');
     const fields = serviceForm.querySelector('fieldset');
+    const performedOn = serviceForm.elements.performed_on;
+    function updateServiceDateLimit() {
+      performedOn.max = localDay(Date.now());
+    }
+    performedOn.onfocus = performedOn.oninput = performedOn.onpointerdown = updateServiceDateLimit;
     const resetHistory = bindServiceHistory(dialog,client,vehicleId,current);
     let selected, request = 0;
     const active = row => row && current() && selected === row;
@@ -111,6 +116,7 @@
       if (!active(row) || !assessForm.reportValidity()) return;
       summary.textContent = 'A consultar…';
       try {
+        const assessmentDay = localDay(Date.now());
         const manualKm = kmValue(assessForm.elements.current_km);
         const cartrack = manualKm === null && row.interval_km ? readCartrack?.() : null;
         const {data,error} = await client.rpc('fleet_maintenance_status',{
@@ -124,6 +130,13 @@
           summary.textContent = 'A regra mudou. Consulta as regras guardadas.';
           return;
         }
+        if (localDay(Date.now()) !== assessmentDay) {
+          summary.textContent = 'O dia mudou em Lisboa. Confirma o odómetro de hoje e volta a consultar o estado.';
+          return;
+        }
+        const currentReading = cartrack && readCartrack()?.reading;
+        const readingChanged = cartrack && (currentReading?.at !== cartrack.reading.at ||
+          currentReading?.km !== cartrack.reading.km);
         const baseline = result.performed_on
           ? 'Última intervenção: ' + result.performed_on.split('-').reverse().join('/') +
             (result.service_km == null ? ' (km por confirmar).' : ' (' + result.service_km + ' km).')
@@ -131,8 +144,9 @@
         const metric = (label,state,remaining,unit) => label + ': ' + (meanings[state] || 'por confirmar') +
           (remaining == null ? '' : ' (' + Math.abs(remaining) + ' ' + unit + (remaining < 0 ? ' de atraso' : ' restantes') + ')');
         summary.textContent = [baseline,metric('Prazo',result.time_status,result.days_remaining,'dias'),
-          metric('Quilometragem',result.km_status,result.km_remaining,'km')].join(' · ');
-        if (cartrack) summary.textContent += ' · Leitura utilizada: ' + cartrack.label;
+          metric('Quilometragem',readingChanged ? 'unknown' : result.km_status,readingChanged ? null : result.km_remaining,'km')].join(' · ');
+        if (readingChanged) summary.textContent += ' · A leitura CarTrack mudou ou expirou. Volta a consultar a quilometragem.';
+        else if (cartrack) summary.textContent += ' · Leitura utilizada: ' + cartrack.label;
         else if (manualKm !== null) summary.textContent += ' · Leitura introduzida: ' + manualKm + ' km.';
       } catch {
         if (active(row) && ticket === request) summary.textContent = 'Não foi possível consultar o estado.';
@@ -182,9 +196,7 @@
       message.textContent = summary.textContent = '';
       panel.querySelector('[data-service-title]').textContent = selected ? 'Manutenção · ' + row.component : '';
       if (selected) {
-        serviceForm.elements.performed_on.max = new Intl.DateTimeFormat('sv-SE',{
-          timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'
-        }).format(new Date());
+        updateServiceDateLimit();
         assess();
       }
     };

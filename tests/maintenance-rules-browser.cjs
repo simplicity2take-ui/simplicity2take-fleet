@@ -50,6 +50,10 @@ const root = path.resolve(__dirname,'..');
           if (name!=='fleet_maintenance_status') return {data:[]};
           assertFixture(args.p_vehicle_id===vehicle.id && args.p_component_key==='filtro sintético');
           window.assessedKm=args.p_current_km;
+          if (window.delayNextAssessment) {
+            window.delayNextAssessment=false;
+            await new Promise(resolve=>{window.releaseAssessment=resolve;});
+          }
           const last=window.services.at(-1);
           return {data:[{revision:window.rules.at(-1).revision,performed_on:last?.performed_on,
             service_km:last?.odometer_km,km_status:args.p_current_km===3000?'due':args.p_current_km===3000.25?'overdue':'unknown',
@@ -134,7 +138,24 @@ const root = path.resolve(__dirname,'..');
       assert.equal(await page.evaluate(()=>window.assessedKm),3000.25);
       assert.match(await assessment.textContent(),/vencida.*Leitura utilizada:.*CarTrack.*Lisboa/);
       const consult=modal.getByRole('button',{name:'Consultar estado da manutenção'});
-      await page.evaluate(()=>state.cartrackVehicles.push({...state.cartrackVehicles[0]}));
+      await page.evaluate(()=>{
+        state.cartrackVehicles[0].eventTs=new Date(Date.now()-29*60000).toISOString();
+        window.delayNextAssessment=true;
+      });
+      await consult.click();
+      await page.clock.fastForward(61000);
+      await page.evaluate(()=>window.releaseAssessment());
+      await assessment.filter({hasText:'Quilometragem: por confirmar'}).waitFor({timeout:2000});
+      assert.doesNotMatch(await assessment.textContent(),/Leitura utilizada|km de atraso/);
+      await page.evaluate(()=>{state.cartrackVehicles[0].eventTs=new Date().toISOString();});
+      await page.evaluate(()=>{window.delayNextAssessment=true;});
+      await consult.click();
+      await page.evaluate(()=>{
+        state.cartrackVehicles.push({...state.cartrackVehicles[0]});
+        window.releaseAssessment();
+      });
+      await assessment.filter({hasText:'Quilometragem: por confirmar'}).waitFor();
+      assert.match(await assessment.textContent(),/28.02.2024 \(1000 km\)/);
       await consult.click();
       assert.equal(await page.evaluate(()=>window.assessedKm),null);
       await page.evaluate(()=>{
@@ -152,6 +173,20 @@ const root = path.resolve(__dirname,'..');
     await assessment.filter({hasText:'Quilometragem: no limite'}).waitFor();
     assert.equal(await page.evaluate(()=>window.assessedKm),3000);
     assert.match(await assessment.textContent(),/Leitura introduzida: 3000 km/);
+    await page.evaluate(()=>{window.delayNextAssessment=true;});
+    await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
+    await page.clock.setSystemTime(new Date('2026-07-14T23:01:00Z'));
+    await page.evaluate(()=>window.releaseAssessment());
+    await assessment.filter({hasText:'O dia mudou em Lisboa'}).waitFor({timeout:2000});
+    assert.doesNotMatch(await assessment.textContent(),/Leitura introduzida|no limite/);
+    await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
+    await assessment.filter({hasText:'Leitura introduzida: 3000 km'}).waitFor();
+    const performedOn=modal.getByLabel('Data da intervenção');
+    await performedOn.fill('2026-07-15');
+    assert.equal(await performedOn.evaluate(input=>input.validity.rangeOverflow),false);
+    await performedOn.fill('2026-07-16');
+    assert.equal(await performedOn.evaluate(input=>input.validity.rangeOverflow),true);
+    await performedOn.fill('');
     assert.equal(await page.evaluate(()=>window.services.length),1);
     await modal.getByLabel('Apenas por inspeção').check();
     await save.click();
@@ -229,6 +264,8 @@ const root = path.resolve(__dirname,'..');
     assert.equal(await page.getByRole('button',{name:'Avisos seguintes'}).count(),0);
     await page.getByRole('button',{name:'Avisos anteriores'}).click();
     await page.getByText('Avisos de manutenção: 1 a 10 de 13.').waitFor();
+    await page.clock.setSystemTime(new Date('2026-07-15T22:55:00Z'));
+    await page.locator('[data-view="dashboard"]').first().click();
     if (integrated) {
       await page.evaluate(()=>{state.cartrackVehicles[0].eventTs=new Date(Date.now()-29*60000).toISOString();
         window.calendarFixture=[{vehicle_id:'car-test',component:'Filtro sintético',
@@ -253,7 +290,7 @@ const root = path.resolve(__dirname,'..');
       document.getElementById('maintenanceCalendarAlerts').dispatchEvent(new Event('maintenancechange'));
     });
     await page.waitForFunction(()=>typeof window.releaseCalendar==='function');
-    await page.clock.setSystemTime(new Date('2026-07-16T00:05:00Z'));
+    await page.clock.setSystemTime(new Date('2026-07-17T00:05:00Z'));
     await page.evaluate(()=>{
       window.calendarFixture=[];
       window.dispatchEvent(new Event('pageshow'));

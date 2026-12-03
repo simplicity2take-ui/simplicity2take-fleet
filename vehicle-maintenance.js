@@ -116,7 +116,8 @@
     const message = panel.querySelector('[data-service-message]');
     const fields = serviceForm.querySelector('fieldset');
     const verify = serviceForm.querySelector('[data-verify-service]');
-    let pendingService;
+    const register = serviceForm.querySelector('[type=submit]');
+    let pendingService, draft;
     const performedOn = serviceForm.elements.performed_on;
     function updateServiceDateLimit() {
       performedOn.max = localDay(Date.now());
@@ -154,6 +155,7 @@
         if (error || !Array.isArray(data)) throw Error('read');
         const result = data[0];
         if (!result || result.revision !== row.revision) {
+          register.disabled = true;
           summary.textContent = 'A regra mudou. Consulta as regras guardadas.';
           return;
         }
@@ -227,7 +229,7 @@
     serviceForm.onsubmit = async event => {
       event.preventDefault();
       const row = selected;
-      if (!active(row) || fields.disabled || !serviceForm.reportValidity()) return;
+      if (!active(row) || fields.disabled || register.disabled || !serviceForm.reportValidity()) return;
       clearPendingService();
       const service = {
         vehicle_id:vehicleId, component_key:row.component_key, rule_revision:row.revision,
@@ -256,7 +258,7 @@
         }
       }
     };
-    return function show(row) {
+    function show(row) {
       clearPendingService();
       resetHistory(row);
       resetRuleHistory(row);
@@ -265,15 +267,34 @@
       request++;
       panel.hidden = !selected;
       fields.disabled = !selected;
+      register.disabled = !selected;
       serviceForm.reset();
       assessForm.reset();
       message.textContent = summary.textContent = '';
       panel.querySelector('[data-service-title]').textContent = selected ? 'Manutenção · ' + row.component : '';
       if (selected) {
         updateServiceDateLimit();
+        if (draft?.key === row.component_key) {
+          performedOn.value = draft.date;
+          serviceForm.elements.service_km.value = draft.km;
+          pendingService = draft.pending;
+          verify.hidden = !pendingService;
+          message.textContent = pendingService ? 'Registo por confirmar. Verifica a intervenção guardada antes de repetir.'
+            : 'Rascunho recuperado. Confere a intervenção antes de a registar.';
+        }
         assess();
       }
-    };
+      draft = null;
+    }
+    function suspend() {
+      if (draft && !selected) return; // A retry is still waiting for the same rule.
+      const keep = selected && !fields.disabled && (performedOn.value || serviceForm.elements.service_km.value);
+      const saved = keep ? {key:selected.component_key, date:performedOn.value,
+        km:serviceForm.elements.service_km.value, pending:pendingService} : null;
+      show(null);
+      draft = saved;
+    }
+    return {show,suspend};
   }
 
   async function open(vehicle, client, getProfile, alertComponentKey, readCartrack) {
@@ -294,7 +315,7 @@
       closeActive = null;
       subscription?.unsubscribe();
       if (dialog.open) dialog.close();
-      showService(null);
+      servicePanel.show(null);
       form.reset();
       rule.replaceChildren();
       status.textContent = '';
@@ -305,7 +326,7 @@
       const user = getProfile();
       return closeActive === close && dialog.open && user?.id === admin.id && user.role === 'admin' && user.status === 'Ativo';
     };
-    const showService = bindServicePanel(dialog,client,vehicle.id,admin.id,current,readCartrack);
+    const servicePanel = bindServicePanel(dialog,client,vehicle.id,admin.id,current,readCartrack);
     const mode = () => {for (const key of numbers) form.elements[key].disabled = inspection.checked;};
     function select() {
       const row = rules.find(item=>item.component_key===rule.value);
@@ -315,12 +336,12 @@
       inspection.checked = row?.inspection_only ?? false;
       for (const key of numbers) form.elements[key].value = row?.[key] ?? '';
       mode();
-      showService(row);
+      servicePanel.show(row);
       status.textContent = row ? 'Versão ' + row.revision + '.' : 'Nova regra.';
     }
     function lock(value) {
       fields.disabled = rule.disabled = refresh.disabled = value;
-      if (value) showService(null);
+      if (value) servicePanel.suspend();
     }
     async function load(selectedName, selectedKey) {
       requestedKey = selectedKey;
@@ -351,6 +372,7 @@
         openingAlert = false;
         if (obsoleteAlert) refreshCalendarAlerts();
         if (selectedKey && !chosen) {
+          servicePanel.show(null);
           form.reset();
           rule.replaceChildren();
           status.textContent = 'A regra deste aviso já não está disponível.';
@@ -360,7 +382,7 @@
         requestedKey = null;
         if (chosen) rule.value=chosen.component_key;
         if (unconfirmedBaseRevision !== null && (chosen?.revision ?? 0) === unconfirmedBaseRevision) {
-          showService(chosen);
+          servicePanel.show(chosen);
           status.textContent = 'A consulta ainda não mostra a alteração. Confere o rascunho antes de repetir a gravação.';
         } else {
           select();

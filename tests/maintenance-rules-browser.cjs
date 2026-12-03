@@ -23,7 +23,7 @@ const root = path.resolve(__dirname,'..');
           if (name==='fleet_maintenance_calendar_alerts') {
             if (window.calendarUnavailable) return {error:{message:'Offline'}};
             const latest=window.rules.at(-1);
-            const items=latest?.enabled && latest.interval_days
+            const items=latest?.enabled && latest.interval_days && !window.services.some(s=>s.rule_revision===latest.revision)
               ? [{vehicle_id:vehicle.id,component:latest.component,component_key:latest.component_key,time_status:'overdue',days_remaining:-3}] : [];
             return {data:{total:items.length,items}};
           }
@@ -41,8 +41,9 @@ const root = path.resolve(__dirname,'..');
             async insert(row){
               if (table==='fleet_maintenance_services') {
                 assertFixture(row.vehicle_id===vehicle.id && row.recorded_by===user.id &&
-                  row.component_key==='filtro sintético' && row.rule_revision===1);
-                if (window.services.length) return {error:{code:'23505'}};
+                  row.component_key==='filtro sintético' && row.rule_revision===window.rules.at(-1).revision);
+                if (window.services.some(s=>s.performed_on===row.performed_on && s.odometer_km===row.odometer_km)) return {error:{code:'23505'}};
+                if (window.delayService) await new Promise(resolve=>{window.finishService=resolve;});
                 window.services.push(row);
                 return {error:null};
               }
@@ -139,11 +140,21 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>{window.hideRules=false;});
     await modal.getByRole('button',{name:'Consultar regras guardadas'}).click();
     assert.equal(await modal.getByLabel('Regra da viatura').inputValue(),'filtro sintético');
+    await page.evaluate(()=>{window.delayService=true;});
+    await modal.getByLabel('Data da intervenção').fill('2025-02-28');
+    await modal.getByRole('button',{name:'Registar intervenção concluída'}).click();
+    await page.waitForFunction(()=>typeof window.finishService==='function');
     await modal.getByRole('button',{name:'Fechar',exact:true}).click();
+    await page.evaluate(()=>window.finishService());
+    await page.getByText('Sem avisos de manutenção por data.').waitFor({timeout:3000});
+    assert.equal(await alert.count(),0);
     await page.evaluate(()=>{window.calendarUnavailable=true;});
     await page.locator('[data-view="dashboard"]').first().click();
     await page.getByText('Não foi possível consultar os prazos de manutenção.').waitFor();
     assert.equal(await page.getByText('Sem avisos de manutenção por data.').count(),0);
+    await page.evaluate(()=>{window.calendarUnavailable=false;});
+    await page.getByRole('button',{name:'Voltar a consultar prazos'}).click();
+    await page.getByText('Sem avisos de manutenção por data.').waitFor();
     assert.deepEqual(errors,[]);
     console.log('PASS mobile maintenance editor: configuration, inspection, concurrency and deactivation');
   } finally {await browser.close();}

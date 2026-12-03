@@ -35,6 +35,6 @@ O portal do mecânico, a ligação às fontes de quilometragem dos PRs #108 e #1
 
 ## Prazos de manutenção no dashboard
 
-O dashboard administrativo consulta os prazos por data ao abrir a vista. Mostra o total de avisos e até dez componentes por ordem de prioridade: prazo vencido, no limite, próximo e data da intervenção por confirmar. Entre prazos vencidos aparece primeiro o mais atrasado. Selecionar um aviso abre a versão atual da regra, mesmo que a grafia do nome tenha mudado entre a consulta e o clique. Se a regra deixar de estar disponível para o administrador, a ficha suspende a edição e permite repetir a consulta.
+O dashboard administrativo consulta os prazos por data ao abrir a vista. Quando uma gravação de regra ou intervenção termina com o painel aberto, volta a consultar a base, mesmo que a ficha já tenha sido fechada. Mostra o total de avisos e até dez componentes por ordem de prioridade: prazo vencido, no limite, próximo e data da intervenção por confirmar. Entre prazos vencidos aparece primeiro o mais atrasado. Selecionar um aviso abre a versão atual da regra, mesmo que a grafia do nome tenha mudado entre a consulta e o clique. Se a regra deixar de estar disponível para o administrador, a ficha suspende a edição e permite repetir a consulta.
 
-O cálculo usa os mesmos registos e permissões da ficha. Exclui regras inativas, regras só por inspeção e regras apenas por km. Uma falha de consulta apresenta uma mensagem própria.
+O cálculo usa os mesmos registos e permissões da ficha. Exclui regras inativas, regras só por inspeção e regras apenas por km. Se a consulta falhar, o painel apresenta **Voltar a consultar prazos** para repetir a leitura.

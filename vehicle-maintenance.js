@@ -6,6 +6,15 @@
     unknown:'por confirmar', not_applicable:'não aplicável'
   };
 
+  async function recordMaintenance(client, table, values) {
+    try {
+      return await client.from(table).insert(values);
+    } finally {
+      // The write may have reached the server even if its response was lost.
+      document.getElementById('maintenanceCalendarAlerts')?.dispatchEvent(new Event('maintenancechange'));
+    }
+  }
+
   function bindServicePanel(dialog, client, vehicleId, adminId, current) {
     const panel = dialog.querySelector('[data-services]');
     const serviceForm = panel.querySelector('[data-service-form]');
@@ -59,7 +68,7 @@
       fields.disabled = true;
       message.textContent = 'A registar…';
       try {
-        const {error} = await client.from('fleet_maintenance_services').insert({
+        const {error} = await recordMaintenance(client,'fleet_maintenance_services',{
           vehicle_id:vehicleId, component_key:row.component_key, rule_revision:row.revision,
           performed_on:serviceForm.elements.performed_on.value,
           odometer_km:kmValue(serviceForm.elements.service_km), recorded_by:adminId
@@ -204,7 +213,7 @@
       lock(true);
       status.textContent='A guardar…';
       try {
-        const {error} = await client.from('fleet_vehicle_maintenance_rules').insert({
+        const {error} = await recordMaintenance(client,'fleet_vehicle_maintenance_rules',{
           ...values,vehicle_id:vehicle.id,revision:(row?.revision ?? 0)+1,recorded_by:admin.id
         });
         if (!current()) return;
@@ -234,13 +243,20 @@
   async function showCalendarAlerts(container, client, vehicles, current) {
     const panel = document.createElement('section');
     panel.className = 'panel';
+    panel.id = 'maintenanceCalendarAlerts';
     const title = document.createElement('h2');
     title.textContent = 'Prazos de manutenção';
     const summary = document.createElement('p');
     summary.setAttribute('aria-live','polite');
     summary.textContent = 'A consultar prazos…';
     panel.append(title,summary);
-    container.append(panel);
+    const previous = container.querySelector('#maintenanceCalendarAlerts');
+    if (previous) previous.replaceWith(panel);
+    else container.append(panel);
+    const reload = () => {
+      if (panel.isConnected && current()) void showCalendarAlerts(container, client, vehicles, current);
+    };
+    panel.addEventListener('maintenancechange',reload);
     try {
       const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts');
       if (!current() || !panel.isConnected) return;
@@ -268,7 +284,14 @@
       }
       panel.append(list);
     } catch {
-      if (current() && panel.isConnected) summary.textContent = 'Não foi possível consultar os prazos de manutenção.';
+      if (!current() || !panel.isConnected) return;
+      summary.textContent = 'Não foi possível consultar os prazos de manutenção.';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'mini-button';
+      retry.textContent = 'Voltar a consultar prazos';
+      retry.onclick = reload;
+      panel.append(retry);
     }
   }
   window.FleetMaintenance={open, showCalendarAlerts};

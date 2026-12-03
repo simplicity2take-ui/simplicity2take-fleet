@@ -131,8 +131,8 @@ $$;
 revoke all on function public.fleet_maintenance_status(uuid,text,integer) from public, anon;
 grant execute on function public.fleet_maintenance_status(uuid,text,integer) to authenticated;
 
--- Return the highest priority calendar alerts and the full count in one snapshot.
-create function public.fleet_maintenance_calendar_alerts()
+-- The page, its position and the full count share a single snapshot.
+create function public.fleet_maintenance_calendar_alerts(p_page integer default 1)
 returns jsonb language sql stable security invoker set search_path = '' as $$
   with alerts as (
     select r.vehicle_id, r.component, r.component_key, a.time_status, a.days_remaining,
@@ -142,15 +142,19 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
     cross join lateral public.fleet_maintenance_status(r.vehicle_id, r.component_key) a
     where r.enabled and r.interval_days is not null
       and a.time_status in ('overdue','due','approaching','unknown')
-  ), first_ten as (
-    select * from alerts order by priority, days_remaining, vehicle_id, component limit 10
+  ), bounds as (
+    select total, least(greatest(1,p_page),greatest(1,(total + 9) / 10)) as page
+    from (select count(*) as total from alerts) counts
+  ), page_items as (
+    select * from alerts order by priority, days_remaining, vehicle_id, component_key
+    limit 10 offset (select (page - 1) * 10 from bounds)
   )
-  select jsonb_build_object('total',(select count(*) from alerts),'items',coalesce(
-    (select jsonb_agg(to_jsonb(t) - 'priority' order by priority, days_remaining, vehicle_id, component)
-       from first_ten t),'[]'::jsonb))
+  select jsonb_build_object('total',total,'page',page,'items',coalesce(
+    (select jsonb_agg(to_jsonb(t) - 'priority' order by priority, days_remaining, vehicle_id, component_key)
+       from page_items t),'[]'::jsonb)) from bounds
 $$;
-revoke all on function public.fleet_maintenance_calendar_alerts() from public, anon;
-grant execute on function public.fleet_maintenance_calendar_alerts() to authenticated;
+revoke all on function public.fleet_maintenance_calendar_alerts(integer) from public, anon;
+grant execute on function public.fleet_maintenance_calendar_alerts(integer) to authenticated;
 
 -- Ten visible entries plus one row indicating that an older page exists.
 create function public.fleet_maintenance_service_history(

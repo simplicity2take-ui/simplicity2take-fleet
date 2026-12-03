@@ -307,7 +307,7 @@
     }).data.subscription;
     await load(undefined,alertComponentKey);
   }
-  async function showCalendarAlerts(container, client, vehicles, current) {
+  async function showCalendarAlerts(container, client, vehicles, current, page = 1) {
     const panel = document.createElement('section');
     panel.className = 'panel';
     panel.id = 'maintenanceCalendarAlerts';
@@ -320,19 +320,24 @@
     const previous = container.querySelector('#maintenanceCalendarAlerts');
     if (previous) previous.replaceWith(panel);
     else container.append(panel);
-    const reload = () => {
-      if (panel.isConnected && current()) void showCalendarAlerts(container, client, vehicles, current);
+    const goTo = targetPage => {
+      if (panel.isConnected && current()) void showCalendarAlerts(container, client, vehicles, current, targetPage);
     };
+    const reload = () => goTo(page);
     panel.addEventListener('maintenancechange',reload);
     try {
-      const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts');
+      const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts',{p_page:page});
       if (!current() || !panel.isConnected) return;
-      if (error || !Number.isSafeInteger(data?.total) || !Array.isArray(data.items)) throw Error('read');
+      if (error || !Number.isSafeInteger(data?.total) || !Number.isSafeInteger(data.page) ||
+          data.page < 1 || !Array.isArray(data.items)) throw Error('read');
+      page = data.page;
       if (!data.total) {
         summary.textContent = 'Sem avisos de manutenção por data.';
         return;
       }
-      summary.textContent = 'Avisos por data: ' + data.total + '. A mostrar: ' + data.items.length + '.';
+      const first = (page - 1) * 10 + 1;
+      const last = first + data.items.length - 1;
+      summary.textContent = 'Avisos por data: ' + first + ' a ' + last + ' de ' + data.total + '.';
       const list = document.createElement('ul');
       for (const item of data.items) {
         const vehicle = vehicles.find(row => row.id === item.vehicle_id);
@@ -350,6 +355,16 @@
         list.append(entry);
       }
       panel.append(list);
+      function addPageButton(label, targetPage) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mini-button';
+        button.textContent = label;
+        button.onclick = () => goTo(targetPage);
+        panel.append(button);
+      }
+      if (page > 1) addPageButton('Avisos anteriores',page - 1);
+      if (last < data.total) addPageButton('Avisos seguintes',page + 1);
     } catch {
       if (!current() || !panel.isConnected) return;
       summary.textContent = 'Não foi possível consultar os prazos de manutenção.';

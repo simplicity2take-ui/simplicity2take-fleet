@@ -35,7 +35,9 @@ const root = path.resolve(__dirname,'..');
             const latest=window.rules.at(-1);
             const items=latest?.enabled && latest.interval_days && !window.services.some(s=>s.rule_revision===latest.revision)
               ? [{vehicle_id:vehicle.id,component:latest.component,component_key:latest.component_key,time_status:'overdue',days_remaining:-3}] : [];
-            return {data:{total:items.length,items}};
+            const alerts = window.calendarFixture || items;
+            const page = Math.min(args.p_page,Math.max(1,Math.ceil(alerts.length / 10)));
+            return {data:{total:alerts.length,page,items:alerts.slice((page-1)*10,page*10)}};
           }
           if (name!=='fleet_maintenance_status') return {data:[]};
           assertFixture(args.p_vehicle_id===vehicle.id && args.p_component_key==='filtro sintético');
@@ -179,6 +181,21 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>{window.calendarUnavailable=false;});
     await page.getByRole('button',{name:'Voltar a consultar prazos'}).click();
     await page.getByText('Sem avisos de manutenção por data.').waitFor();
+    await page.evaluate(()=>{window.calendarFixture=Array.from({length:13},(_,i)=>({
+      vehicle_id:'car-test',component:'Componente '+i,component_key:'componente '+i,time_status:'unknown'
+    }));});
+    await page.locator('[data-view="dashboard"]').first().click();
+    await page.getByText('Avisos por data: 1 a 10 de 13.').waitFor();
+    await page.evaluate(()=>{window.calendarUnavailable=true;});
+    await page.getByRole('button',{name:'Avisos seguintes'}).click();
+    await page.evaluate(()=>{window.calendarUnavailable=false;});
+    await page.getByRole('button',{name:'Voltar a consultar prazos'}).click();
+    await page.getByText('Avisos por data: 11 a 13 de 13.').waitFor();
+    assert.equal(await page.locator('#maintenanceCalendarAlerts li').count(),3);
+    await page.getByRole('button',{name:/Componente 12 ·/}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Avisos seguintes'}).count(),0);
+    await page.getByRole('button',{name:'Avisos anteriores'}).click();
+    await page.getByText('Avisos por data: 1 a 10 de 13.').waitFor();
     assert.deepEqual(errors,[]);
     console.log('PASS mobile maintenance editor: configuration, inspection, concurrency and deactivation');
   } finally {await browser.close();}

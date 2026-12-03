@@ -66,6 +66,13 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     assert.deepEqual(alias.rows[0],await status(7,3000));
     assert.equal(overview.total,13);
     assert.equal(overview.items.length,10);
+    const alertPage = async page => (await db.query('select fleet_maintenance_calendar_alerts($1) as result',[page])).rows[0].result;
+    const secondPage = await alertPage(2);
+    assert.deepEqual([secondPage.page,secondPage.total,secondPage.items.length],[2,13,3]);
+    const keys = [...overview.items,...secondPage.items].map(r=>r.vehicle_id + '/' + r.component_key);
+    assert.equal(new Set(keys).size,13);
+    assert.deepEqual(await alertPage(2147483647),secondPage);
+    assert.deepEqual(await alertPage(-1),overview);
     assert.deepEqual(overview.items.slice(0,3).map(r=>r.time_status),['overdue','due','unknown']);
     assert.equal(overview.items[0].days_remaining,-4);
     await rule(7,'Vencida',2,null,1,null,null,false,false);
@@ -118,7 +125,7 @@ test('maintenance rules use the visible vehicle, component and latest revision f
       assert.deepEqual((await db.query('select * from fleet_maintenance_services')).rows,[]);
       assert.deepEqual(await history(7),[]);
       assert.equal(await status(8),undefined);
-      assert.deepEqual(await alerts(),{total:0,items:[]});
+      assert.deepEqual(await alerts(),{total:0,page:1,items:[]});
       await assert.rejects(service(0,2000,1,8,n));
       await assert.rejects(rule(8,'Outro',1,500,null));
     }

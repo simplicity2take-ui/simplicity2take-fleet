@@ -8,16 +8,39 @@ const corsHeaders = {
 
 const BASE = "https://fleetapi-pt.cartrack.com/rest";
 
-// An unavailable or incomplete roster cannot establish that a vehicle is unlinked.
+function pageNumber(value: unknown): number {
+  if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return NaN;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 0 ? number : NaN;
+}
+
+// Only a complete inventory can establish that a vehicle is absent from the roster.
 async function registeredPlates(headers: Record<string,string>): Promise<string[] | null> {
+  const pageSize = 1000, maxPages = 10;
+  const plates = new Set<string>();
+  const signal = AbortSignal.timeout(10000);
+  let lastPage = 1, total = 0;
   try {
-    const response = await fetch(BASE + "/vehicles?limit=1000&page=1", {headers,signal:AbortSignal.timeout(10000)});
-    if (!response.ok) return null;
-    const {data,meta} = await response.json();
-    if (!Array.isArray(data) || String(meta?.current_page) !== "1" || String(meta?.last_page) !== "1" ||
-        String(meta?.total) !== String(data.length)) return null;
-    const plates = data.map(row => typeof row?.registration === "string" ? row.registration.toUpperCase().replace(/[^A-Z0-9]/g,"") : "");
-    return plates.some(plate => !plate) || new Set(plates).size !== plates.length ? null : plates;
+    for (let page = 1; page <= lastPage; page++) {
+      const response = await fetch(BASE + "/vehicles?limit=" + pageSize + "&page=" + page, {headers,signal});
+      if (!response.ok) return null;
+      const {data,meta} = await response.json();
+      const last = pageNumber(meta?.last_page), count = pageNumber(meta?.total);
+      if (!Array.isArray(data) || data.length > pageSize || pageNumber(meta?.current_page) !== page ||
+          !Number.isFinite(last) || !Number.isFinite(count) || last < page || last > maxPages) return null;
+      if (page === 1) {
+        lastPage = last;
+        total = count;
+        if (total > lastPage * pageSize) return null;
+      } else if (last !== lastPage || count !== total) return null;
+      for (const row of data) {
+        const plate = typeof row?.registration === "string" ? row.registration.toUpperCase().replace(/[^A-Z0-9]/g,"") : "";
+        if (!plate || plates.has(plate)) return null;
+        plates.add(plate);
+      }
+      if (page < lastPage && (!data.length || plates.size >= total)) return null;
+    }
+    return plates.size === total ? [...plates] : null;
   } catch {
     return null;
   }

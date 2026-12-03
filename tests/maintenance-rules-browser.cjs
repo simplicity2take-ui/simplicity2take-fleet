@@ -24,7 +24,7 @@ const root = path.resolve(__dirname,'..');
             if (window.calendarUnavailable) return {error:{message:'Offline'}};
             const latest=window.rules.at(-1);
             const items=latest?.enabled && latest.interval_days
-              ? [{vehicle_id:vehicle.id,component:latest.component,time_status:'overdue',days_remaining:-3}] : [];
+              ? [{vehicle_id:vehicle.id,component:latest.component,component_key:latest.component_key,time_status:'overdue',days_remaining:-3}] : [];
             return {data:{total:items.length,items}};
           }
           if (name!=='fleet_maintenance_status') return {data:[]};
@@ -56,6 +56,7 @@ const root = path.resolve(__dirname,'..');
             then(resolve){
               if(table==='fleet_current_maintenance_rules'){
                 if (car!==vehicle.id) throw Error('Wrong vehicle');
+                if (window.hideRules) return resolve({data:[]});
                 const latest=new Map(window.rules.map(r=>[r.component_key,r]));
                 return resolve({data:[...latest.values()].filter(r=>!after || r.component_key>after).slice(0,100)});
               }
@@ -124,7 +125,19 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>window.rules.push({...window.rules.at(-1),revision:5,enabled:true,
       inspection_only:false,interval_days:5}));
     await page.locator('[data-view="dashboard"]').first().click();
-    await page.getByRole('button',{name:'AA-00-AA · Filtro sintético · vencida'}).click();
+    const alert=page.getByRole('button',{name:'AA-00-AA · Filtro sintético · vencida'});
+    await alert.waitFor();
+    await page.evaluate(()=>window.rules.push({...window.rules.at(-1),revision:6,component:'FILTRO sintético'}));
+    await alert.click();
+    assert.equal(await modal.getByLabel('Regra da viatura').inputValue(),'filtro sintético');
+    assert.match(await modal.getByRole('status').textContent(),/Versão 6/);
+    await modal.getByRole('button',{name:'Fechar',exact:true}).click();
+    await page.evaluate(()=>{window.hideRules=true;});
+    await alert.click();
+    await modal.getByText('A regra deste aviso já não está disponível.').waitFor();
+    assert.equal(await save.isEnabled(),false);
+    await page.evaluate(()=>{window.hideRules=false;});
+    await modal.getByRole('button',{name:'Consultar regras guardadas'}).click();
     assert.equal(await modal.getByLabel('Regra da viatura').inputValue(),'filtro sintético');
     await modal.getByRole('button',{name:'Fechar',exact:true}).click();
     await page.evaluate(()=>{window.calendarUnavailable=true;});

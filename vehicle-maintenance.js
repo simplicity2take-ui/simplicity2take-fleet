@@ -94,7 +94,7 @@
     };
   }
 
-  async function open(vehicle, client, getProfile, selectedComponent) {
+  async function open(vehicle, client, getProfile, alertComponentKey) {
     const admin = getProfile();
     if (!vehicle?.id || !admin?.id || admin.role !== 'admin' || admin.status !== 'Ativo') return;
     closeActive?.();
@@ -104,7 +104,7 @@
     const numbers = ['interval_km','warn_km','interval_days','warn_days'];
     const status = dialog.querySelector('[data-status]');
     const refresh = dialog.querySelector('[data-refresh]');
-    let rules = [], subscription;
+    let rules = [], subscription, requestedKey = alertComponentKey;
     const close = () => {
       if (closeActive !== close) return;
       closeActive = null;
@@ -138,7 +138,8 @@
       fields.disabled = rule.disabled = refresh.disabled = value;
       if (value) showService(null);
     }
-    async function load(selected) {
+    async function load(selectedName, selectedKey) {
+      requestedKey = selectedKey;
       lock(true);
       status.textContent = 'A consultar regras…';
       try {
@@ -159,7 +160,17 @@
         }
         rules=rows;
         rule.replaceChildren(new Option('Nova regra',''),...rows.map(row=>new Option(row.component+(row.enabled?'':' (inativa)'),row.component_key)));
-        const chosen = rows.find(row=>row.component===selected);
+        const chosen = selectedKey
+          ? rows.find(row => row.component_key === selectedKey || row.component === selectedKey)
+          : rows.find(row => row.component === selectedName);
+        if (selectedKey && !chosen) {
+          form.reset();
+          rule.replaceChildren();
+          status.textContent = 'A regra deste aviso já não está disponível.';
+          refresh.disabled = false;
+          return;
+        }
+        requestedKey = null;
         if (chosen) rule.value=chosen.component_key;
         select();
         lock(false);
@@ -188,7 +199,7 @@
         }
       }
       if (row && Object.entries(values).every(([key,v])=>row[key]===v)) {
-        await load(name);return;
+        await load(name,row?.component_key);return;
       }
       lock(true);
       status.textContent='A guardar…';
@@ -198,7 +209,7 @@
         });
         if (!current()) return;
         if (error) throw error;
-        await load(name);
+        await load(name,row?.component_key);
       } catch (error) {
         if (current()) {
           status.textContent=['40001','23505'].includes(error?.code)
@@ -210,7 +221,7 @@
     };
     rule.onchange=select;
     inspection.onchange=mode;
-    refresh.onclick=()=>load(component.value.trim());
+    refresh.onclick=()=>load(component.value.trim(),requestedKey || rule.value);
     dialog.querySelector('[data-close]').onclick=close;
     dialog.onclose=()=>{if (!dialog.open) close();};
     dialog.querySelector('h2').textContent='Manutenção preventiva · '+vehicle.plate;
@@ -218,7 +229,7 @@
     subscription=client.auth.onAuthStateChange((event,session)=>{
       if (event==='SIGNED_OUT' || (session?.user?.id && session.user.id!==admin.id)) close();
     }).data.subscription;
-    await load(selectedComponent);
+    await load(undefined,alertComponentKey);
   }
   async function showCalendarAlerts(container, client, vehicles, current) {
     const panel = document.createElement('section');
@@ -248,7 +259,7 @@
           detail.type = 'button';
           detail.className = 'mini-button';
           detail.dataset.maintenancePlan = vehicle.id;
-          detail.dataset.maintenanceComponent = item.component;
+          detail.dataset.maintenanceComponent = item.component_key || item.component;
         }
         const label = item.time_status === 'unknown' ? 'data da intervenção por confirmar' : meanings[item.time_status];
         detail.textContent = [vehicle?.plate || 'Viatura sem matrícula disponível',item.component,label].join(' · ');

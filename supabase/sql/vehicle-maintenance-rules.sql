@@ -119,7 +119,7 @@ language sql stable security invoker set search_path = '' as $$
     select s.performed_on,
       case when count(*)=1 then min(s.odometer_km) end as service_km
     from public.fleet_maintenance_services s
-    where s.vehicle_id=p_vehicle_id and s.component_key=p_component_key
+    where s.vehicle_id=p_vehicle_id and s.component_key=lower(btrim(p_component_key))
     group by s.performed_on order by s.performed_on desc limit 1
   )
   select l.performed_on, l.service_km, a.revision, a.km_remaining, a.days_remaining, a.km_status, a.time_status
@@ -135,7 +135,7 @@ grant execute on function public.fleet_maintenance_status(uuid,text,integer) to 
 create function public.fleet_maintenance_calendar_alerts()
 returns jsonb language sql stable security invoker set search_path = '' as $$
   with alerts as (
-    select r.vehicle_id, r.component, a.time_status, a.days_remaining,
+    select r.vehicle_id, r.component, r.component_key, a.time_status, a.days_remaining,
       case a.time_status when 'overdue' then 1 when 'due' then 2
         when 'approaching' then 3 else 4 end as priority
     from public.fleet_current_maintenance_rules r

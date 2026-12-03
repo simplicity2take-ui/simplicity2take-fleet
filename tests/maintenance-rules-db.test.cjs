@@ -61,6 +61,9 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     for (let i=0;i<11;i++) await rule(8,'Pendente '+i,1,null,3);
     await service(3,1000);
     const overview = await alerts();
+    assert.equal(overview.items[0].component_key,'vencida');
+    const alias = await db.query("select * from fleet_maintenance_status($1,' Filtro ',3000)",[id(7)]);
+    assert.deepEqual(alias.rows[0],await status(7,3000));
     assert.equal(overview.total,13);
     assert.equal(overview.items.length,10);
     assert.deepEqual(overview.items.slice(0,3).map(r=>r.time_status),['overdue','due','unknown']);

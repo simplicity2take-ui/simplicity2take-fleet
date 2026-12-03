@@ -141,15 +141,18 @@
     async function assess() {
       const row = selected;
       const ticket = ++request;
-      if (!active(row) || !assessForm.reportValidity()) return;
+      if (!active(row)) return;
+      const cartrack = row.interval_km ? readCartrack?.() : null;
+      const input = assessForm.elements.current_km;
+      input.disabled = Boolean(cartrack);
+      if (!assessForm.reportValidity()) return;
       summary.textContent = 'A consultar…';
       try {
         const assessmentDay = localDay(Date.now());
-        const manualKm = kmValue(assessForm.elements.current_km);
-        const cartrack = manualKm === null && row.interval_km ? readCartrack?.() : null;
+        const manualKm = cartrack ? null : kmValue(input);
         const {data,error} = await client.rpc('fleet_maintenance_status',{
           p_vehicle_id:vehicleId, p_component_key:row.component_key,
-          p_current_km:manualKm ?? cartrack?.reading.km ?? null
+          p_current_km:cartrack?.reading?.km ?? manualKm
         });
         if (!active(row) || ticket !== request) return;
         if (error || !Array.isArray(data)) throw Error('read');
@@ -163,9 +166,10 @@
           summary.textContent = 'O dia mudou em Lisboa. Confirma o odómetro de hoje e volta a consultar o estado.';
           return;
         }
-        const currentReading = cartrack && readCartrack()?.reading;
-        const readingChanged = cartrack && (currentReading?.at !== cartrack.reading.at ||
-          currentReading?.km !== cartrack.reading.km);
+        const currentSource = row.interval_km ? readCartrack?.() : null;
+        const readingChanged = Boolean(currentSource) !== Boolean(cartrack) ||
+          currentSource?.reading?.at !== cartrack?.reading?.at || currentSource?.reading?.km !== cartrack?.reading?.km;
+        input.disabled = Boolean(currentSource);
         const baseline = result.performed_on
           ? 'Última intervenção: ' + result.performed_on.split('-').reverse().join('/') +
             (result.service_km == null ? ' (km por confirmar).' : ' (' + result.service_km + ' km).')
@@ -175,7 +179,8 @@
         summary.textContent = [baseline,metric('Prazo',result.time_status,result.days_remaining,'dias'),
           metric('Quilometragem',readingChanged ? 'unknown' : result.km_status,readingChanged ? null : result.km_remaining,'km')].join(' · ');
         if (readingChanged) summary.textContent += ' · A leitura CarTrack mudou ou expirou. Volta a consultar a quilometragem.';
-        else if (cartrack) summary.textContent += ' · Leitura utilizada: ' + cartrack.label;
+        else if (cartrack?.reading) summary.textContent += ' · Leitura utilizada: ' + cartrack.label;
+        else if (cartrack) summary.textContent += ' · ' + cartrack.label + '.';
         else if (manualKm !== null) summary.textContent += ' · Leitura introduzida: ' + manualKm + ' km.';
       } catch {
         if (active(row) && ticket === request) summary.textContent = 'Não foi possível consultar o estado.';
@@ -494,7 +499,7 @@
         let expiresAt = reportMidnight(reportDayShift(localDay(Date.now()), 1));
         for (const vehicle of scope) {
           const source = readCartrack?.(vehicle);
-          if (source) {
+          if (source?.reading) {
             expiresAt = Math.min(expiresAt, source.expiresAt);
             readings.set(vehicle.id,source);
             kilometres[vehicle.id] = source.reading.km;

@@ -188,11 +188,13 @@ const root = path.resolve(__dirname,'..');
     } else {
       assert.match(await assessment.textContent(),/Quilometragem: por confirmar/);
     }
-    await modal.getByLabel('Odómetro de hoje').fill('3000');
+    if (integrated) {
+      assert.equal(await modal.getByLabel('Odómetro de hoje').isDisabled(),true);
+      await page.evaluate(()=>{document.querySelector('[name=current_km]').value='3000';});
+    } else await modal.getByLabel('Odómetro de hoje').fill('3000');
     await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
-    await assessment.filter({hasText:'Quilometragem: no limite'}).waitFor();
-    assert.equal(await page.evaluate(()=>window.assessedKm),3000);
-    assert.match(await assessment.textContent(),/Leitura introduzida: 3000 km/);
+    await assessment.filter({hasText:integrated?'Leitura utilizada:':'Leitura introduzida: 3000 km'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.assessedKm),integrated?3000.25:3000);
     await page.evaluate(()=>{window.delayNextAssessment=true;});
     await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
     await page.clock.setSystemTime(new Date('2026-07-14T23:01:00Z'));
@@ -200,7 +202,8 @@ const root = path.resolve(__dirname,'..');
     await assessment.filter({hasText:'O dia mudou em Lisboa'}).waitFor({timeout:2000});
     assert.doesNotMatch(await assessment.textContent(),/Leitura introduzida|no limite/);
     await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
-    await assessment.filter({hasText:'Leitura introduzida: 3000 km'}).waitFor();
+    await assessment.filter({hasText:integrated?'Associação ou leitura CarTrack por confirmar':'Leitura introduzida: 3000 km'}).waitFor();
+    if (integrated) assert.equal(await page.evaluate(()=>window.assessedKm),null);
     const performedOn=modal.getByLabel('Data da intervenção');
     await performedOn.fill('2026-07-15');
     assert.equal(await performedOn.evaluate(input=>input.validity.rangeOverflow),false);

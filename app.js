@@ -240,7 +240,7 @@ async function loadBackendData() {
     supabaseClient.from("application_messages").select("*").order("created_at", { ascending: true }),
     supabaseClient.from("platform_activity_events").select("*").eq("platform", "bolt").order("observed_at", { ascending: false }).limit(5000),
     loadPlatformTripRecords(),
-    supabaseClient.from("cartrack_vehicles").select("*").order("registration"),
+    supabaseClient.from("cartrack_vehicles").select("*",{count:"exact"}).order("registration"),
     supabaseClient.from("cartrack_vehicle_snapshots").select("*").order("observed_at", { ascending: false }).limit(5000),
     supabaseClient.from("platform_trip_records").select("id", { count: "exact", head: true }).eq("platform", "uber")
   ]);
@@ -308,6 +308,7 @@ async function loadBackendData() {
     driverUuid: row.platform_driver_uuid, vehicleUuid: row.platform_vehicle_uuid,
     status: row.status, observedAt: row.observed_at, eventKey: row.event_key
   }));
+  state.cartrackRosterComplete = Array.isArray(cartrackVehiclesResult.data) && cartrackVehiclesResult.count === cartrackVehiclesResult.data.length;
   state.cartrackVehicles = (cartrackVehiclesResult.data || []).map(row => ({
     registration: row.registration,
     vehicleId: row.vehicle_id,
@@ -846,12 +847,19 @@ function renderContent() {
 }
 
 function maintenanceCartrackReading(vehicle) {
-  if (typeof vehicleOdometerDetails !== "function" || typeof CartrackOdometer === "undefined") return null;
+  const plate = normalizePlateSearch(vehicle.plate);
+  const roster = state.cartrackVehicles || [];
+  const matches = plate && roster.some(row => normalizePlateSearch(row.registration) === plate);
+  const historical = plate && state.cartrackSnapshots?.some(row => normalizePlateSearch(row.registration) === plate);
+  if (!matches && !historical && plate && state.cartrackRosterComplete &&
+      roster.every(row => normalizePlateSearch(row.registration))) return null;
+  const unavailable = {label:'Associação ou leitura CarTrack por confirmar'};
+  if (!matches || typeof vehicleOdometerDetails !== "function" || typeof CartrackOdometer === "undefined") return unavailable;
   const details = vehicleOdometerDetails(vehicle);
   const at = details.reading?.at;
   const now = Date.now();
   return Number.isFinite(at) && !cartrackTimestampIsStale(at,now) && localDay(at) === localDay(now)
-    ? {...details, expiresAt:cartrackReadingExpiresAt(at)} : null;
+    ? {...details, expiresAt:cartrackReadingExpiresAt(at)} : unavailable;
 }
 
 function renderDashboard() {

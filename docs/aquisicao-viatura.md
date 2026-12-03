@@ -6,10 +6,18 @@ Cada correção acrescenta uma versão com o autor e a hora do servidor. Abrir a
 
 «Ver versões anteriores» apresenta até dez correções por consulta, da mais recente para a mais antiga. Cada linha mostra os dados guardados nessa versão, o autor e a hora em Lisboa. A consulta mantém os valores que estiveres a editar.
 
+## Venda da viatura
+
+Em **Veículos → Editar → Dados de venda**, indica a data efetiva da venda. O portal aceita o valor em euros e os quilómetros da entrega quando forem conhecidos. A base rejeita datas futuras com referência ao dia de Lisboa. Cada correção conserva os dados anteriores e identifica o administrador e a hora de registo.
+
+O registo documenta a venda. A desativação operacional, a libertação de motoristas e os movimentos financeiros são operações separadas. A data de aquisição pode estar por preencher quando a venda é registada.
+
+A proposta de instalação em `supabase/sql/vehicle-sales.sql` cria uma tabela própria com as mesmas restrições de acesso administrativo. A compra e a venda têm históricos independentes. Os testes cobrem datas inválidas ou futuras, valor desconhecido, correções de preço e a preservação das versões de compra ao gravar uma venda.
+
 ## Dependências e verificação
 
 A proposta em `supabase/sql/vehicle-acquisitions.sql` depende de `auth.uid()`, do perfil e das políticas de visibilidade das viaturas. A tabela tem políticas próprias e só é consultada ao abrir os dados de aquisição. A área destina-se à operação interna. O portal pode continuar a editar matrícula, modelo e VIN se a tabela ainda estiver indisponível.
 
 Os testes em `tests/vehicle-acquisitions-db.test.cjs` usam PostgreSQL em memória (PGlite) com viaturas e perfis fictícios. Cobrem o valor em cêntimos, campos desconhecidos, valores inválidos, autoria, imutabilidade de versões anteriores, conflitos e permissões. O teste `tests/vehicle-acquisitions-browser.cjs` abre o editor de viaturas no Chromium com uma ligação simulada, incluindo uma edição concorrente e uma resposta perdida após gravar.
 
-Esta parcela da issue #99 cobre a aquisição. O registo da venda continua pendente. Os quilómetros de aquisição ficam separados das observações do painel e da CarTrack.
+Esta parcela da issue #99 cobre a aquisição. Os quilómetros de aquisição ficam separados das observações do painel e da CarTrack.

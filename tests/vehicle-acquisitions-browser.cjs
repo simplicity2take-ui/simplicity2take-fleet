@@ -15,6 +15,7 @@ const root = path.resolve(__dirname,'..');
       const profile = {...user,role:'admin',status:'Ativo',full_name:'Administrador de teste'};
       const vehicle = {id:'car-test',plate:'AA-00-AA',brand:'Marca',model:'Modelo',status:'Ativo'};
       window.acquisitions = [];
+      window.sales = [];
       window.supabase = {createClient:() => ({
         auth:{getSession:async()=>({data:{session:{user}}}),onAuthStateChange:fn=>{
           window.authListeners ??= new Set();
@@ -23,27 +24,28 @@ const root = path.resolve(__dirname,'..');
         }},
         rpc:async()=>({data:[]}),
         from(table) {
+          const records = table==='fleet_vehicle_acquisitions' ? window.acquisitions : table==='fleet_vehicle_sales' ? window.sales : null;
           let before, count, car;
           const query = {select(){return this;}, order(){return this;}, limit(n){count=n;return this;}, single(){return this;},
             lt(key,n){if (key!=='revision') throw Error('Wrong cursor'); before=n; return this;},
             range(){return this;}, in(){return this;}, eq(key,value){
-              if (table==='fleet_vehicle_acquisitions' && (key!=='vehicle_id' || value!==vehicle.id)) throw Error('Wrong vehicle');
+              if (records && (key!=='vehicle_id' || value!==vehicle.id)) throw Error('Wrong vehicle');
               if (key==='vehicle_id') car=value;
               return this;
             },
-            async maybeSingle(){return {data:window.acquisitions.at(-1) ?? null};},
+            async maybeSingle(){return {data:records.at(-1) ?? null};},
             async insert(row){
-              if (table!=='fleet_vehicle_acquisitions' || row.vehicle_id!==vehicle.id || row.recorded_by!==user.id) throw Error('Unexpected write');
-              if (row.revision!==window.acquisitions.length+1) return {error:{code:'40001'}};
-              window.acquisitions.push({...row,recorded_at:'2026-07-01T10:00:00Z'});
+              if (!records || row.vehicle_id!==vehicle.id || row.recorded_by!==user.id) throw Error('Unexpected write');
+              if (row.revision!==records.length+1) return {error:{code:'40001'}};
+              records.push({...row,recorded_at:'2026-07-01T10:00:00Z'});
               if (window.loseResponse) {window.loseResponse=false; throw Error('offline');}
               return {error:null};
             },
             then(resolve){
-              if (table==='fleet_vehicle_acquisitions') {
+              if (records) {
                 if (window.failHistory) {window.failHistory=false;return resolve({error:{message:'offline'}});}
                 if (!car || count!==10) throw Error('Missing filter or limit');
-                return resolve({data:window.acquisitions.filter(row=>row.vehicle_id===car && row.revision<before).reverse().slice(0,count)});
+                return resolve({data:records.filter(row=>row.vehicle_id===car && row.revision<before).reverse().slice(0,count)});
               }
               return resolve({data:table==='profiles'?profile:table==='vehicles'?[vehicle]:[],count:0});}
           };
@@ -111,6 +113,29 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>{
       for (let revision=4; revision<=13; revision++) window.acquisitions.push({...window.acquisitions[0],revision});
     });
+    await page.getByRole('button',{name:'Dados de venda'}).click();
+    const sale = page.getByRole('dialog',{name:'Venda · AA-00-AA'});
+    const saleDate = sale.getByLabel('Data de venda');
+    const salePrice = sale.getByLabel('Valor de venda');
+    const saveSale = sale.getByRole('button',{name:'Guardar venda'});
+    await salePrice.fill('8000,50');
+    await saveSale.click();
+    assert.equal(await saleDate.evaluate(el=>el.validity.valueMissing),true);
+    await saleDate.fill('2099-12-31');
+    await saveSale.click();
+    assert.equal(await saleDate.evaluate(el=>el.validity.rangeOverflow),true);
+    await saleDate.fill('2026-03-01');
+    await saveSale.click();
+    assert.match(await sale.getByRole('status').textContent(),/Venda guardada.*1/);
+    await salePrice.fill('8100');
+    await saveSale.click();
+    await sale.getByRole('button',{name:'Ver versões anteriores'}).click();
+    assert.match(await sale.locator('[data-history] li').textContent(),/Venda: 2026-03-01.*8000,50 €.*Odómetro: por indicar/);
+    assert.deepEqual(await page.evaluate(()=>window.sales.map(row=>[row.sold_on,row.price_cents,row.sale_km])),[
+      ['2026-03-01',800050,null],['2026-03-01',810000,null]
+    ]);
+    assert.equal(await page.evaluate(()=>window.acquisitions.length),13);
+    await sale.getByRole('button',{name:'Fechar'}).click();
     const listeners = await page.evaluate(()=>window.authListeners.size);
     await page.getByRole('button',{name:'Dados de aquisição'}).click();
     await older.click();

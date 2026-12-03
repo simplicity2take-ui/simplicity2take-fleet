@@ -1,5 +1,4 @@
 (() => {
-  const table = 'fleet_vehicle_acquisitions';
   let active;
   const dialog = () => document.getElementById('acquisitionDialog');
 
@@ -33,7 +32,13 @@
     return digits.slice(0,-2) + ',' + digits.slice(-2);
   }
 
-  async function open(vehicle, client, getProfile) {
+  async function open(vehicle, client, getProfile, sale = false) {
+    const table = sale ? 'fleet_vehicle_sales' : 'fleet_vehicle_acquisitions';
+    const dateColumn = sale ? 'sold_on' : 'purchased_on';
+    const kmColumn = sale ? 'sale_km' : 'purchase_km';
+    const title = sale ? 'Venda' : 'Aquisição';
+    const name = title.toLocaleLowerCase('pt-PT');
+    const columns = ['revision',dateColumn,'price_cents',kmColumn].join(',');
     const profile = getProfile();
     if (!vehicle?.id || !profile?.id || profile.role !== 'admin' || profile.status !== 'Ativo') return;
     clear();
@@ -41,7 +46,14 @@
     active = context;
     const node = dialog();
     const form = node.querySelector('form');
-    const {fields, purchasedOn, price, km} = form.elements;
+    const {fields, transactionDate, price, km} = form.elements;
+    fields.querySelector('legend').textContent = 'Dados da ' + name;
+    fields.querySelector('[data-label="date"]').textContent = 'Data de ' + name;
+    fields.querySelector('[data-label="price"]').textContent = 'Valor de ' + name + ' (€)';
+    fields.querySelector('[data-label="km"]').textContent = sale ? 'Quilómetros à venda' : 'Quilómetros à aquisição';
+    fields.querySelector('[type=submit]').textContent = 'Guardar ' + name;
+    transactionDate.required = sale;
+    transactionDate.max = sale ? new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()) : '';
     const status = node.querySelector('[data-status]');
     const reload = node.querySelector('[data-reload]');
     const current = () => {
@@ -50,6 +62,8 @@
         account.role === 'admin' && account.status === 'Ativo';
     };
     const history = node.querySelector('[data-history]');
+    history.querySelector('h3').textContent = 'Histórico de ' + name;
+    history.setAttribute('aria-label','Histórico de ' + name);
     const older = history.querySelector('[data-older]');
     const historyMessage = history.querySelector('p');
     const list = history.querySelector('ul');
@@ -71,17 +85,17 @@
       historyMessage.textContent = 'A consultar versões anteriores…';
       try {
         const {data, error} = await client.from(table)
-          .select('revision,purchased_on,price_cents,purchase_km,recorded_at,recorded_by')
+          .select(columns + ',recorded_at,recorded_by')
           .eq('vehicle_id',vehicle.id).lt('revision',beforeRevision).order('revision',{ascending:false}).limit(10);
         if (!current() || generation !== historyGeneration) return;
         if (error || !data?.length) throw Error('history');
         const items = data.map(row => {
           const item = document.createElement('li');
           const priceLabel = row.price_cents == null ? 'por indicar' : euros(row.price_cents) + ' €';
-          const kmLabel = row.purchase_km == null ? 'por indicar' : row.purchase_km + ' km';
+          const kmLabel = row[kmColumn] == null ? 'por indicar' : row[kmColumn] + ' km';
           const author = row.recorded_by === profile.id ? 'por si' : 'por ' + row.recorded_by;
           const time = new Date(row.recorded_at).toLocaleString('pt-PT',{timeZone:'Europe/Lisbon'});
-          item.textContent = `Versão ${row.revision} · Registada ${author} em ${time} (Lisboa) · Compra: ${row.purchased_on ?? 'por indicar'} · Valor: ${priceLabel} · Odómetro: ${kmLabel}`;
+          item.textContent = `Versão ${row.revision} · Registada ${author} em ${time} (Lisboa) · ${sale ? 'Venda' : 'Compra'}: ${row[dateColumn] ?? 'por indicar'} · Valor: ${priceLabel} · Odómetro: ${kmLabel}`;
           return item;
         });
         list.append(...items);
@@ -95,7 +109,7 @@
       }
     };
     let saved;
-    node.querySelector('h2').textContent = 'Aquisição · ' + vehicle.plate;
+    node.querySelector('h2').textContent = title + ' · ' + vehicle.plate;
     node.querySelector('[data-close]').onclick = clear;
     node.onclose = () => { if (!node.open) clear(); };
     node.showModal();
@@ -107,25 +121,25 @@
       resetHistory();
       fields.disabled = true;
       reload.hidden = true;
-      status.textContent = 'A consultar a aquisição…';
+      status.textContent = 'A consultar a ' + name + '…';
       try {
         const {data:session, error:authError} = await client.auth.getSession();
         if (!current()) return;
         if (authError || session?.session?.user?.id !== profile.id) {clear(); return;}
-        const {data, error} = await client.from(table).select('revision,purchased_on,price_cents,purchase_km')
+        const {data, error} = await client.from(table).select(columns)
           .eq('vehicle_id',vehicle.id).order('revision',{ascending:false}).limit(1).maybeSingle();
         if (!current()) return;
         if (error) throw error;
         saved = data;
         resetHistory(data?.revision);
-        purchasedOn.value = data?.purchased_on ?? '';
+        transactionDate.value = data?.[dateColumn] ?? '';
         price.value = euros(data?.price_cents);
-        km.value = data?.purchase_km ?? '';
-        status.textContent = data ? 'Versão ' + data.revision + '.' : 'Sem aquisição registada.';
+        km.value = data?.[kmColumn] ?? '';
+        status.textContent = data ? 'Versão ' + data.revision + '.' : 'Sem ' + name + ' registada.';
         fields.disabled = false;
       } catch {
         if (!current()) return;
-        status.textContent = 'Não foi possível consultar a aquisição.';
+        status.textContent = 'Não foi possível consultar a ' + name + '.';
         reload.hidden = false;
       }
     }
@@ -137,9 +151,9 @@
       let values;
       try {
         values = {
-          purchased_on:purchasedOn.value || null,
+          [dateColumn]:transactionDate.value || null,
           price_cents:price.value.trim() ? cents(price.value.trim()) : null,
-          purchase_km:km.value.trim() ? integer(km.value.trim()) : null
+          [kmColumn]:km.value.trim() ? integer(km.value.trim()) : null
         };
       } catch (error) {
         status.textContent = error.message;
@@ -165,7 +179,7 @@
         if (error) throw error;
         saved = {revision, ...values};
         resetHistory(revision);
-        status.textContent = 'Aquisição guardada. Versão ' + revision + '.';
+        status.textContent = title + ' guardada. Versão ' + revision + '.';
         fields.disabled = false;
       } catch (error) {
         if (!current()) return;

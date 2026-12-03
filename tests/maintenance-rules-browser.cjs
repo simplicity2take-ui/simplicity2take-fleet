@@ -20,6 +20,13 @@ const root = path.resolve(__dirname,'..');
       window.supabase = {createClient:() => ({
         auth:{getSession:async()=>({data:{session:{user}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
         rpc:async(name,args)=>{
+          if (name==='fleet_maintenance_calendar_alerts') {
+            if (window.calendarUnavailable) return {error:{message:'Offline'}};
+            const latest=window.rules.at(-1);
+            const items=latest?.enabled && latest.interval_days
+              ? [{vehicle_id:vehicle.id,component:latest.component,time_status:'overdue',days_remaining:-3}] : [];
+            return {data:{total:items.length,items}};
+          }
           if (name!=='fleet_maintenance_status') return {data:[]};
           assertFixture(args.p_vehicle_id===vehicle.id && args.p_component_key==='filtro sintético');
           const last=window.services.at(-1);
@@ -67,7 +74,9 @@ const root = path.resolve(__dirname,'..');
       if (!contentType || path.basename(file)!==file) return route.abort();
       return route.fulfill({contentType,body:await fs.readFile(path.join(root,file))});
     });
+    page.setDefaultTimeout(10000);
     await page.goto('http://fleet.test');
+    await page.getByText('Sem avisos de manutenção por data.').waitFor();
     await page.locator('[data-view="vehicles"]').first().click();
     await page.locator('[data-edit-vehicle="car-test"]').click();
     await page.getByRole('button',{name:'Manutenção preventiva'}).click();
@@ -110,6 +119,18 @@ const root = path.resolve(__dirname,'..');
     await modal.getByLabel('Regra ativa').uncheck();
     await save.click();
     assert.equal(await page.evaluate(()=>window.rules.at(-1).enabled),false);
+    await modal.getByRole('button',{name:'Fechar',exact:true}).click();
+    await page.locator('#closeModal').click();
+    await page.evaluate(()=>window.rules.push({...window.rules.at(-1),revision:5,enabled:true,
+      inspection_only:false,interval_days:5}));
+    await page.locator('[data-view="dashboard"]').first().click();
+    await page.getByRole('button',{name:'AA-00-AA · Filtro sintético · vencida'}).click();
+    assert.equal(await modal.getByLabel('Regra da viatura').inputValue(),'filtro sintético');
+    await modal.getByRole('button',{name:'Fechar',exact:true}).click();
+    await page.evaluate(()=>{window.calendarUnavailable=true;});
+    await page.locator('[data-view="dashboard"]').first().click();
+    await page.getByText('Não foi possível consultar os prazos de manutenção.').waitFor();
+    assert.equal(await page.getByText('Sem avisos de manutenção por data.').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS mobile maintenance editor: configuration, inspection, concurrency and deactivation');
   } finally {await browser.close();}

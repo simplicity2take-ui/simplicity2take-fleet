@@ -55,7 +55,18 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     const status = async (car, km=null) => (await db.query(
       "select * from fleet_maintenance_status($1,'filtro',$2)",[id(car),km])).rows[0];
     assert.equal((await status(7,1500)).time_status,'unknown');
+    const alerts = async () => (await db.query('select fleet_maintenance_calendar_alerts() as result')).rows[0].result;
+    await rule(7,'Vencida',1,null,1);
+    await db.query("insert into fleet_maintenance_services(vehicle_id,component_key,rule_revision,performed_on) values ($1,'vencida',1,(now() at time zone 'Europe/Lisbon')::date - 5)",[id(7)]);
+    for (let i=0;i<11;i++) await rule(8,'Pendente '+i,1,null,3);
     await service(3,1000);
+    const overview = await alerts();
+    assert.equal(overview.total,13);
+    assert.equal(overview.items.length,10);
+    assert.deepEqual(overview.items.slice(0,3).map(r=>r.time_status),['overdue','due','unknown']);
+    assert.equal(overview.items[0].days_remaining,-4);
+    await rule(7,'Vencida',2,null,1,null,null,false,false);
+    assert.equal((await alerts()).total,12);
     await service(10,900); // late entry of older work must not move the reference
     await service(1,100,1,8);
     let assessment = await status(7,3000);
@@ -77,7 +88,7 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     await assert.rejects(service(0,2000,1));
     await assert.rejects(service(0,2000,2));
     assert.equal(await status(7,2000),undefined);
-    assert.equal((await db.query('select 1 from fleet_maintenance_services where vehicle_id=$1',[id(7)])).rows.length,4);
+    assert.equal((await db.query('select 1 from fleet_maintenance_services where vehicle_id=$1',[id(7)])).rows.length,5);
     assert.deepEqual(await assess(7,'Filtro',2101,'2024-03-03'),[]);
     const current = await db.query("select revision,enabled from fleet_current_maintenance_rules where vehicle_id=$1 and component_key='filtro'",[id(7)]);
     assert.deepEqual(current.rows,[{revision:2,enabled:false}]);
@@ -92,11 +103,13 @@ test('maintenance rules use the visible vehicle, component and latest revision f
       assert.deepEqual(await assess(8,'Filtro',1100,null),[]);
       assert.deepEqual((await db.query('select * from fleet_maintenance_services')).rows,[]);
       assert.equal(await status(8),undefined);
+      assert.deepEqual(await alerts(),{total:0,items:[]});
       await assert.rejects(service(0,2000,1,8,n));
       await assert.rejects(rule(8,'Outro',1,500,null));
     }
     await db.exec('reset role; set role anon');
     await assert.rejects(assess(8,'Filtro',1100,null));
     await assert.rejects(status(8));
+    await assert.rejects(alerts());
   } finally {await db.close();}
 });

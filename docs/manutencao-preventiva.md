@@ -31,4 +31,10 @@ Seleciona a regra ativa da viatura, indica a data efetiva da intervenção e, se
 
 A ficha calcula o prazo desde a data da intervenção mais recente até ao dia de hoje em Portugal continental. Introduzir uma intervenção antiga mantém a referência mais recente. Para avaliar também a quilometragem, indica o odómetro de hoje e escolhe **Consultar estado da manutenção**. Essa leitura serve apenas para a consulta. Se a intervenção mais recente não indicar km ou houver observações diferentes no mesmo dia para o componente, os km ficam por confirmar.
 
-O portal do mecânico, a ligação às fontes de quilometragem dos PRs #108 e #109 e os avisos gerais do painel continuam na issue #99.
+O portal do mecânico, a ligação às fontes de quilometragem dos PRs #108 e #109 e os avisos automáticos por quilometragem continuam na issue #99.
+
+## Prazos de manutenção no dashboard
+
+O dashboard administrativo consulta os prazos por data ao abrir a vista. Mostra o total de avisos e até dez componentes por ordem de prioridade: prazo vencido, no limite, próximo e data da intervenção por confirmar. Entre prazos vencidos aparece primeiro o mais atrasado. Selecionar um aviso abre a regra guardada na ficha da viatura.
+
+O cálculo usa os mesmos registos e permissões da ficha. Exclui regras inativas, regras só por inspeção e regras apenas por km. Uma falha de consulta apresenta uma mensagem própria.

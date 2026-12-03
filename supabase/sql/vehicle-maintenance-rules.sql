@@ -130,4 +130,25 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke all on function public.fleet_maintenance_status(uuid,text,integer) from public, anon;
 grant execute on function public.fleet_maintenance_status(uuid,text,integer) to authenticated;
+
+-- Return the highest priority calendar alerts and the full count in one snapshot.
+create function public.fleet_maintenance_calendar_alerts()
+returns jsonb language sql stable security invoker set search_path = '' as $$
+  with alerts as (
+    select r.vehicle_id, r.component, a.time_status, a.days_remaining,
+      case a.time_status when 'overdue' then 1 when 'due' then 2
+        when 'approaching' then 3 else 4 end as priority
+    from public.fleet_current_maintenance_rules r
+    cross join lateral public.fleet_maintenance_status(r.vehicle_id, r.component_key) a
+    where r.enabled and r.interval_days is not null
+      and a.time_status in ('overdue','due','approaching','unknown')
+  ), first_ten as (
+    select * from alerts order by priority, days_remaining, vehicle_id, component limit 10
+  )
+  select jsonb_build_object('total',(select count(*) from alerts),'items',coalesce(
+    (select jsonb_agg(to_jsonb(t) - 'priority' order by priority, days_remaining, vehicle_id, component)
+       from first_ten t),'[]'::jsonb))
+$$;
+revoke all on function public.fleet_maintenance_calendar_alerts() from public, anon;
+grant execute on function public.fleet_maintenance_calendar_alerts() to authenticated;
 commit;

@@ -912,6 +912,12 @@ function renderDashboard() {
       </article>
     </section>
   `;
+  if (state.profile?.role === "admin" && state.profile.status === "Ativo" && window.FleetMaintenance) {
+    const adminId = state.profile.id;
+    window.FleetMaintenance.showCalendarAlerts(selectors.content, supabaseClient, state.vehicles,
+      () => state.activeView === "dashboard" && state.profile?.id === adminId &&
+        state.profile.role === "admin" && state.profile.status === "Ativo");
+  }
 }
 
 function metric(label, value) {
@@ -2986,7 +2992,7 @@ function bindPortalEvents() {
     }
     if (target.dataset.maintenancePlan) {
       const vehicle = state.vehicles.find(row => row.id === target.dataset.maintenancePlan);
-      return window.FleetMaintenance.open(vehicle, supabaseClient, () => state.profile);
+      return window.FleetMaintenance.open(vehicle, supabaseClient, () => state.profile, target.dataset.maintenanceComponent);
     }
     if(target.dataset.nativeShiftRefresh!==undefined)return nativeShiftPortal.load();
     if(target.dataset.tripConference!==undefined)return tripConferencePortal.load({day:document.querySelector('#tripConferenceDay')?.value,filter:document.querySelector('#tripConferenceFilter')?.value});

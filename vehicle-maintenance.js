@@ -94,7 +94,7 @@
     };
   }
 
-  async function open(vehicle, client, getProfile) {
+  async function open(vehicle, client, getProfile, selectedComponent) {
     const admin = getProfile();
     if (!vehicle?.id || !admin?.id || admin.role !== 'admin' || admin.status !== 'Ativo') return;
     closeActive?.();
@@ -218,7 +218,47 @@
     subscription=client.auth.onAuthStateChange((event,session)=>{
       if (event==='SIGNED_OUT' || (session?.user?.id && session.user.id!==admin.id)) close();
     }).data.subscription;
-    await load();
+    await load(selectedComponent);
   }
-  window.FleetMaintenance={open};
+  async function showCalendarAlerts(container, client, vehicles, current) {
+    const panel = document.createElement('section');
+    panel.className = 'panel';
+    const title = document.createElement('h2');
+    title.textContent = 'Prazos de manutenção';
+    const summary = document.createElement('p');
+    summary.setAttribute('aria-live','polite');
+    summary.textContent = 'A consultar prazos…';
+    panel.append(title,summary);
+    container.append(panel);
+    try {
+      const {data,error} = await client.rpc('fleet_maintenance_calendar_alerts');
+      if (!current() || !panel.isConnected) return;
+      if (error || !Number.isSafeInteger(data?.total) || !Array.isArray(data.items)) throw Error('read');
+      if (!data.total) {
+        summary.textContent = 'Sem avisos de manutenção por data.';
+        return;
+      }
+      summary.textContent = 'Avisos por data: ' + data.total + '. A mostrar: ' + data.items.length + '.';
+      const list = document.createElement('ul');
+      for (const item of data.items) {
+        const vehicle = vehicles.find(row => row.id === item.vehicle_id);
+        const entry = document.createElement('li');
+        const detail = document.createElement(vehicle ? 'button' : 'span');
+        if (vehicle) {
+          detail.type = 'button';
+          detail.className = 'mini-button';
+          detail.dataset.maintenancePlan = vehicle.id;
+          detail.dataset.maintenanceComponent = item.component;
+        }
+        const label = item.time_status === 'unknown' ? 'data da intervenção por confirmar' : meanings[item.time_status];
+        detail.textContent = [vehicle?.plate || 'Viatura sem matrícula disponível',item.component,label].join(' · ');
+        entry.append(detail);
+        list.append(entry);
+      }
+      panel.append(list);
+    } catch {
+      if (current() && panel.isConnected) summary.textContent = 'Não foi possível consultar os prazos de manutenção.';
+    }
+  }
+  window.FleetMaintenance={open, showCalendarAlerts};
 })();

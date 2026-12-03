@@ -1,6 +1,6 @@
 # Manutenção preventiva por viatura
 
-Em **Veículos → Editar → Manutenção preventiva**, um administrador ativo pode escolher uma regra existente ou criar uma para um componente ou intervenção. O nome identifica a regra dentro da viatura, sem distinção entre maiúsculas e minúsculas. Usa nomes distintos quando a posição do componente for relevante, como pneus de eixos diferentes.
+Em **Veículos → Editar → Manutenção preventiva**, um administrador ativo pode escolher uma regra existente ou criar uma para um componente ou intervenção. O nome identifica a regra dentro da viatura, sem distinção entre maiúsculas e minúsculas. Ao criar a regra, o campo **Componente ou intervenção** sugere óleo, filtros, pneus por posição, distribuição, bomba de água, correia auxiliar, travões por eixo e suspensão. Também aceita um nome escrito pelo administrador. Cada posição de pneu pode ter o seu próprio intervalo ou ser acompanhada por inspeção. Seleciona uma regra já existente em **Regra da viatura** para consultar ou alterar os seus intervalos.
 
 Indica um intervalo em quilómetros, em dias ou em ambos. Cada intervalo admite uma antecedência opcional para o aviso. Em alternativa, escolhe **Apenas por inspeção**. O Fleet começa sem regras predefinidas. Os intervalos dependem da viatura e do plano definido pela oficina.
 

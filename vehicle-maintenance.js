@@ -292,6 +292,10 @@
       const name = component.value.trim();
       if (!name) {status.textContent='Indica o componente ou a intervenção.';return;}
       const row = rules.find(item=>item.component_key===rule.value);
+      if (!row && rules.some(item=>item.component_key === name.toLowerCase())) {
+        status.textContent='Já existe uma regra para este componente. Seleciona-a em «Regra da viatura» para consultar ou alterar.';
+        return;
+      }
       const values = {component:name, enabled:enabled.checked, inspection_only:inspection.checked};
       for (const key of numbers) {
         const input = form.elements[key];

@@ -48,7 +48,7 @@ const root = path.resolve(__dirname,'..');
             return result;
           }
           if (name!=='fleet_maintenance_status') return {data:[]};
-          assertFixture(args.p_vehicle_id===vehicle.id && args.p_component_key==='filtro sintético');
+          assertFixture(args.p_vehicle_id===vehicle.id && window.rules.some(r=>r.component_key===args.p_component_key));
           window.assessedKm=args.p_current_km;
           if (window.delayNextAssessment) {
             window.delayNextAssessment=false;
@@ -298,6 +298,25 @@ const root = path.resolve(__dirname,'..');
     await page.getByText('Sem avisos de manutenção.').waitFor();
     await page.evaluate(()=>window.releaseCalendar());
     assert.equal(await page.getByRole('button',{name:/Resultado anterior/}).count(),0);
+    await page.locator('[data-view="vehicles"]').first().click();
+    await page.locator('[data-edit-vehicle="car-test"]').click();
+    await page.getByRole('button',{name:'Manutenção preventiva'}).click();
+    const component=modal.getByLabel('Componente ou intervenção');
+    const tyres=await component.evaluate(input=>Array.from(input.list.options,o=>o.value).filter(name=>name.startsWith('Pneu ')));
+    assert.deepEqual(tyres,['Pneu dianteiro esquerdo','Pneu dianteiro direito','Pneu traseiro esquerdo','Pneu traseiro direito']);
+    await component.fill(tyres[0]);
+    assert.equal(await modal.getByLabel('Intervalo (km)',{exact:true}).inputValue(),'');
+    await modal.getByLabel('Apenas por inspeção').check();
+    await save.click();
+    await modal.getByRole('status').filter({hasText:'Versão 1'}).waitFor();
+    assert.equal(await component.inputValue(),tyres[0]);
+    const revisions=await page.evaluate(()=>window.rules.length);
+    await modal.getByLabel('Regra da viatura').selectOption('');
+    await component.fill(tyres[0].toUpperCase());
+    await save.click();
+    await modal.getByRole('status').filter({hasText:'Já existe uma regra'}).waitFor();
+    assert.equal(await component.inputValue(),tyres[0].toUpperCase());
+    assert.equal(await page.evaluate(()=>window.rules.length),revisions);
     assert.deepEqual(errors,[]);
     console.log('PASS mobile maintenance editor and dashboard, including expiry, midnight and page restoration');
   } finally {await browser.close();}

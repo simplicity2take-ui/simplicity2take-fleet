@@ -126,7 +126,26 @@
         <label>Regra da viatura<select name="rule"></select></label>
         <fieldset name="fields" class="form-grid" disabled>
           <legend>Intervalos de manutenção</legend>
-          <label>Componente ou intervenção<input name="component" required></label>
+          <label>Componente ou intervenção<input name="component" list="maintenanceComponents" required></label>
+          <datalist id="maintenanceComponents">
+            <option value="Óleo do motor"></option>
+            <option value="Filtro de óleo"></option>
+            <option value="Filtro de gasóleo"></option>
+            <option value="Filtro de ar"></option>
+            <option value="Filtro do habitáculo"></option>
+            <option value="Pneu dianteiro esquerdo"></option>
+            <option value="Pneu dianteiro direito"></option>
+            <option value="Pneu traseiro esquerdo"></option>
+            <option value="Pneu traseiro direito"></option>
+            <option value="Distribuição"></option>
+            <option value="Bomba de água"></option>
+            <option value="Correia auxiliar"></option>
+            <option value="Discos dianteiros"></option>
+            <option value="Discos traseiros"></option>
+            <option value="Pastilhas dianteiras"></option>
+            <option value="Pastilhas traseiras"></option>
+            <option value="Suspensão"></option>
+          </datalist>
           <label><input type="checkbox" name="inspection"> Apenas por inspeção</label>
           <label>Intervalo (km)<input name="interval_km" type="number" min="1" max="2147483647" step="1"></label>
           <label>Avisar com quantos km de antecedência<input name="warn_km" type="number" min="0" max="2147483647" step="1"></label>

@@ -115,6 +115,8 @@
     const summary = panel.querySelector('[data-assessment]');
     const message = panel.querySelector('[data-service-message]');
     const fields = serviceForm.querySelector('fieldset');
+    const verify = serviceForm.querySelector('[data-verify-service]');
+    let pendingService;
     const performedOn = serviceForm.elements.performed_on;
     function updateServiceDateLimit() {
       performedOn.max = localDay(Date.now());
@@ -183,25 +185,70 @@
       request++;
       summary.textContent = 'Consulta novamente o estado com esta leitura.';
     };
+    function clearPendingService() {
+      pendingService = null;
+      verify.hidden = true;
+    }
+    serviceForm.oninput = () => {
+      if (pendingService) {
+        clearPendingService();
+        message.textContent = '';
+      }
+    };
+    verify.onclick = async () => {
+      const row = selected;
+      const pending = pendingService;
+      if (!active(row) || !pending || fields.disabled) return;
+      fields.disabled = true;
+      message.textContent = 'A verificar a intervenção…';
+      try {
+        const query = client.from('fleet_maintenance_services').select('performed_on')
+          .eq('vehicle_id',vehicleId).eq('component_key',row.component_key).eq('performed_on',pending.performed_on);
+        const match = pending.odometer_km === null ? query.is('odometer_km',null) : query.eq('odometer_km',pending.odometer_km);
+        const {data,error} = await match.limit(1);
+        if (!active(row)) return;
+        if (error || !Array.isArray(data)) throw Error('read');
+        if (!data.length) {
+          message.textContent = 'A consulta ainda não mostra esta intervenção. Confere os dados antes de repetir o registo.';
+          return;
+        }
+        clearPendingService();
+        serviceForm.reset();
+        message.textContent = 'Intervenção confirmada no histórico.';
+        resetHistory(row);
+        refreshCalendarAlerts();
+        await assess();
+      } catch {
+        if (active(row)) message.textContent = 'Não foi possível verificar a intervenção. Volta a consultar.';
+      } finally {
+        if (active(row)) fields.disabled = false;
+      }
+    };
     serviceForm.onsubmit = async event => {
       event.preventDefault();
       const row = selected;
       if (!active(row) || fields.disabled || !serviceForm.reportValidity()) return;
+      clearPendingService();
+      const service = {
+        vehicle_id:vehicleId, component_key:row.component_key, rule_revision:row.revision,
+        performed_on:serviceForm.elements.performed_on.value,
+        odometer_km:kmValue(serviceForm.elements.service_km), recorded_by:adminId
+      };
       fields.disabled = true;
       message.textContent = 'A registar…';
       try {
-        const {error} = await recordMaintenance(client,'fleet_maintenance_services',{
-          vehicle_id:vehicleId, component_key:row.component_key, rule_revision:row.revision,
-          performed_on:serviceForm.elements.performed_on.value,
-          odometer_km:kmValue(serviceForm.elements.service_km), recorded_by:adminId
-        });
+        const {error} = await recordMaintenance(client,'fleet_maintenance_services',service);
         if (!active(row)) return;
         if (error && error.code !== '23505') throw error;
         message.textContent = error ? 'Esta intervenção já estava registada.' : 'Intervenção registada.';
         serviceForm.reset();
         await assess();
       } catch {
-        if (active(row)) message.textContent = 'Registo por confirmar. Consulta o estado e verifica a regra e a data antes de repetir.';
+        if (active(row)) {
+          pendingService = service;
+          verify.hidden = false;
+          message.textContent = 'Registo por confirmar. Verifica a intervenção guardada antes de repetir.';
+        }
       } finally {
         if (active(row)) {
           fields.disabled = false;
@@ -210,6 +257,7 @@
       }
     };
     return function show(row) {
+      clearPendingService();
       resetHistory(row);
       resetRuleHistory(row);
       // Give each selection its own identity, even when the same component is reopened.

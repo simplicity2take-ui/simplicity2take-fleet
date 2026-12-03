@@ -60,17 +60,21 @@ const root = path.resolve(__dirname,'..');
             km_remaining:args.p_current_km===3000?0:null,time_status:'not_applicable',days_remaining:null}]};
         },
         from(table) {
-          let after, car, componentKey, beforeRevision=Infinity, descending, pageLimit;
+          let after, car, componentKey, performedDate, odometer, beforeRevision=Infinity, descending, pageLimit;
           const query = {select(){return this;}, order(key,options){descending=key==='revision' && options?.ascending===false;return this;}, limit(n){pageLimit=n;return this;}, single(){return this;},
-            range(){return this;}, gt(key,value){if(key!=='component_key')throw Error('Wrong cursor');after=value;return this;}, in(){return this;}, eq(key,value){if(key==='vehicle_id') car=value; if(key==='component_key') componentKey=value;return this;},
+            range(){return this;}, gt(key,value){if(key!=='component_key')throw Error('Wrong cursor');after=value;return this;}, in(){return this;}, eq(key,value){if(key==='vehicle_id') car=value; if(key==='component_key') componentKey=value;if(key==='performed_on') performedDate=value;if(key==='odometer_km') odometer=value;return this;},
+            is(key,value){assertFixture(key==='odometer_km' && value===null);odometer=null;return this;},
             lt(key,n){assertFixture(key==='revision');beforeRevision=n;return this;},
             async insert(row){
               if (table==='fleet_maintenance_services') {
                 assertFixture(row.vehicle_id===vehicle.id && row.recorded_by===user.id &&
                   row.component_key==='filtro sintético' && row.rule_revision===window.rules.at(-1).revision);
+                window.serviceWrites=(window.serviceWrites || 0)+1;
+                if (window.serviceFailure==='before') throw Error('Offline');
                 if (window.services.some(s=>s.performed_on===row.performed_on && s.odometer_km===row.odometer_km)) return {error:{code:'23505'}};
                 if (window.delayService) await new Promise(resolve=>{window.finishService=resolve;});
                 window.services.push(row);
+                if (window.serviceFailure==='after') throw Error('Offline');
                 return {error:null};
               }
               if (table!=='fleet_vehicle_maintenance_rules' || row.vehicle_id!==vehicle.id || row.recorded_by!==user.id) throw Error('Wrong write');
@@ -87,6 +91,12 @@ const root = path.resolve(__dirname,'..');
                 const at = new Date().toISOString();
                 const row = {registration:vehicle.plate,vehicle_id:'gps-test',odometer_km:3000.25,event_ts:at};
                 return resolve({data:[{...row,raw:{status:{...row,odometer:3000.25}}}]});
+              }
+              if (table==='fleet_maintenance_services') {
+                assertFixture(car===vehicle.id && componentKey && performedDate && odometer!==undefined && pageLimit===1);
+                if (window.serviceReadOffline) return resolve({error:{message:'Offline'}});
+                return resolve({data:window.services.filter(s=>s.vehicle_id===car && s.component_key===componentKey &&
+                  s.performed_on===performedDate && s.odometer_km===odometer).slice(0,1)});
               }
               if (table==='fleet_vehicle_maintenance_rules') {
                 assertFixture(car===vehicle.id && componentKey && descending && pageLimit===11);
@@ -198,6 +208,44 @@ const root = path.resolve(__dirname,'..');
     assert.equal(await performedOn.evaluate(input=>input.validity.rangeOverflow),true);
     await performedOn.fill('');
     assert.equal(await page.evaluate(()=>window.services.length),1);
+    const serviceDate=modal.getByLabel('Data da intervenção');
+    const serviceKm=modal.getByLabel('Odómetro na intervenção');
+    const registerService=modal.getByRole('button',{name:'Registar intervenção concluída'});
+    const verifyService=modal.getByRole('button',{name:'Verificar intervenção guardada'});
+    const serviceMessage=modal.locator('[data-service-message]');
+    await serviceDate.fill('2024-02-28');
+    await serviceKm.fill('');
+    await page.evaluate(()=>{window.serviceFailure='before';});
+    await registerService.click();
+    await verifyService.waitFor({timeout:2000});
+    const failedWrites=await page.evaluate(()=>window.serviceWrites);
+    await page.evaluate(()=>{window.serviceReadOffline=true;});
+    await verifyService.click();
+    await serviceMessage.filter({hasText:'Não foi possível verificar'}).waitFor();
+    await page.evaluate(()=>{window.serviceReadOffline=false;});
+    await verifyService.click();
+    await serviceMessage.filter({hasText:'ainda não mostra'}).waitFor();
+    assert.equal(await serviceDate.inputValue(),'2024-02-28');
+    assert.equal(await serviceKm.inputValue(),'');
+    assert.equal(await page.evaluate(()=>window.serviceWrites),failedWrites);
+    await page.evaluate(()=>{window.serviceFailure='after';});
+    await registerService.click();
+    await verifyService.click();
+    await serviceMessage.filter({hasText:'Intervenção confirmada no histórico.'}).waitFor();
+    assert.equal(await serviceDate.inputValue(),'');
+    assert.equal(await verifyService.count(),0);
+    assert.equal(await page.evaluate(()=>window.serviceWrites),failedWrites+1);
+    assert.equal(await page.evaluate(()=>window.services.filter(s=>s.odometer_km===null).length),1);
+    await serviceDate.fill('2024-02-28');
+    await serviceKm.fill('0');
+    await page.evaluate(()=>{window.serviceFailure='before';});
+    await registerService.click();
+    await verifyService.click();
+    await serviceMessage.filter({hasText:'ainda não mostra'}).waitFor();
+    assert.equal(await serviceKm.inputValue(),'0');
+    await serviceKm.fill('');
+    assert.equal(await verifyService.count(),0);
+    await page.evaluate(()=>{window.serviceFailure=null;});
     await modal.getByLabel('Apenas por inspeção').check();
     await save.click();
     assert.deepEqual(await page.evaluate(()=>window.rules.map(r=>[r.revision,r.interval_km,r.warn_km,r.inspection_only])),[[1,2000,200,false],[2,null,null,true]]);

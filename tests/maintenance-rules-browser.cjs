@@ -60,9 +60,10 @@ const root = path.resolve(__dirname,'..');
             km_remaining:args.p_current_km===3000?0:null,time_status:'not_applicable',days_remaining:null}]};
         },
         from(table) {
-          let after, car;
-          const query = {select(){return this;}, order(){return this;}, limit(){return this;}, single(){return this;},
-            range(){return this;}, gt(key,value){if(key!=='component_key')throw Error('Wrong cursor');after=value;return this;}, in(){return this;}, eq(key,value){if(key==='vehicle_id') car=value;return this;},
+          let after, car, componentKey, beforeRevision=Infinity, descending, pageLimit;
+          const query = {select(){return this;}, order(key,options){descending=key==='revision' && options?.ascending===false;return this;}, limit(n){pageLimit=n;return this;}, single(){return this;},
+            range(){return this;}, gt(key,value){if(key!=='component_key')throw Error('Wrong cursor');after=value;return this;}, in(){return this;}, eq(key,value){if(key==='vehicle_id') car=value; if(key==='component_key') componentKey=value;return this;},
+            lt(key,n){assertFixture(key==='revision');beforeRevision=n;return this;},
             async insert(row){
               if (table==='fleet_maintenance_services') {
                 assertFixture(row.vehicle_id===vehicle.id && row.recorded_by===user.id &&
@@ -77,7 +78,7 @@ const root = path.resolve(__dirname,'..');
               const previous=window.rules.filter(r=>r.component_key===key).at(-1);
               if (row.revision!==(previous?.revision ?? 0)+1) return {error:{code:'40001'}};
               if (window.ruleFailure==='before') throw Error('Offline');
-              window.rules.push({...row,component_key:key});
+              window.rules.push({...row,component_key:key,recorded_at:new Date().toISOString()});
               if (window.ruleFailure==='after') throw Error('Offline');
               return {error:null};
             },
@@ -86,6 +87,12 @@ const root = path.resolve(__dirname,'..');
                 const at = new Date().toISOString();
                 const row = {registration:vehicle.plate,vehicle_id:'gps-test',odometer_km:3000.25,event_ts:at};
                 return resolve({data:[{...row,raw:{status:{...row,odometer:3000.25}}}]});
+              }
+              if (table==='fleet_vehicle_maintenance_rules') {
+                assertFixture(car===vehicle.id && componentKey && descending && pageLimit===11);
+                if (window.versionsOffline) return resolve({error:{message:'Offline'}});
+                return resolve({data:window.rules.filter(r=>r.vehicle_id===car && r.component_key===componentKey &&
+                  r.revision<beforeRevision).sort((a,b)=>b.revision-a.revision).slice(0,pageLimit)});
               }
               if(table==='fleet_current_maintenance_rules'){
                 if (car!==vehicle.id) throw Error('Wrong vehicle');
@@ -204,6 +211,10 @@ const root = path.resolve(__dirname,'..');
     await modal.getByLabel('Regra ativa').uncheck();
     await save.click();
     assert.equal(await page.evaluate(()=>window.rules.at(-1).enabled),false);
+    const versions=modal.locator('[data-rule-history]');
+    await versions.getByRole('button',{name:'Consultar versões'}).click();
+    assert.match(await versions.locator('li').first().textContent(),/Versão 4 · Inativa · Apenas por inspeção.*admin-test/);
+    assert.match(await versions.locator('li').last().textContent(),/Versão 1 · Ativa · 2000 km .*200 km de antecedência/);
     const history=modal.locator('[data-service-history]');
     await history.getByRole('button',{name:'Consultar histórico'}).click();
     assert.equal(await history.locator('li').count(),10);
@@ -348,6 +359,27 @@ const root = path.resolve(__dirname,'..');
     await save.click();
     await modal.getByRole('status').filter({hasText:'Versão 2'}).waitFor();
     assert.equal(await page.evaluate(()=>window.rules.at(-1).interval_km),2345);
+    await page.evaluate(()=>{
+      const latest=window.rules.at(-1);
+      for (let revision=3;revision<=13;revision++) window.rules.push({...latest,revision,interval_days:30,warn_days:0});
+    });
+    await reload.click();
+    await versions.getByRole('button',{name:'Consultar versões'}).click();
+    assert.equal(await versions.locator('li').count(),10);
+    assert.match(await versions.locator('li').first().textContent(),/Versão 13 .*30 dias .*0 dias de antecedência/);
+    const olderVersions=versions.getByRole('button',{name:'Ver versões anteriores'});
+    await page.evaluate(()=>{window.versionsOffline=true;});
+    await olderVersions.click();
+    await versions.getByText('Não foi possível consultar o histórico. Tenta novamente.').waitFor();
+    assert.equal(await versions.locator('li').count(),10);
+    await page.evaluate(()=>{window.versionsOffline=false;});
+    await olderVersions.click();
+    const versionNumbers=await versions.locator('li').allTextContents();
+    assert.deepEqual(versionNumbers.map(line=>Number(line.match(/Versão (\d+)/)[1])),Array.from({length:13},(_,i)=>13-i));
+    assert.equal(await olderVersions.isVisible(),false);
+    await modal.getByLabel('Regra da viatura').selectOption('');
+    assert.equal(await versions.isVisible(),false);
+    assert.equal(await versions.locator('li').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS mobile maintenance editor and dashboard, including expiry, midnight and page restoration');
   } finally {await browser.close();}

@@ -6,6 +6,12 @@ Indica um intervalo em quilómetros, em dias ou em ambos. Cada intervalo admite 
 
 Alterar ou desativar uma regra acrescenta uma versão com autor e hora do servidor. Uma gravação feita sobre uma versão antiga pede nova consulta. Depois de uma resposta perdida, **Consultar regras guardadas** permite verificar a versão que chegou à base. Se a consulta ainda mostrar a versão anterior, ou se a nova regra ainda não aparecer, o formulário conserva o rascunho para conferência. Se já existir uma nova versão, a ficha apresenta os valores guardados. Só **Guardar regra** volta a enviar uma alteração.
 
+## Consultar as versões de uma regra
+
+Seleciona o componente em **Regra da viatura** e escolhe **Consultar versões**. A lista inclui as regras desativadas e mostra, por versão, o estado, os intervalos, a antecedência dos avisos ou a indicação de inspeção. Cada entrada identifica o administrador que fez a alteração e a hora em Lisboa.
+
+A consulta começa pelas dez versões mais recentes. **Ver versões anteriores** acrescenta as seguintes. Se a ligação falhar ao carregar a página seguinte, podes repetir a consulta mantendo as versões já apresentadas.
+
 ## Avaliação dos limites
 
 A função de leitura `fleet_assess_maintenance` recebe a viatura, o componente, o odómetro da última intervenção, o odómetro de referência, a data da intervenção e a data de avaliação. A função utiliza a versão mais recente da regra. Quilómetros e dias têm resultados separados.

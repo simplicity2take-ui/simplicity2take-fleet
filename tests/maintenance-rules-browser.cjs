@@ -20,6 +20,16 @@ const root = path.resolve(__dirname,'..');
       window.supabase = {createClient:() => ({
         auth:{getSession:async()=>({data:{session:{user}}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
         rpc:async(name,args)=>{
+          if (name==='fleet_maintenance_service_history') {
+            assertFixture(args.p_vehicle_id===vehicle.id && args.p_component_key==='filtro sintético');
+            if (window.historyUnavailable) return {error:{message:'Offline'}};
+            const rows = [...Array(10)].map((_,i)=>({performed_on:'2024-02-28',odometer_km:9-i}));
+            rows.push({performed_on:'2024-02-28',odometer_km:null});
+            const start = args.p_before_date ? rows.findIndex(row=>
+              row.performed_on===args.p_before_date && row.odometer_km===args.p_before_km)+1 : 0;
+            return {data:rows.slice(start,start+11).map(row=>({...row,recorded_at:'2024-02-29T10:00:00Z',
+              recorded_by:user.id,rule_revision:1}))};
+          }
           if (name==='fleet_maintenance_calendar_alerts') {
             if (window.calendarUnavailable) return {error:{message:'Offline'}};
             const latest=window.rules.at(-1);
@@ -121,6 +131,20 @@ const root = path.resolve(__dirname,'..');
     await modal.getByLabel('Regra ativa').uncheck();
     await save.click();
     assert.equal(await page.evaluate(()=>window.rules.at(-1).enabled),false);
+    const history=modal.locator('[data-service-history]');
+    await history.getByRole('button',{name:'Consultar histórico'}).click();
+    assert.equal(await history.locator('li').count(),10);
+    assert.match(await history.locator('li').last().textContent(),/0 km · Regra v1/);
+    await page.evaluate(()=>{window.historyUnavailable=true;});
+    const older=history.getByRole('button',{name:'Ver intervenções anteriores'});
+    await older.click();
+    await history.getByText('Não foi possível consultar o histórico. Tenta novamente.').waitFor();
+    assert.equal(await history.locator('li').count(),10);
+    await page.evaluate(()=>{window.historyUnavailable=false;});
+    await older.click();
+    assert.equal(await history.locator('li').count(),11);
+    assert.match(await history.locator('li').last().textContent(),/km por confirmar.*admin-test/);
+    assert.equal(await older.isVisible(),false);
     await modal.getByRole('button',{name:'Fechar',exact:true}).click();
     await page.locator('#closeModal').click();
     await page.evaluate(()=>window.rules.push({...window.rules.at(-1),revision:5,enabled:true,

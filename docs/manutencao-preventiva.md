@@ -33,6 +33,12 @@ A ficha calcula o prazo desde a data da intervenção mais recente até ao dia d
 
 O portal do mecânico, a ligação às fontes de quilometragem dos PRs #108 e #109 e os avisos automáticos por quilometragem continuam na issue #99.
 
+## Histórico por componente
+
+Seleciona uma regra ativa ou inativa e escolhe **Consultar histórico**. Cada linha mostra a data da intervenção, a leitura do odómetro quando existe, a versão da regra, a data e hora do registo em Portugal continental e o identificador do administrador que o registou. O acesso segue as permissões de leitura das intervenções da viatura.
+
+A consulta começa pelas dez intervenções mais recentes. **Ver intervenções anteriores** acrescenta a página seguinte. Dentro do mesmo dia, as leituras aparecem por quilometragem decrescente com os valores desconhecidos no fim. Essa ordem permite consultar registos divergentes e não determina a sequência real dos trabalhos no dia.
+
 ## Prazos de manutenção no dashboard
 
 O dashboard administrativo consulta os prazos por data ao abrir a vista. Quando uma gravação de regra ou intervenção termina com o painel aberto, volta a consultar a base, mesmo que a ficha já tenha sido fechada. Mostra o total de avisos e até dez componentes por ordem de prioridade: prazo vencido, no limite, próximo e data da intervenção por confirmar. Entre prazos vencidos aparece primeiro o mais atrasado. Selecionar um aviso abre a versão atual da regra, mesmo que a grafia do nome tenha mudado entre a consulta e o clique. Se a regra deixar de estar disponível para o administrador, a ficha suspende a edição e permite repetir a consulta.

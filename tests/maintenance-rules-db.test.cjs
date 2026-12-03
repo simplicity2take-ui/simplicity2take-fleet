@@ -87,11 +87,22 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     assert.deepEqual([assessment.service_km,assessment.km_status,Number(assessment.days_remaining)],[null,'unknown',2]);
     await assert.rejects(db.exec('update fleet_maintenance_services set odometer_km=0'));
     await assert.rejects(db.exec('delete from fleet_maintenance_services'));
+    const history = async (car, before=null) => (await db.query(
+      "select * from fleet_maintenance_service_history($1,' Filtro ',$2,$3)",
+      [id(car),before?.performed_on ?? null,before?.odometer_km ?? null])).rows;
+    for (let km=0; km<11; km++) await service(1,km);
     await rule(7,'Filtro',2,2000,3,200,1,false,false);
+    const first = await history(7);
+    assert.deepEqual(first.map(row=>row.odometer_km),[10,9,8,7,6,5,4,3,2,1,0]);
+    const second = await history(7,first[9]);
+    assert.deepEqual(second.map(row=>row.odometer_km),[0,null,1010,1000,900]);
+    assert.deepEqual((await history(7,second[1])).map(row=>row.odometer_km),[1010,1000,900]);
+    assert.ok(second.every(row=>row.recorded_by===id(1) && row.rule_revision===1));
+    assert.deepEqual((await history(8)).map(row=>row.odometer_km),[100]);
     await assert.rejects(service(0,2000,1));
     await assert.rejects(service(0,2000,2));
     assert.equal(await status(7,2000),undefined);
-    assert.equal((await db.query('select 1 from fleet_maintenance_services where vehicle_id=$1',[id(7)])).rows.length,5);
+    assert.equal((await db.query('select 1 from fleet_maintenance_services where vehicle_id=$1',[id(7)])).rows.length,16);
     assert.deepEqual(await assess(7,'Filtro',2101,'2024-03-03'),[]);
     const current = await db.query("select revision,enabled from fleet_current_maintenance_rules where vehicle_id=$1 and component_key='filtro'",[id(7)]);
     assert.deepEqual(current.rows,[{revision:2,enabled:false}]);
@@ -105,6 +116,7 @@ test('maintenance rules use the visible vehicle, component and latest revision f
       assert.deepEqual((await db.query('select * from fleet_current_maintenance_rules')).rows,[]);
       assert.deepEqual(await assess(8,'Filtro',1100,null),[]);
       assert.deepEqual((await db.query('select * from fleet_maintenance_services')).rows,[]);
+      assert.deepEqual(await history(7),[]);
       assert.equal(await status(8),undefined);
       assert.deepEqual(await alerts(),{total:0,items:[]});
       await assert.rejects(service(0,2000,1,8,n));
@@ -114,5 +126,6 @@ test('maintenance rules use the visible vehicle, component and latest revision f
     await assert.rejects(assess(8,'Filtro',1100,null));
     await assert.rejects(status(8));
     await assert.rejects(alerts());
+    await assert.rejects(history(7));
   } finally {await db.close();}
 });

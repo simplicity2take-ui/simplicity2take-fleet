@@ -151,4 +151,19 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
 $$;
 revoke all on function public.fleet_maintenance_calendar_alerts() from public, anon;
 grant execute on function public.fleet_maintenance_calendar_alerts() to authenticated;
+
+-- Ten visible entries plus one row indicating that an older page exists.
+create function public.fleet_maintenance_service_history(
+  p_vehicle_id uuid, p_component_key text, p_before_date date default null, p_before_km integer default null
+) returns table (performed_on date, odometer_km integer, recorded_at timestamptz, recorded_by uuid, rule_revision integer)
+language sql stable security invoker set search_path = '' as $$
+  select s.performed_on,s.odometer_km,s.recorded_at,s.recorded_by,s.rule_revision
+    from public.fleet_maintenance_services s
+   where s.vehicle_id=p_vehicle_id and s.component_key=lower(btrim(p_component_key))
+     and (p_before_date is null or (s.performed_on,coalesce(s.odometer_km,-1))
+                                 < (p_before_date,coalesce(p_before_km,-1)))
+   order by s.performed_on desc,coalesce(s.odometer_km,-1) desc limit 11
+$$;
+revoke all on function public.fleet_maintenance_service_history(uuid,text,date,integer) from public, anon;
+grant execute on function public.fleet_maintenance_service_history(uuid,text,date,integer) to authenticated;
 commit;

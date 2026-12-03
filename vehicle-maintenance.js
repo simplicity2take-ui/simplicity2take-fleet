@@ -15,6 +15,68 @@
     }
   }
 
+  function bindServiceHistory(dialog, client, vehicleId, current) {
+    const panel = dialog.querySelector('[data-service-history]');
+    const refresh = panel.querySelector('[data-read-history]');
+    const older = panel.querySelector('[data-older]');
+    const status = panel.querySelector('[data-history-status]');
+    const list = panel.querySelector('ol');
+    const formatTime = new Intl.DateTimeFormat('pt-PT',{
+      dateStyle:'short',timeStyle:'short',timeZone:'Europe/Lisbon'
+    });
+    let componentKey, cursor, generation = 0;
+
+    async function read(before) {
+      if (!current() || !componentKey) return;
+      const ticket = ++generation;
+      refresh.disabled = older.disabled = true;
+      if (!before) {
+        cursor = null;
+        list.replaceChildren();
+        older.hidden = true;
+      }
+      status.textContent = 'A consultar intervenções…';
+      try {
+        const {data,error} = await client.rpc('fleet_maintenance_service_history',{
+          p_vehicle_id:vehicleId,p_component_key:componentKey,
+          p_before_date:before?.performed_on ?? null,p_before_km:before?.odometer_km ?? null
+        });
+        if (ticket !== generation || !current()) return;
+        if (error || !Array.isArray(data)) throw Error('read');
+        const page = data.slice(0,10);
+        const entries = page.map(row => {
+          const entry = document.createElement('li');
+          const day = row.performed_on.split('-').reverse().join('/');
+          const km = row.odometer_km == null ? 'km por confirmar' : row.odometer_km + ' km';
+          const recorded = formatTime.format(new Date(row.recorded_at));
+          entry.textContent = day + ' · ' + km + ' · Regra v' + row.rule_revision +
+            ' · Registado em ' + recorded + ' por ' + row.recorded_by;
+          return entry;
+        });
+        list.append(...entries);
+        cursor = page.at(-1);
+        older.hidden = data.length <= 10;
+        status.textContent = list.children.length ? 'Intervenções apresentadas: ' + list.children.length + '.' : 'Sem intervenções registadas.';
+      } catch {
+        if (ticket === generation && current()) status.textContent = 'Não foi possível consultar o histórico. Tenta novamente.';
+      } finally {
+        if (ticket === generation && current()) refresh.disabled = older.disabled = false;
+      }
+    }
+    refresh.onclick = () => read(null);
+    older.onclick = () => read(cursor);
+    return function reset(row) {
+      generation++;
+      componentKey = row?.component_key;
+      cursor = null;
+      panel.hidden = !componentKey;
+      older.hidden = true;
+      refresh.disabled = older.disabled = false;
+      list.replaceChildren();
+      status.textContent = '';
+    };
+  }
+
   function bindServicePanel(dialog, client, vehicleId, adminId, current) {
     const panel = dialog.querySelector('[data-services]');
     const serviceForm = panel.querySelector('[data-service-form]');
@@ -22,6 +84,7 @@
     const summary = panel.querySelector('[data-assessment]');
     const message = panel.querySelector('[data-service-message]');
     const fields = serviceForm.querySelector('fieldset');
+    const resetHistory = bindServiceHistory(dialog,client,vehicleId,current);
     let selected, request = 0;
     const active = row => row && current() && selected === row;
     const kmValue = input => input.value === '' ? null : input.valueAsNumber;
@@ -81,10 +144,14 @@
       } catch {
         if (active(row)) message.textContent = 'Registo por confirmar. Consulta o estado e verifica a regra e a data antes de repetir.';
       } finally {
-        if (active(row)) fields.disabled = false;
+        if (active(row)) {
+          fields.disabled = false;
+          resetHistory(row);
+        }
       }
     };
     return function show(row) {
+      resetHistory(row);
       // Give each selection its own identity, even when the same component is reopened.
       selected = row?.enabled ? {...row} : null;
       request++;

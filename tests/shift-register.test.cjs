@@ -47,3 +47,30 @@ for (const [value,expected] of [['',null],['0',0],['-1',null],['12 km',null],['9
   assert.equal(event.declared_odometer_km,expected);
   assert.equal(event.vehicle_id,'v');
 }
+
+require('node:test').test('formatted form odometers retain vehicle identity and CarTrack precedence', () => {
+  const {sessions,mileage} = require('../shift-mileage.js');
+  const entry=['2026/11/10 08:00:00','ENTRADA TURNO','ALVARO TESTE','AA00AA'];
+  const exit=source[0].slice(0,4);
+  const numberFormat=new Intl.NumberFormat('pt-PT');
+  const plain=parseRows([[...entry,123000],[...exit,123450]],drivers,vehicles);
+  for (const [first,last] of [
+    [numberFormat.format(123000),numberFormat.format(123450)],
+    ['123 000','123 450'],['123\u202f000','123\u202f450']
+  ]) {
+    const events=parseRows([[...entry,first],[...exit,last]],drivers,vehicles);
+    assert.deepEqual(events,plain);
+    const [session]=sessions(events);
+    const trip={registration:'AA00AA',start:events[0].registered_at,end:events[1].registered_at,
+      startOdometerKm:123000,endOdometerKm:123421};
+    assert.equal(mileage(session,[],false,[]).distance,450);
+    assert.equal(mileage(session,[],false,['AA00AA']).distance,null);
+    assert.equal(mileage(session,[trip],false,['AA00AA']).distance,421);
+  }
+  for (const invalid of ['12 34','1234 567','12  345','12\t345','12.345','12,345','9 007 199 254 740 992']) {
+    const [event]=parseRows([[...entry,invalid]],drivers,vehicles);
+    assert.equal(event.declared_odometer_km,null);
+    assert.equal(event.driver_id,'a');
+    assert.equal(event.vehicle_id,'v');
+  }
+});

@@ -34,6 +34,15 @@ function resolveIdentity(candidates, kind, flags) {
   return null;
 }
 
+function declaredOdometer(value) {
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value !== 'string') return null;
+  const text = value.trim().replace(/[\u00a0\u202f]/g, ' ');
+  if (!/^(?:\d+|\d{1,3}(?: \d{3})+)$/.test(text)) return null;
+  const km = Number(text.replace(/ /g, ''));
+  return Number.isSafeInteger(km) ? km : null;
+}
+
 function parseRows(rows, drivers, vehicles, firstRow=2, source) {
   if (!source?.fileId || !source?.sheetId || !source?.url || !source?.timezone) throw new Error("Source metadata is required");
   const byName = indexIdentities(drivers, driver => normalizeName(driver.full_name));
@@ -41,9 +50,6 @@ function parseRows(rows, drivers, vehicles, firstRow=2, source) {
   return rows.map((row,index) => {
     const flags=[];
     const [timestamp='',kind='',name='',plate=''] = row.map(value=>String(value ?? ''));
-    const declared = String(row[4] ?? '').trim();
-    const km = /^\d+$/.test(declared) ? Number(declared) : null;
-    const declaredKm = Number.isSafeInteger(km) ? km : null;
     const fingerprint = row.slice(0,4).map(value=>String(value ?? ''));
     const event = normalizeName(kind);
     const eventKind = event==='entradaturno' ? 'entry' : event==='saidaturno' ? 'exit' : null;
@@ -56,7 +62,7 @@ function parseRows(rows, drivers, vehicles, firstRow=2, source) {
       source_hash:createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex'),
       source_timestamp:timestamp,registered_at:registeredTime(timestamp,flags,source.timezone),event_kind:eventKind,
       driver_name:name,vehicle_plate:plate,driver_id:driverId,vehicle_id:vehicleId,
-      declared_odometer_km:declaredKm, review_flags:flags
+      declared_odometer_km:declaredOdometer(row[4]), review_flags:flags
     };
   });
 }

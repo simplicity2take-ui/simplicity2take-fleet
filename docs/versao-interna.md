@@ -57,7 +57,7 @@ npm test --prefix tools/driver-lifecycle-tests
 node tests/bolt-trip-history-db.mjs
 ```
 
-A bateria Node passou 303 testes sem omissões. O ensaio integrado instala as políticas de acesso e os módulos do núcleo na mesma base de dados fictícia. Após um turno por QR, grava aquisição, venda, manutenção e odómetro, recupera a base e verifica os mesmos registos como administrador, motorista associado e outro motorista. O restauro inclui os metadados documentais. Os ficheiros binários e o serviço de autenticação ficam para homologação. Os três comandos adicionais passaram os ensaios de turnos, sincronização de perfis e histórico Bolt. Os ensaios Chromium passaram para mudança de conta, visualização documental, QR e turnos, odómetro, conferência, transações e manutenção. O ensaio `tests/internal-preview-browser.cjs` abre os três ficheiros gerados, executa uma operação em cada um e verifica a ausência de pedidos HTTP.
+A bateria Node passou 305 testes sem omissões. O ensaio integrado instala as políticas de acesso e os módulos do núcleo na mesma base de dados fictícia. Após um turno por QR, grava aquisição, venda, manutenção e odómetro, recupera a base e verifica os mesmos registos como administrador, motorista associado e outro motorista. O restauro inclui os metadados documentais. Os ficheiros binários e o serviço de autenticação ficam para homologação. Os três comandos adicionais passaram os ensaios de turnos, sincronização de perfis e histórico Bolt. Os ensaios Chromium passaram para mudança de conta, visualização documental, QR e turnos, odómetro, conferência, transações e manutenção. O ensaio `tests/internal-preview-browser.cjs` abre os três ficheiros gerados, executa uma operação em cada um e verifica a ausência de pedidos HTTP.
 
 Os ensaios de navegador usam Playwright e Chromium. A pré-visualização de PDF utiliza PDF.js 3.11.174. O ensaio de turnos utiliza um servidor de ficheiros local em 127.0.0.1:8127. Para incluir Cartrack no ensaio da manutenção, usar `FLEET_TEST_CARTRACK_MAINTENANCE=1`. As verificações Deno da Bolt e da Uber têm workflows próprios no PR.
 
@@ -69,6 +69,8 @@ Os ensaios de navegador usam Playwright e Chromium. A pré-visualização de PDF
 4. Depois da preparação da V1, continuar oficina e sinistros (#99–#101), operações e reconciliação (#102), documentos e administração (#103–#104), rentabilidade, fiscalidade e legislação (#105–#107). Os requisitos #110–#114 ficam registados no plano diretor. A abertura a outras empresas fica adiada e o Fleet continua independente de EV PARTS.
 
 
-### Resumo semanal Bolt em revisão
+### Resumo semanal Bolt
 
-O ensaio isolado reproduziu seis viagens contabilizadas onde apenas duas eram válidas para a semana. A correção proposta aceita estados explícitos de conclusão, usa a hora do serviço e identifica o limite partilhado de 5 000 registos. O ficheiro [atividade-bolt-semanal.patch](review-proposals/atividade-bolt-semanal.patch) contém apenas as alterações pertinentes e os testes dos dois portais. A aplicação da proposta foi validada sobre o código de base do PR. A alteração dos ficheiros de execução do portal continua pendente. Os cenários semanais e o gerador offline já fazem parte deste ramo.
+Os dois portais contam apenas viagens Bolt com estado de conclusão explícito e uma hora do serviço. Para escolher a semana de Lisboa usam o fim, a chegada, a recolha ou a aceitação, por esta ordem. No ensaio de regressão, a versão anterior contou seis viagens onde os registos confirmavam duas. O aviso de histórico parcial aparece quando existem mais de 5 000 registos das duas plataformas e desaparece ao terminar a sessão.
+
+As listas de pessoas, viaturas, documentos e candidaturas começam vazias e são preenchidas com os dados permitidos pela sessão. O ensaio offline fornece as suas próprias fichas fictícias.

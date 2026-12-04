@@ -34,6 +34,14 @@ function setup(file,page){
   return {c,queries,inputs,click,screen,signIn:id=>authChanged('SIGNED_IN',{user:{id}}),signOut:()=>authChanged('SIGNED_OUT'),render:()=>vm.runInContext('tripConferencePortal.render()',c)};
 }
 for(const file of ['app.js','teste/app.js']){
+  test(file+': the Bolt summary discloses a truncated shared history and clears the notice on logout',()=>{
+    const s=setup(file);
+    s.c.state.tripHistoryTruncated=true;
+    s.c.renderActivity();
+    assert.match(s.c.selectors.content.innerHTML,/Histórico parcial\. O resumo usa os 5 000/);
+    s.signOut();
+    assert.equal(s.c.state.tripHistoryTruncated,false);
+  });
   test(file+': switching accounts discards the old portal before restoring the new account',()=>{
     const s=setup(file);
     s.c.state.documents=[{id:'sample-doc'}];

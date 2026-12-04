@@ -13,69 +13,10 @@ const state = {
   requestedVehicleId: null,
   requestedDriverId: null,
   documentContext: "company",
-  users: [
-    { id: "admin", role: "admin", name: "Administrador Simplicity2Take", email: "admin@simplicity2take.pt", phone: "210000000" },
-    { id: "u-joao", role: "driver", name: "João Silva", email: "joao@simplicity2take.pt", phone: "912345678", driverId: "d-joao" },
-    { id: "u-pedro", role: "driver", name: "Pedro Costa", email: "pedro@simplicity2take.pt", phone: "934210987", driverId: "d-pedro" },
-    { id: "u-carlos", role: "driver", name: "Carlos Santos", email: "carlos@simplicity2take.pt", phone: "966870120", driverId: "d-carlos" }
-  ],
-  drivers: [
-    { id: "d-joao", name: "João Silva", email: "joao@simplicity2take.pt", phone: "912345678", status: "Ativo" },
-    { id: "d-pedro", name: "Pedro Costa", email: "pedro@simplicity2take.pt", phone: "934210987", status: "Ativo" },
-    { id: "d-carlos", name: "Carlos Santos", email: "carlos@simplicity2take.pt", phone: "966870120", status: "Inativo" }
-  ],
-  vehicles: [
-    { id: "v-aa", plate: "AA-11-BB", brand: "Mercedes-Benz", model: "E 300", year: "2023", vin: "W1K2130421A882001", status: "Ativo", driverIds: ["d-joao"] },
-    { id: "v-cc", plate: "CC-22-DD", brand: "Tesla", model: "Model 3", year: "2024", vin: "5YJ3E1EA7PF442109", status: "Ativo", driverIds: ["d-pedro"] },
-    { id: "v-ee", plate: "EE-33-FF", brand: "BMW", model: "520d", year: "2022", vin: "WBA5A710X0F771205", status: "Manutenção", driverIds: ["d-joao", "d-pedro"] }
-  ],
-  documents: [
-    {
-      id: "doc-green",
-      name: "Carta Verde AA-11-BB",
-      type: "Carta Verde",
-      number: "CV-123456789",
-      policyNumber: "AP-778899",
-      issueDate: "2026-01-01",
-      expiryDate: "2026-12-31",
-      observations: "Documento válido para o veículo AA-11-BB.",
-      fileName: "carta-verde-aa-11-bb.pdf",
-      fileType: "application/pdf",
-      vehicleId: "v-aa",
-      driverId: "d-joao",
-      viewerDriverIds: ["d-joao"]
-    },
-    {
-      id: "doc-contract",
-      name: "Contrato João Silva",
-      type: "Contrato",
-      number: "CPS-2026-001",
-      policyNumber: "",
-      issueDate: "2026-01-10",
-      expiryDate: "2027-01-10",
-      observations: "Contrato de prestação de serviços.",
-      fileName: "contrato-joao-silva.pdf",
-      fileType: "application/pdf",
-      vehicleId: "",
-      driverId: "d-joao",
-      viewerDriverIds: ["d-joao"]
-    },
-    {
-      id: "doc-ipo",
-      name: "IPO CC-22-DD",
-      type: "IPO",
-      number: "IPO-445566",
-      policyNumber: "",
-      issueDate: "2025-07-20",
-      expiryDate: "2026-07-20",
-      observations: "Inspeção a expirar em breve.",
-      fileName: "ipo-cc-22-dd.jpg",
-      fileType: "image/jpeg",
-      vehicleId: "v-cc",
-      driverId: "d-pedro",
-      viewerDriverIds: ["d-pedro"]
-    }
-  ],
+  users: [],
+  drivers: [],
+  vehicles: [],
+  documents: [],
   recruitmentConfig: {
     requirements: [
       "Carta de condução válida",
@@ -94,33 +35,13 @@ const state = {
       { q: "Quais os documentos necessários?", a: "Carta de condução, certificado TVDE se existir, identificação e outros documentos pedidos pelo Administrador." }
     ]
   },
-  applications: [
-    {
-      id: "app-demo",
-      candidate: {
-        name: "Mariana Lopes",
-        phone: "919222333",
-        email: "mariana@email.pt",
-        tvdeCertificate: "Sim",
-        drivingLicense: "Sim",
-        tvdeExperience: "1 ano",
-        availability: "Imediata",
-        schedulePreference: "Part-time fim de semana"
-      },
-      documents: ["carta-conducao-mariana.pdf", "certificado-tvde-mariana.pdf"],
-      status: "Em análise",
-      summary: "Mariana Lopes tem certificado TVDE, carta de condução e disponibilidade imediata para part-time ao fim de semana.",
-      conversation: [
-        { role: "assistant", text: "Bem-vinda. Vou recolher os dados da sua candidatura." },
-        { role: "candidate", text: "Tenho certificado TVDE e procuro part-time." }
-      ]
-    }
-  ],
+  applications: [],
   recruiterSession: null,
   activityEvents: [],
   activityPeriodDays: 7,
   activityWeek: "current",
   tripRecords: [],
+  tripHistoryTruncated: false,
   uberTripCount: 0,
   cartrackVehicles: [],
   cartrackSnapshots: []
@@ -216,8 +137,8 @@ function valueOf(row, ...keys) {
 
 async function loadPlatformTripRecords(maxRows = 5000) {
   const rows = [];
-  while (rows.length < maxRows) {
-    const end = Math.min(rows.length + 500, maxRows) - 1;
+  while (rows.length <= maxRows) {
+    const end = Math.min(rows.length + 500, maxRows + 1) - 1;
     const result = await supabaseClient.from("platform_trip_records").select("*")
       .in("platform", ["bolt", "uber"])
       .order("observed_at", { ascending: false }).order("id", { ascending: false })
@@ -226,7 +147,7 @@ async function loadPlatformTripRecords(maxRows = 5000) {
     if (!result.data?.length) break;
     rows.push(...result.data);
   }
-  return { data: rows, error: null };
+  return { data: rows.slice(0, maxRows), hasMore: rows.length > maxRows, error: null };
 }
 
 async function loadBackendData() {
@@ -340,6 +261,7 @@ async function loadBackendData() {
   state.vehicleOdometerHistory = state.profile?.role === "admin"
     ? indexVehicleOdometerHistory(cartrackSnapshotsResult.data || [])
     : new Map();
+  state.tripHistoryTruncated = tripsResult.hasMore === true;
   state.tripRecords = (tripsResult.data || []).map(row => ({
     id: row.id, platform: row.platform || "bolt", sourceTripId: row.source_trip_id, driverId: row.driver_id, vehicleId: row.vehicle_id,
     driverUuid: row.platform_driver_uuid, vehicleUuid: row.platform_vehicle_uuid, plate: row.vehicle_plate,
@@ -825,6 +747,7 @@ function clearPortalSession() {
   state.applications = [];
   state.activityEvents = [];
   state.tripRecords = [];
+  state.tripHistoryTruncated = false;
   state.uberTripCount = 0;
   state.cartrackVehicles = [];
   state.cartrackSnapshots = [];
@@ -1420,9 +1343,12 @@ function boltActivitySummary(days = 7, now = Date.now(), week = null) {
   const timestamp = value => new Date(value).getTime();
   const allEvents = state.activityEvents.filter(e => e.observedAt && timestamp(e.observedAt) <= now).sort((a,b)=>timestamp(a.observedAt)-timestamp(b.observedAt));
   const events = allEvents.filter(e => timestamp(e.observedAt)>=range.start && timestamp(e.observedAt)<range.end);
-  const trips = state.tripRecords.filter(t => {
-    const time = timestamp(t.finishedAt || t.acceptedAt || t.observedAt);
-    return (t.platform || "bolt") === "bolt" && time >= range.start && time < range.end;
+  const completedStates = new Set(["completed", "complete", "finished", "success", "successful", "done", "dropped_off"]);
+  const serviceDate = trip => trip.finishedAt || trip.dropoffAt || trip.pickupAt || trip.acceptedAt;
+  const trips = state.tripRecords.filter(trip => {
+    const time = Date.parse(serviceDate(trip));
+    return trip.platform === "bolt" && completedStates.has(String(trip.status ?? "").trim().toLowerCase())
+      && time >= range.start && time < range.end;
   });
   const latestByVehicle = new Map();
   for (const event of allEvents) if(event.vehicleId) latestByVehicle.set(event.vehicleId,event);
@@ -1454,9 +1380,7 @@ function boltActivitySummary(days = 7, now = Date.now(), week = null) {
     }
   }
   for(const trip of trips) {
-    const status=String(trip.status||"").toLowerCase();
-    if(status && !/(complete|finished|success|done|completed|drop)/.test(status)) continue;
-    const bucket=bucketFor(localDay(trip.finishedAt || trip.acceptedAt || trip.observedAt));
+    const bucket=bucketFor(localDay(serviceDate(trip)));
     bucket.trips++;
     const distance=Number(trip.distance);
     if(trip.distance != null && trip.distance !== "" && Number.isFinite(distance) && distance >= 0) { bucket.distance+=distance; bucket.distanceCount++; }
@@ -1876,16 +1800,10 @@ function renderActivity() {
   const periodLabel = week === "current" ? "Semana atual · segunda a domingo" : week === "previous" ? "Semana anterior · segunda a domingo" : periodDays === 1 ? "Últimas 24 horas" : `Últimos ${periodDays} dias`;
   const summary = boltActivitySummary(periodDays, Date.now(), week);
   const cartrackDistance = cartrackDistanceSummary(summary.range);
-  const completed = trip => {
-    const status = String(trip.status || "").toLowerCase();
-    return !status || /(complete|finished|success|done|completed|drop)/.test(status);
-  };
-  const completedTrips = summary.trips.filter(completed).length;
-  const knownDistances = summary.trips.filter(completed).filter(trip => trip.distance != null && trip.distance !== "" && Number.isFinite(Number(trip.distance)) && Number(trip.distance) >= 0).length;
-  const totalDistance = summary.trips.filter(completed).reduce((sum, trip) => {
-    const value = trip.distance == null || trip.distance === "" ? NaN : Number(trip.distance);
-    return Number.isFinite(value) && value >= 0 ? sum + value : sum;
-  }, 0);
+  const completedTrips = summary.trips.length;
+  const buckets = [...summary.grouped.values()];
+  const knownDistances = buckets.reduce((sum, day) => sum + day.distanceCount, 0);
+  const totalDistance = buckets.reduce((sum, day) => sum + day.distance, 0);
 
   const cartrackByPlate = new Map((state.cartrackVehicles || []).map(item => [
     String(item.registration || "").toUpperCase(),
@@ -1894,7 +1812,7 @@ function renderActivity() {
 
   const rows = state.vehicles.map(vehicle => {
     const latest = summary.latestByVehicle.get(vehicle.id);
-    const trips = summary.trips.filter(trip => trip.vehicleId === vehicle.id && completed(trip));
+    const trips = summary.trips.filter(trip => trip.vehicleId === vehicle.id);
     const cartrack = cartrackByPlate.get(String(vehicle.plate || "").toUpperCase());
     const distance = trips.reduce((sum, trip) => {
       const value = Number(trip.distance);
@@ -1932,7 +1850,7 @@ function renderActivity() {
       ${metric("Cartrack sem registo no Fleet", unmatchedCartrack.length)}
       ${metric("Leituras Cartrack antigas", staleCartrackRows.length)}
       ${metric("Eventos Bolt", summary.events.length)}
-      ${metric("Viagens Bolt", completedTrips)}
+      ${metric("Viagens Bolt concluídas nos registos", completedTrips)}
       ${metric("Distância Bolt (km)", knownDistances ? totalDistance.toFixed(1) + (knownDistances < completedTrips ? " · Parcial" : "") : "Indisponível")}
     </section>
 
@@ -1964,7 +1882,8 @@ function renderActivity() {
 
       <article id="activity-bolt" class="panel activity-section" tabindex="-1">
         <div class="panel-heading"><h2>Atividade Bolt</h2><span class="tag">${escapeHtml(periodLabel)}</span></div>
-        <p class="section-copy">Dias e semanas em hora de Lisboa. Tempos estimados entre leituras de estado, limitados a 24 horas por intervalo; dependem da cobertura dos dados recebidos. Sem histórico de estados, os tempos ficam indisponíveis; viagens sem estados não significam zero horas online.</p>
+        ${state.tripHistoryTruncated ? '<p role="status">Histórico parcial. O resumo usa os 5 000 registos mais recentes de viagens Uber e Bolt. Podem faltar serviços no período selecionado.</p>' : ''}
+        <p class="section-copy">Dias e semanas em hora de Lisboa. Os totais contam os serviços concluídos com hora registada. A cobertura da importação Bolt no período está por confirmar. Tempos estimados entre leituras de estado, limitados a 24 horas por intervalo; dependem da cobertura dos dados recebidos. Sem histórico de estados, os tempos ficam indisponíveis; viagens sem estados não significam zero horas online.</p>
         <div class="table-wrap"><table>
           <thead><tr><th>Dia</th><th>Online</th><th>Em serviço</th><th>Viagens</th><th>Distância</th></tr></thead>
           <tbody>

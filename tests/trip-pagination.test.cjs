@@ -6,7 +6,7 @@ const path = require('node:path');
 (async () => {
   for (const file of ['app.js', 'teste/app.js']) {
     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-    for (const [total, serverCap, expected] of [[1719, 1000, 1719], [1719, 100, 1719], [0, 1000, 0], [5100, 1000, 5000]]) {
+    for (const [total, serverCap, expected] of [[1719, 1000, 1719], [1719, 100, 1719], [0, 1000, 0], [5000, 1000, 5000], [5001, 100, 5000], [5100, 1000, 5000]]) {
       const calls = [];
       const rows = Array.from({ length: total }, (_, id) => ({ id }));
       const client = { from(table) {
@@ -19,6 +19,7 @@ const path = require('node:path');
       const result = await context.loadPlatformTripRecords();
       assert.equal(result.error, null);
       assert.equal(result.data.length, expected);
+      assert.equal(result.hasMore, total > expected);
       assert.equal(new Set(result.data.map(row => row.id)).size, expected);
       if (expected) assert.equal(result.data.at(-1).id, expected - 1);
       assert.ok(calls.every(([start, end]) => end - start < 500));

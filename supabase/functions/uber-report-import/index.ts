@@ -120,7 +120,7 @@ function baseDates(periodStart: string | null, periodEnd: string | null) {
 
 Deno.serve(async (req) => {
   // Request-local metadata: never retain CSV contents, credentials or contacts in logs.
-  let importTrace: Record<string, unknown> | null = null;
+  const audit: { trace?: Record<string, unknown> } = {};
   const response = await (async () => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204 });
   if (req.method !== "POST") return new Response(JSON.stringify({ ok: false, error: "Método não permitido." }), { status: 405, headers: { "Content-Type": "application/json", Allow: "POST, OPTIONS" } });
@@ -155,14 +155,14 @@ Deno.serve(async (req) => {
     const csv = await req.text();
     if (dryRun !== "true") {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(csv));
-      importTrace = { request_id: crypto.randomUUID(), actor_id: authenticatedUser.id, platform: "uber", type,
+      audit.trace = { request_id: crypto.randomUUID(), actor_id: authenticatedUser.id, platform: "uber", type,
         requested_period_start: periodStart, requested_period_end: periodEnd,
         source_sha256: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join(""),
         started_at: new Date().toISOString(), coverage_verified: false, source_scope: "uploaded_csv_completeness_unverified" };
-      console.info(JSON.stringify({ event: "platform_report_import_started", ...importTrace }));
+      console.info(JSON.stringify({ event: "platform_report_import_started", ...audit.trace }));
     }
     const rows = parseCsv(csv);
-    if (importTrace) importTrace.received_rows = rows.length;
+    if (audit.trace) audit.trace.received_rows = rows.length;
     if (!rows.length) throw new Error("CSV vazio ou sem linhas de dados.");
     const headers = new Set(Object.keys(rows[0] || {}));
     const requireAnyHeader = (names: string[], description: string) => {
@@ -470,13 +470,13 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }), { status: 400, headers: { "Content-Type": "application/json" } });
   }
   })();
-  if (importTrace) {
+  if (audit.trace) {
     let outcome: any = null;
     try { outcome = await response.clone().json(); } catch {}
     const succeeded = response.ok && outcome?.ok === true;
     // A successful write and a declared period do not prove complete platform coverage.
     console.info(JSON.stringify({ event: succeeded ? "platform_report_import_succeeded" : "platform_report_import_failed",
-      ...importTrace, finished_at: new Date().toISOString(), http_status: response.status,
+      ...audit.trace, finished_at: new Date().toISOString(), http_status: response.status,
       response_rows: Number.isSafeInteger(outcome?.rows) ? outcome.rows : null,
       coverage_verified: false }));
   }

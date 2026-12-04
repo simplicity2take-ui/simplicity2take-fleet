@@ -1915,24 +1915,49 @@ async function syncBoltActivity() {
 }
 
 async function syncBolt() {
+  const generation = state.sessionGeneration;
   const button = document.querySelector("[data-bolt-sync]");
-  if (button) { button.disabled = true; button.textContent = "A sincronizar Bolt…"; }
+  if (button) { button.disabled = true; button.textContent = "A consultar a frota Bolt…"; }
   try {
-    const { data, error } = await supabaseClient.functions.invoke("bolt-sync", { body: {} });
+    const preview = await supabaseClient.functions.invoke("bolt-fleet-preview", { body: {} });
+    if (generation !== state.sessionGeneration) return;
+    if (preview.error) throw preview.error;
+    const result = preview.data;
+    if (!result?.ok || result.mode !== "dry_run" || result.writesPerformed !== false ||
+        !Number.isSafeInteger(result.driversReceived) || result.driversReceived < 0 ||
+        !Number.isSafeInteger(result.vehiclesReceived) || result.vehiclesReceived < 0) {
+      throw new Error("Não foi possível confirmar a pré-visualização Bolt.");
+    }
+    const totals = `Frota Bolt: ${result.driversReceived} motoristas e ${result.vehiclesReceived} viaturas.`;
+    if (result.writeConfirmationAvailable !== true || !window.confirm(totals + " Confirmar a sincronização com o Fleet?")) {
+      showToast(totals + " Consulta concluída sem gravações.");
+      return;
+    }
+    const { data, error } = await supabaseClient.functions.invoke("bolt-sync", { body: { confirm_write: true } });
+    if (generation !== state.sessionGeneration) return;
     if (error) throw error;
     if (!data?.ok) throw new Error(data?.error || "A sincronização Bolt falhou.");
     await loadBackendData();
     renderApp();
     const drivers = data.drivers || {};
     const vehicles = data.vehicles || {};
-    const assignments = Number(data.assignmentsUpdated || 0);
-    showToast(`Bolt sincronizada: ${drivers.active ?? drivers.received ?? 0} motoristas ativos, ${vehicles.active ?? vehicles.received ?? 0} viaturas ativas e ${assignments} associações.`);
+    const assignments = data.assignments || null;
+    if (assignments) {
+      const created = Number(assignments.created || 0);
+      const conflicts = Number(assignments.conflictsRequiringReview || 0);
+      const summary = `Bolt sincronizada: ${drivers.active ?? drivers.received ?? 0} motoristas, ${vehicles.active ?? vehicles.received ?? 0} viaturas; ${created} novas associações.`;
+      showToast(conflicts > 0 ? `${summary} Atenção: ${conflicts} conflitos de associação precisam de revisão manual.` : summary);
+    } else {
+      const legacyAssignments = Number(data.assignmentsUpdated || 0);
+      showToast(`Bolt sincronizada: ${drivers.active ?? drivers.received ?? 0} motoristas ativos, ${vehicles.active ?? vehicles.received ?? 0} viaturas ativas e ${legacyAssignments} associações.`);
+    }
   } catch (error) {
+    if (generation !== state.sessionGeneration) return;
     console.error("Bolt sync error", error);
     showToast(error?.message || "Não foi possível sincronizar a Bolt.");
   } finally {
     const currentButton = document.querySelector("[data-bolt-sync]");
-    if (currentButton) { currentButton.disabled = false; currentButton.textContent = "Sincronizar Bolt agora"; }
+    if (currentButton) { currentButton.disabled = false; currentButton.textContent = "Consultar frota Bolt"; }
   }
 }
 
@@ -2139,7 +2164,7 @@ function renderSettings() {
             <strong>Credenciais seguras no Supabase</strong>
             <p>O Portal usa a API Fleet Integration da Bolt com OAuth Client Credentials. O Client Secret nunca fica no navegador.</p>
           </div>
-          <button class="primary-button" type="button" data-bolt-sync>Sincronizar Bolt agora</button>
+          <button class="primary-button" type="button" data-bolt-sync>Consultar frota Bolt</button>
         </div>
         <div class="settings-list">
           <div class="settings-row"><strong>Google Drive</strong><span class="tag active">Ligado</span></div>

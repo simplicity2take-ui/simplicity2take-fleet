@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "supabase/functions/bolt-sync/**"
+      - "supabase/functions/bolt-fleet-preview/**"
       - ".github/workflows/bolt-sync-typecheck.yml"
   workflow_dispatch:
 
@@ -18,6 +19,6 @@ jobs:
         with:
           deno-version: v2.x
       - name: Type-check Bolt sync Edge Function
-        run: deno check supabase/functions/bolt-sync/index.ts
+        run: deno check supabase/functions/bolt-sync/index.ts supabase/functions/bolt-fleet-preview/index.ts
       - name: Run Bolt normalization unit tests
         run: deno test supabase/functions/bolt-sync/*_test.ts

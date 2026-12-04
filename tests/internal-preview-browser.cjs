@@ -16,14 +16,36 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
       const outbound = [], errors = [];
       await page.route(/^https?:/i, route => {outbound.push(route.request().url()); return route.abort();});
       page.on('pageerror', error => errors.push(error.message));
+      if (scenario === 'conference') await page.clock.setFixedTime(new Date('2026-11-16T12:00:00Z'));
       await page.goto(pathToFileURL(path.join(folder, scenario+'.html')).href);
       if (scenario === 'conference') {
         await page.locator('[data-view="activity"]').first().click();
-        await page.locator('#tripConferenceDay').fill('2026-11-10');
-        await page.locator('[data-trip-conference]').click();
-        await page.locator('#activity-conference summary').click();
-        await page.getByText('Motorista de teste',{exact:true}).first().waitFor();
-        assert.match(await page.locator('#activity-conference details[open]').innerText(),/Entrada declarada/);
+        await page.getByRole('button',{name:'Semana anterior'}).click();
+        const trips = page.locator('.metric-card').filter({has:page.getByText(/^Viagens Bolt(?: concluídas nos registos)?$/)});
+        assert.equal(await trips.locator('strong').innerText(),'5');
+        const daily = page.locator('#activity-bolt tbody tr');
+        assert.equal(await daily.count(),5);
+        for (const row of await daily.all()) assert.equal(await row.locator('td').nth(3).innerText(),'1');
+        const panel = page.locator('#activity-conference');
+        const expected = [[1,1],[0,1],[1,1],[1,1],[1,1],[1,0],[0,0]];
+        for (const [offset,[uber,bolt]] of expected.entries()) {
+          const day = String(9 + offset).padStart(2,'0');
+          await panel.locator('#tripConferenceDay').fill('2026-11-'+day);
+          await panel.locator('[data-trip-conference]').click();
+          await panel.getByRole('status').filter({hasText:'Todas as páginas'}).waitFor();
+          assert.match(await panel.getByRole('status').innerText(),/cobertura das importações Uber\/Bolt continua por confirmar/i);
+          if (uber+bolt === 0) {
+            assert.match(await panel.locator('tbody').innerText(),/ausência de registos não prova inatividade/);
+            continue;
+          }
+          const cells = panel.locator('tbody tr').first().locator('td');
+          assert.equal(await cells.nth(1).innerText(),'AA-00-AA');
+          assert.deepEqual([await cells.nth(2).innerText(),await cells.nth(3).innerText()],[String(uber),String(bolt)]);
+          await panel.locator('summary').click();
+          const services = await panel.locator('details[open] li').allInnerTexts();
+          assert.equal(services.length,uber+bolt);
+          for (const service of services) assert.match(service,/Entrada declarada/);
+        }
       } else {
         await page.locator('[data-view="vehicles"]').first().click();
         await page.locator('[data-edit-vehicle="car-test"]').click();

@@ -1,4 +1,4 @@
-module.exports = function installFixture() {
+module.exports = function installFixture(fullWeek = false) {
   const profile = { id: 'admin', role: 'admin', status: 'Ativo', full_name: 'Administrador de teste' };
   const vehicle = { id: 'vehicle', plate: 'AA-00-AA' };
   const driver = { id: 'driver', full_name: 'Motorista de teste' };
@@ -14,6 +14,23 @@ module.exports = function installFixture() {
       { ...vehicleEvent, id: 'exit', source_row:3, declared_odometer_km:1200, event_kind: 'exit', registered_at: '2026-11-10T11:00:00Z' }
     ]
   };
+  if (fullWeek) {
+    // Tuesday keeps the single Bolt service. Sunday contains just the declaration.
+    for (const date of ['09','11','12','13','14','15']) {
+      const day = '2026-11-' + date;
+      for (const [index, original] of tables.vehicle_shift_events.slice(0, 2).entries()) {
+        tables.vehicle_shift_events.push({...original, id:original.id+'-'+date,
+          source_row:Number(date)*2+index, registered_at:day+original.registered_at.slice(10),
+          declared_odometer_km:1100+(Number(date)-10)*100+index*100});
+      }
+      const platforms = date === '15' ? [] : date === '14' ? ['uber'] : ['uber','bolt'];
+      for (const platform of platforms) {
+        const id = platform+'-'+date;
+        tables.platform_trip_records.push({...vehicleEvent, id, source_trip_id:id, platform,
+          order_status:'completed', accepted_at:day+'T09:30:00Z', finished_at:day+'T10:00:00Z'});
+      }
+    }
+  }
   window.fixture = { partial: false, reads: 0, events: tables.vehicle_shift_events };
   window.supabase = { createClient: () => ({
     auth: {
@@ -47,4 +64,5 @@ module.exports = function installFixture() {
         }
       };
     }
-  }) };};
+  }) };
+};

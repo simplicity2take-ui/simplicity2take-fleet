@@ -19,7 +19,7 @@ function installFixture() {
       { ...vehicleEvent, id: 'exit', declared_odometer_km:1200, event_kind: 'exit', registered_at: '2026-11-10T11:00:00Z' }
     ]
   };
-  window.fixture = { partial: false, reads: 0 };
+  window.fixture = { partial: false, reads: 0, events: tables.vehicle_shift_events };
   window.supabase = { createClient: () => ({
     auth: {
       onAuthStateChange() {},
@@ -103,6 +103,21 @@ async function checkMobile(browser) {
     await page.evaluate(()=>{window.fixture.roster=['BB11BB'];});
     await calculate.click();
     await page.getByText('100.00 km · Ficha de turno',{exact:true}).waitFor();
+    await page.evaluate(()=>{
+      const previous = window.fixture.events[1];
+      window.fixture.events.push(
+        {...previous,id:'next-entry',driver_id:'other',event_kind:'entry',registered_at:'2026-11-10T11:05:00Z',declared_odometer_km:1190},
+        {...previous,id:'next-exit',driver_id:'other',registered_at:'2026-11-10T11:55:00Z',declared_odometer_km:1210}
+      );
+    });
+    await calculate.click();
+    const warning = page.getByText('Conferir os odómetros das duas fichas na troca de turno',{exact:true});
+    await warning.first().waitFor();
+    assert.equal(await warning.count(),2);
+    await page.evaluate(()=>{window.fixture.events[2].declared_odometer_km=1200;});
+    await calculate.click();
+    await page.getByText('10.00 km · Ficha de turno',{exact:true}).waitFor();
+    assert.equal(await warning.count(),0);
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

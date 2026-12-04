@@ -61,6 +61,21 @@
         }
       }
     }
+    const previousByVehicle = new Map();
+    for (const interval of intervals) {
+      const previous = previousByVehicle.get(interval.vehicle);
+      previousByVehicle.set(interval.vehicle,interval);
+      if (!previous || previous.end > interval.start || previous.session.flags.length || interval.session.flags.length) continue;
+      const plate = interval.plate;
+      if (!plate || previous.plate !== plate || plateKey(previous.session.exit.vehicle_plate) !== plate ||
+          plateKey(interval.session.exit.vehicle_plate) !== plate) continue;
+      const outKm = previous.session.exit.declared_odometer_km;
+      const inKm = interval.session.entry.declared_odometer_km;
+      if (!validDeclaredKm(outKm) || !validDeclaredKm(inKm)) continue;
+      if (inKm < outKm || (previous.end === interval.start && inKm !== outKm)) {
+        previous.session.declaredHandoverConflict = interval.session.declaredHandoverConflict = true;
+      }
+    }
     return result.sort((a,b)=>(timestamp(a.entry?.registered_at||a.exit?.registered_at)??Infinity)-(timestamp(b.entry?.registered_at||b.exit?.registered_at)??Infinity));
   }
   function vehicleReadings(trips, registration) {
@@ -97,6 +112,9 @@
   function reading(trips, plate, target, toleranceMs) {
     return nearestReading(vehicleReadings(trips, plateKey(plate)), target, toleranceMs);
   }
+  function validDeclaredKm(km) {
+    return Number.isSafeInteger(km) && km >= 0;
+  }
   function mileage(session,trips,partial=false,registeredPlates=null) {
     if(partial||session.flags.length||!session.entry||!session.exit)return {start:null,end:null,distance:null,reason:partial?'partial_history':'incomplete_shift'};
     const entryPlate = plateKey(session.entry.vehicle_plate);
@@ -108,9 +126,10 @@
         !registeredPlates.includes(entryPlate) && trips.every(trip => plateKey(trip.registration) && plateKey(trip.registration) !== entryPlate)) {
       const declared = event => {
         const km = event.declared_odometer_km;
-        return Number.isSafeInteger(km) && km >= 0 ? {km,at:timestamp(event.registered_at)} : null;
+        return validDeclaredKm(km) ? {km,at:timestamp(event.registered_at)} : null;
       };
       const start = declared(session.entry), end = declared(session.exit);
+      if (session.declaredHandoverConflict) return {start,end,distance:null,source:'form',reason:'declared_handover_conflict'};
       const reason = !start || !end ? 'missing_declaration' : end.km < start.km ? 'inconsistent_readings' : null;
       return {start,end,distance:reason ? null : end.km-start.km,source:'form',reason};
     }

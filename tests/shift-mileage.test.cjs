@@ -148,3 +148,39 @@ test('checks the odometer history between the selected shift readings', () => {
   assert.equal(mileage({...shift,entry:{...shift.entry,declared_odometer_km:130}},[],false,[]).distance,null);
   assert.equal(mileage({...shift,exit:{...shift.exit,declared_odometer_km:null}},[],false,[]).distance,null);
 }
+
+require('node:test').test('a disputed handover affects only declared mileage, including after a form correction', () => {
+  const {parseRows} = require('../scripts/shift-register.cjs');
+  const {sessions,mileage} = require('../shift-mileage.js');
+  const drivers = [{id:'d1',full_name:'Teste Um'},{id:'d2',full_name:'Teste Dois'}];
+  const vehicles = [{id:'v1',plate:'AA-00-AA'},{id:'v2',plate:'BB-11-BB'}];
+  const source = {fileId:'fixture',sheetId:'sheet',url:'https://example.test',timezone:'Europe/Lisbon'};
+  const rows = [
+    ['2026/10/01 08:00:00','Entrada turno','Teste Um','AA00AA','1000'],
+    ['2026/10/01 10:00:00','Saída turno','Teste Um','AA00AA','1100'],
+    ['2026/10/01 10:01:00','Entrada turno','Teste Dois','AA-00-AA','1090'],
+    ['2026/10/01 12:00:00','Saída turno','Teste Dois','AA-00-AA','1200'],
+    ['2026/10/01 14:00:00','Entrada turno','Teste Um','BB11BB','10'],
+    ['2026/10/01 15:00:00','Saída turno','Teste Um','BB11BB','15']
+  ];
+  const events = parseRows(rows,drivers,vehicles,2,source);
+  const automatic = {registration:'AA00AA',start:events[0].registered_at,end:events[1].registered_at,
+    startOdometerKm:8100,endOdometerKm:8225};
+  const distances = list => sessions(list).map(shift=>mileage(shift,[],false,[]).distance);
+  assert.deepEqual(distances(events),[null,null,5]);
+  assert.deepEqual(distances([...events].reverse()),[null,null,5]);
+  assert.equal(mileage(sessions(events)[0],[automatic],false,['AA00AA']).distance,125);
+  assert.ok(sessions(events).every(shift=>!shift.flags.length));
+  rows[2][4]='1100';
+  const corrected = parseRows(rows,drivers,vehicles,2,source);
+  assert.equal(corrected[2].source_hash,events[2].source_hash);
+  assert.deepEqual(distances(corrected),[100,100,5]);
+  assert.equal(mileage(sessions(corrected)[0],[automatic],false,['AA00AA']).distance,125);
+  rows[2][4]='1101';
+  assert.deepEqual(distances(parseRows(rows,drivers,vehicles,2,source)),[100,99,5]);
+  rows[2][4]='1100';
+  rows[2][0]=rows[1][0];
+  assert.deepEqual(distances(parseRows(rows,drivers,vehicles,2,source)),[100,100,5]);
+  rows[2][4]='1101';
+  assert.deepEqual(distances(parseRows(rows,drivers,vehicles,2,source)),[null,null,5]);
+});

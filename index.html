@@ -120,6 +120,77 @@
       </form>
     </dialog>
 
+    <dialog id="maintenancePlan" aria-labelledby="maintenanceTitle">
+      <form class="modal-card">
+        <div class="modal-heading"><h2 id="maintenanceTitle"></h2><button class="icon-button" data-close type="button" aria-label="Fechar">×</button></div>
+        <label>Regra da viatura<select name="rule"></select></label>
+        <fieldset name="fields" class="form-grid" disabled>
+          <legend>Intervalos de manutenção</legend>
+          <label>Componente ou intervenção<input name="component" list="maintenanceComponents" required></label>
+          <datalist id="maintenanceComponents">
+            <option value="Óleo do motor"></option>
+            <option value="Filtro de óleo"></option>
+            <option value="Filtro de gasóleo"></option>
+            <option value="Filtro de ar"></option>
+            <option value="Filtro do habitáculo"></option>
+            <option value="Pneu dianteiro esquerdo"></option>
+            <option value="Pneu dianteiro direito"></option>
+            <option value="Pneu traseiro esquerdo"></option>
+            <option value="Pneu traseiro direito"></option>
+            <option value="Distribuição"></option>
+            <option value="Bomba de água"></option>
+            <option value="Correia auxiliar"></option>
+            <option value="Discos dianteiros"></option>
+            <option value="Discos traseiros"></option>
+            <option value="Pastilhas dianteiras"></option>
+            <option value="Pastilhas traseiras"></option>
+            <option value="Suspensão"></option>
+          </datalist>
+          <label><input type="checkbox" name="inspection"> Apenas por inspeção</label>
+          <label>Intervalo (km)<input name="interval_km" type="number" min="1" max="2147483647" step="1"></label>
+          <label>Avisar com quantos km de antecedência<input name="warn_km" type="number" min="0" max="2147483647" step="1"></label>
+          <label>Intervalo (dias)<input name="interval_days" type="number" min="1" max="2147483647" step="1"></label>
+          <label>Avisar com quantos dias de antecedência<input name="warn_days" type="number" min="0" max="2147483647" step="1"></label>
+          <label><input name="enabled" type="checkbox" checked> Regra ativa</label>
+          <button type="submit" class="primary-button">Guardar regra</button>
+        </fieldset>
+        <p data-status role="status"></p>
+        <button data-refresh type="button">Consultar regras guardadas</button>
+      </form>
+      <section data-services hidden class="modal-card">
+        <h3 data-service-title></h3>
+        <form data-service-form>
+          <fieldset class="form-grid">
+            <legend>Intervenção concluída</legend>
+            <label>Data da intervenção<input type="date" name="performed_on" required></label>
+            <label>Odómetro na intervenção (km, opcional)<input name="service_km" type="number" min="0" max="2147483647" step="1"></label>
+            <button type="submit">Registar intervenção concluída</button>
+            <button type="button" data-verify-service hidden>Verificar intervenção guardada</button>
+          </fieldset>
+          <p data-service-message aria-live="polite"></p>
+        </form>
+        <form data-assess-form>
+          <label>Odómetro de hoje (km, opcional)<input name="current_km" type="number" min="0" max="2147483647" step="1"></label>
+          <button type="submit">Consultar estado da manutenção</button>
+          <p data-assessment aria-live="polite"></p>
+        </form>
+      </section>
+      <section data-rule-history hidden class="modal-card">
+        <h3>Histórico da regra</h3>
+        <button type="button" data-read-history>Consultar versões</button>
+        <p data-history-status aria-live="polite"></p>
+        <ol></ol>
+        <button type="button" data-older hidden>Ver versões anteriores</button>
+      </section>
+      <section data-service-history hidden class="modal-card">
+        <h3>Histórico de intervenções</h3>
+        <button type="button" data-read-history>Consultar histórico</button>
+        <p data-history-status aria-live="polite"></p>
+        <ol></ol>
+        <button type="button" data-older hidden>Ver intervenções anteriores</button>
+      </section>
+    </dialog>
+
     <dialog id="qrModal">
       <div class="qr-card">
         <div class="modal-heading">
@@ -151,6 +222,7 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <script src="./vehicle-maintenance.js?v=1"></script>
     <script src="./smartdocs-reader.js?v=v4-pdf-loader"></script>
     <script src="./cartrack-ignition.js?v=v3-day"></script>
     <script src="./shift-mileage.js?v=v1"></script>

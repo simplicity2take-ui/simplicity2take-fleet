@@ -8,6 +8,7 @@ const corsHeaders = {
   "Content-Type": "application/json"
 };
 
+const COMPANY_ID = 9360; // Frota interna, tal como bolt-activity-sync e bolt-online-read.
 const BOLT_TOKEN_URL = "https://oidc.bolt.eu/token";
 const BOLT_API_BASE = "https://node.bolt.eu/fleet-integration-gateway-v2";
 
@@ -242,6 +243,9 @@ Deno.serve(async (req: Request) => {
       }, 409);
     }
     const companyId = companies[0].company_id;
+    if (companyId !== COMPANY_ID) {
+      return json({ ok: false, error: "A empresa autorizada pela Bolt não corresponde à frota configurada." }, 409);
+    }
     const boltDrivers = await fetchBoltDrivers(token, companyId);
     const boltVehicles = await fetchBoltVehicles(token, companyId);
     if (!boltDrivers.length && !boltVehicles.length) {

@@ -139,4 +139,3 @@ The latest test commits add these cases to the pure unit suite:
 Latest code/test commit at the time of this update: c344395a5a32f13cc9d69ae57fc4ec605eb36981.
 
 **Verification status:** these cases are committed, but no GitHub Actions run associated with that commit was returned by the available workflow lookup. Do not mark the latest test suite as passing until an actual CI run is observed. These remain unit tests; they do not validate database transactions, company-level authorization, or live Bolt connectivity.
-

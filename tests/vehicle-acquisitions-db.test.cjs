@@ -92,6 +92,21 @@ test('vehicle acquisition revisions preserve exact amounts, authors, access and 
     const [equal] = await check();
     assert.deepEqual([equal.dates_reversed,equal.km_reversed],[false,false]);
     assert.deepEqual(await check(8),[]);
+    const historyQueries = ['fleet_vehicle_acquisitions','fleet_vehicle_sales']
+      .map(table => 'select * from ' + table + ' order by vehicle_id,revision');
+    const restored = new PGlite({loadDataDir:await db.dumpDataDir()});
+    try {
+      await restored.exec('set role authenticated');
+      const setUser = n => restored.query("select set_config('fixture.uid',$1,false)",[id(n)]);
+      await setUser(1);
+      for (const sql of historyQueries) {
+        assert.deepEqual((await restored.query(sql)).rows,(await db.query(sql)).rows);
+      }
+      assert.deepEqual((await restored.query('select * from fleet_check_vehicle_transactions($1)',[id(7)])).rows,[equal]);
+      await setUser(4);
+      for (const sql of historyQueries) assert.deepEqual((await restored.query(sql)).rows,[]);
+      await assert.rejects(restored.query('insert into fleet_vehicle_sales(vehicle_id, revision, sold_on) values ($1,1,$2)',[id(7),'2026-03-01']),{code:'42501'});
+    } finally {await restored.close();}
     for (const n of [3,4,5,6]) {
       await login(n);
       assert.deepEqual(await check(),[]);

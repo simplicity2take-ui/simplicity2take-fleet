@@ -61,6 +61,8 @@ Quando existem odómetros declarados, o painel pede à função de histórico o 
 
 Se a consulta ao histórico CarTrack falhar, o painel continua a mostrar as fichas já lidas, com o motorista, a matrícula e as horas declaradas. Os quilómetros ficam por confirmar até uma nova consulta completa. Uma falha na leitura das próprias fichas é apresentada separadamente.
 
+Na consulta por dia de Lisboa, um turno com duração válida também aparece quando a entrada ocorreu antes desse dia e a saída ocorreu depois. O valor apresentado é a distância entre as leituras do turno e pode aparecer em mais de um dia. A janela de consulta cobre saídas até ao limite de 36 horas de turno e a tolerância de 15 minutos da leitura CarTrack, até ao instante da consulta.
+
 Na troca de turno da mesma viatura, a entrada seguinte pode ter mais quilómetros se decorrer tempo entre as duas fichas. Se o odómetro recuar, ou se as fichas indicarem leituras diferentes no mesmo instante, o painel pede para conferir as duas declarações e suspende as respetivas distâncias declaradas. A associação dos motoristas e as distâncias apuradas pelo CarTrack mantêm-se. A consulta volta a calcular os valores a partir das fichas disponíveis.
 
 A proposta SQL `supabase/sql/vehicle-shift-declared-odometer.sql` acrescenta à importação uma coluna opcional. O importador lê a quinta coluna da ficha e distingue zero de uma célula vazia. As fichas importadas anteriormente continuam sem quilometragem declarada até uma eventual reimportação da origem. O turno nativo por QR mantém o seu circuito próprio.

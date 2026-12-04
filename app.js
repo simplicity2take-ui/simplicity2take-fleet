@@ -1449,14 +1449,18 @@ function renderShiftMileage() {
   const query = normalize(history?.filter);
   const sessions = history?.events ? ShiftMileage.sessions(history.events).filter(session => {
     const row=session.entry||session.exit;
-    return [session.entry,session.exit].some(event=>{const at=ShiftMileage.timestamp(event?.registered_at);return at!==null&&at>=history.dayStart&&at<history.dayEnd;})
-      && (!query || normalize(row.driver_name).includes(query) || normalize(row.vehicle_plate).includes(query));
+    const entry = ShiftMileage.timestamp(session.entry?.registered_at);
+    const exit = ShiftMileage.timestamp(session.exit?.registered_at);
+    const eventOnDay = [entry,exit].some(at=>at!==null && at>=history.dayStart && at<history.dayEnd);
+    const spansDay = entry!==null && exit!==null && entry<history.dayStart && exit>=history.dayEnd
+      && !session.flags.includes('invalid_or_long_shift');
+    return (eventOnDay || spansDay) && (!query || normalize(row.driver_name).includes(query) || normalize(row.vehicle_plate).includes(query));
   }) : [];
   const date = value => value===null||value===undefined ? "Sem registo" : new Date(value).toLocaleString("pt-PT",{timeZone:"Europe/Lisbon"});
   const reading = (value,source) => value ? `${value.km.toFixed(2)} km<br><small>${escapeHtml(date(value.at))} · ${source === "form" ? "Ficha de turno" : "CarTrack · desvio " + Math.round(value.gapSeconds) + " s"}</small>` : "Leitura por confirmar";
   const reason = value => ({partial_history:"Histórico parcial",incomplete_shift:"Rever entrada/saída ou associação",declared_handover_conflict:"Conferir os odómetros das duas fichas na troca de turno",missing_declaration:"Falta odómetro na ficha",missing_reading:"Falta leitura CarTrack próxima",inconsistent_readings:"Leituras inconsistentes"})[value]||"";
   return `<article class="panel"><h2>Quilómetros dos turnos</h2>
-    <p class="section-copy">Usa o dia e a pesquisa dos registos de turno acima. Junta apenas entradas e saídas declaradas do mesmo motorista e viatura, incluindo turnos que atravessam a meia-noite. Leituras de odómetro no início/fim da ignição, até 15 minutos da submissão do formulário. Mostra a hora real e o desvio de cada leitura. A diferença é a distância entre leituras, não uma medição exata de todo o turno. Quando o inventário e o histórico permitem confirmar que a viatura está sem CarTrack, a distância declarada vem da ficha de entrada e saída.</p>
+    <p class="section-copy">Usa o dia e a pesquisa dos registos de turno acima. Junta apenas entradas e saídas declaradas do mesmo motorista e viatura, incluindo turnos que atravessam a meia-noite. Em cada dia abrangido, o painel mostra a mesma distância entre as leituras do turno. Leituras de odómetro no início/fim da ignição, até 15 minutos da submissão do formulário. Mostra a hora real e o desvio de cada leitura. A diferença é a distância entre leituras, não uma medição exata de todo o turno. Quando o inventário e o histórico permitem confirmar que a viatura está sem CarTrack, a distância declarada vem da ficha de entrada e saída.</p>
     <button class="secondary-button" type="button" data-shift-mileage ${history?.loading?"disabled":""}>${history?.loading?"A consultar…":"Consultar quilómetros dos turnos"}</button>
     ${history?.error?`<p role="alert">${escapeHtml(history.error)}</p>`:""}
     ${history?.events?`<p class="section-copy">${sessions.length} turnos ou registos incompletos apresentados para ${escapeHtml(history.day)}. ${history.partial?"Consulta parcial: não são calculadas distâncias.":"Todas as páginas recebidas."} Uma entrada ou saída em falta não é preenchida automaticamente.</p>
@@ -1472,7 +1476,9 @@ async function loadShiftMileage() {
   const day=document.querySelector("#shiftRegisterDay")?.value||"";
   if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||day>localDay(Date.now())||localDay(reportMidnight(day))!==day){showToast("Escolhe um dia válido até hoje.");return;}
   const dayStart=reportMidnight(day),dayEnd=reportMidnight(reportDayShift(day,1));
-  const start=reportMidnight(reportDayShift(day,-2)),end=Math.min(Date.now(),reportMidnight(reportDayShift(day,2)));
+  const start=reportMidnight(reportDayShift(day,-2));
+  // Allow a 36-hour shift starting late in the day and a reading up to 15 minutes after exit.
+  const end=Math.min(Date.now(),dayEnd+(36*60+15)*60000);
   const filter=document.querySelector("#shiftRegisterFilter")?.value.trim()||"";
   state.shiftRegisterDay=day;state.shiftRegisterFilter=filter;
   const request={loading:true,day,filter},userId=state.sessionUserId;

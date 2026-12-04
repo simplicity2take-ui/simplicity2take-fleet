@@ -69,3 +69,54 @@ for (const dir of ['.', './teste']) {
     }
   });
 }
+
+for (const dir of ['.', './teste']) {
+  test(dir + ' shows complete shifts across Lisbon midnights and includes readings beyond the following day', async () => {
+    const source = fs.readFileSync(dir + '/app.js', 'utf8');
+    // 25 October 2020 lasted 25 hours in Lisbon.
+    const day = '2020-10-25';
+    const events = [], trips = [];
+    function pair(driver, plate, start, end, readingEnd = end) {
+      const row = {driver_id:driver,driver_name:driver,vehicle_id:plate,vehicle_plate:plate};
+      events.push({...row,id:driver+'-in',event_kind:'entry',registered_at:start,declared_odometer_km:10},
+        {...row,id:driver+'-out',event_kind:'exit',registered_at:end,declared_odometer_km:20});
+      trips.push({id:driver,registration:plate,start,end:readingEnd,startOdometerKm:1000,endOdometerKm:1085});
+    }
+    pair('Turno central','AA00AA','2020-10-24T22:00:00Z','2020-10-26T01:00:00Z');
+    pair('Turno tardio','BB11BB','2020-10-25T23:59:00Z','2020-10-27T11:59:00Z','2020-10-27T12:14:00Z');
+    pair('Anterior','CC22CC','2020-10-24T16:00:00Z','2020-10-24T22:59:00Z');
+    pair('Seguinte','DD33DD','2020-10-26T00:00:00Z','2020-10-26T03:00:00Z');
+    pair('Intervalo excessivo','EE44EE','2020-10-24T04:00:00Z','2020-10-26T10:00:00Z');
+    const state = {profile:{role:'admin'},sessionUserId:'admin'};
+    let filter = '';
+    const context = vm.createContext({state, escapeHtml:String, renderActivity(){},
+      ShiftMileage:require('../' + dir + '/shift-mileage.js'),
+      document:{querySelector:key=>({value:key==='#shiftRegisterDay'?day:filter})},
+      supabaseClient:{
+        from:()=>({
+          select(){return this}, order(){return this}, gte(_,start){this.start=start;return this}, lt(_,end){this.end=end;return this},
+          range(from,to){
+            const rows=events.filter(row=>Date.parse(row.registered_at)>=Date.parse(this.start) && Date.parse(row.registered_at)<Date.parse(this.end));
+            return {data:rows.slice(from,to+1),count:rows.length};
+          }
+        }),
+        functions:{invoke:async (_, {body})=>({data:{success:true,registeredPlates:trips.map(t=>t.registration),
+          trips:trips.filter(t=>Date.parse(t.start)>=Date.parse(body.start) && Date.parse(t.end)<Date.parse(body.end)),
+          meta:{last_page:1}}})}
+      }
+    });
+    vm.runInContext(source.slice(source.indexOf('function localDay('),source.indexOf('function activityReportRange(')),context);
+    vm.runInContext(source.slice(source.indexOf('function renderShiftMileage('),source.indexOf('function renderShiftRegister(')),context);
+    await context.loadShiftMileage();
+    const html = context.renderShiftMileage();
+    assert.match(html,/Turno central/);
+    assert.match(html,/Turno tardio/);
+    assert.doesNotMatch(html,/Anterior|Seguinte|Intervalo excessivo/);
+    assert.equal(html.split('85.00 km · CarTrack').length-1,2);
+    filter='bb-11-bb';
+    await context.loadShiftMileage();
+    const filtered=context.renderShiftMileage();
+    assert.match(filtered,/Turno tardio/);
+    assert.doesNotMatch(filtered,/Turno central/);
+  });
+}

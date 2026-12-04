@@ -43,7 +43,9 @@
     }
     for (const declaration of declarations) {
       const { entry, exit } = declaration;
-      if (!entry || !exit) continue;
+      if (!entry) continue;
+      declaration.registration = plate(entry.vehicle_plate) || registeredPlates.get(entry.vehicle_id);
+      if (!exit) continue;
       const plates = [registeredPlates.get(entry.vehicle_id), plate(entry.vehicle_plate), plate(exit.vehicle_plate)];
       if (new Set(plates.filter(Boolean)).size > 1) declaration.flags.push('conflicting_vehicle_plate');
     }
@@ -56,7 +58,10 @@
         if(other===s||!other.entry)return false;
         const c=stamp(other.entry.registered_at),d=stamp(other.exit?.registered_at);
         if(c===null||!((c>=a&&c<b)||(d!==null&&c<b&&d>a)))return false;
-        return (other.entry.driver_id===s.entry.driver_id&&other.entry.vehicle_id!==s.entry.vehicle_id)||(other.entry.vehicle_id===s.entry.vehicle_id&&other.entry.driver_id!==s.entry.driver_id);
+        const sameDriver = other.entry.driver_id === s.entry.driver_id;
+        const sameVehicleId = other.entry.vehicle_id === s.entry.vehicle_id;
+        const samePlate = s.registration && s.registration === other.registration;
+        return (sameDriver && !sameVehicleId) || (!sameDriver && (sameVehicleId || samePlate));
       }))s.flags.push('conflicting_declaration');
     }
     const result={groups:[],completed:0,excludedNonCompleted:0,undated:0,invalidTimes:0,identityPending:[],duplicateTrips:0,excludedTestSessions,partial,coverageVerified:false};

@@ -247,3 +247,24 @@ test('a cancelled request cannot hide a completed service with the same platform
   assert.equal(onlyCancelled.excludedNonCompleted,1);
   assert.equal(onlyCancelled.duplicateTrips,1);
 });
+
+test('overlapping form and app shifts for one registration require review across different Fleet IDs', () => {
+  const otherTrip={...trip,id:'t2',source_trip_id:'s2',driver_id:'d2',platform_driver_uuid:'b2',
+    vehicle_id:'v2',platform_vehicle_uuid:'bv2'};
+  const samePlate=[vehicles[0],{...vehicles[1],plate:'AA 00 AA'}];
+  const native={id:'native',driver_id:'d2',vehicle_id:'v2',vehicle_plate:' aa00aa ',
+    started_at:events[0].registered_at,ended_at:events[1].registered_at};
+  for (const module of ['../trip-conference.js','../teste/trip-conference.js']) {
+    const compare=(shift,roster=samePlate)=>require(module).summarize({
+      trips:[trip,otherTrip],events,nativeSessions:[shift],drivers,vehicles:roster,start,end
+    });
+    const overlap=compare(native);
+    assert.equal(overlap.completed,2);
+    assert.deepEqual(overlap.groups.map(g=>g.declarationPending),[1,1]);
+    assert.ok(overlap.groups.every(g=>g.services[0].matches.length===0));
+    assert.equal(compare({...native,ended_at:null}).groups[0].declarationPending,1);
+    assert.equal(compare({...native,vehicle_plate:null}).groups[0].declarationPending,1);
+    assert.equal(compare({...native,started_at:events[1].registered_at,ended_at:null}).groups[0].compatibleDeclarations,1);
+    assert.equal(compare({...native,vehicle_plate:vehicles[1].plate},vehicles).groups[0].compatibleDeclarations,1);
+  }
+});

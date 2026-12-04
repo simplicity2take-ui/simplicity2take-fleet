@@ -53,6 +53,8 @@ The conference reads the plate recorded when an app shift opened and checks it a
 
 If a completed service and an unsuccessful request share a reference, the panel counts the completed record once and lists the unsuccessful request separately. Repeating the reference still marks the query as partial and withholds declaration matches. This preserves the scheduled reviewer's existing completed-service count and makes the panel independent of which status was imported first.
 
+Quando dois motoristas declaram turnos sobrepostos na mesma matrícula, a conferência deixa ambas as associações por confirmar, mesmo que o formulário e a aplicação indiquem identificadores internos de viatura diferentes. A comparação usa a matrícula da entrada ou, quando ausente, a matrícula do registo da viatura. Uma troca no instante da saída permite confirmar o turno anterior. As viagens identificadas continuam a contar.
+
 ## Quilómetros das fichas de entrada e saída
 
 A ficha associa o motorista à viatura e delimita o turno. Numa viatura com CarTrack, o painel apresenta a diferença entre as duas leituras CarTrack. Se faltar uma delas, a distância fica por confirmar. A consulta também respeita matrículas já conhecidas no Fleet e no histórico de viagens.

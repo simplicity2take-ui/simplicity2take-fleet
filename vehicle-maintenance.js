@@ -134,7 +134,7 @@
         .eq('vehicle_id',vehicleId).eq('component_key',componentKey).order('revision',{ascending:false}).limit(11);
       return before ? query.lt('revision',before.revision) : query;
     },describeRule,'versões');
-    let selected, request = 0;
+    let selected, manualReadingDay, request = 0;
     const active = row => row && current() && selected === row;
     const kmValue = input => input.value === '' ? null : input.valueAsNumber;
 
@@ -145,10 +145,11 @@
       const cartrack = row.interval_km ? readCartrack?.() : null;
       const input = assessForm.elements.current_km;
       input.disabled = Boolean(cartrack);
+      const assessmentDay = localDay(Date.now());
+      if (manualReadingDay !== assessmentDay) input.value = '';
       if (!assessForm.reportValidity()) return;
       summary.textContent = 'A consultar…';
       try {
-        const assessmentDay = localDay(Date.now());
         const manualKm = cartrack ? null : kmValue(input);
         const {data,error} = await client.rpc('fleet_maintenance_status',{
           p_vehicle_id:vehicleId, p_component_key:row.component_key,
@@ -163,6 +164,7 @@
           return;
         }
         if (localDay(Date.now()) !== assessmentDay) {
+          input.value = '';
           summary.textContent = 'O dia mudou em Lisboa. Confirma o odómetro de hoje e volta a consultar o estado.';
           return;
         }
@@ -189,6 +191,7 @@
 
     assessForm.onsubmit = event => {event.preventDefault(); assess();};
     assessForm.elements.current_km.oninput = () => {
+      manualReadingDay = localDay(Date.now());
       request++;
       summary.textContent = 'Consulta novamente o estado com esta leitura.';
     };

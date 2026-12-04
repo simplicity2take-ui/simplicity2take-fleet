@@ -202,8 +202,16 @@ const root = path.resolve(__dirname,'..');
     await assessment.filter({hasText:'O dia mudou em Lisboa'}).waitFor({timeout:2000});
     assert.doesNotMatch(await assessment.textContent(),/Leitura introduzida|no limite/);
     await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
-    await assessment.filter({hasText:integrated?'Associação ou leitura CarTrack por confirmar':'Leitura introduzida: 3000 km'}).waitFor();
-    if (integrated) assert.equal(await page.evaluate(()=>window.assessedKm),null);
+    await assessment.filter({hasText:'Quilometragem:'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.assessedKm),null,'Yesterday’s manual reading cannot assess today’s maintenance');
+    if (!integrated) {
+      const currentKm = modal.getByLabel('Odómetro de hoje');
+      assert.equal(await currentKm.inputValue(),'');
+      await currentKm.fill('3012');
+      await modal.getByRole('button',{name:'Consultar estado da manutenção'}).click();
+      await assessment.filter({hasText:'Leitura introduzida: 3012 km'}).waitFor();
+      assert.equal(await page.evaluate(()=>window.assessedKm),3012);
+    }
     const performedOn=modal.getByLabel('Data da intervenção');
     await performedOn.fill('2026-07-15');
     assert.equal(await performedOn.evaluate(input=>input.validity.rangeOverflow),false);

@@ -15,8 +15,8 @@ function installFixture() {
       finished_at: '2026-11-10T10:30:00Z'
     }],
     vehicle_shift_events: [
-      { ...vehicleEvent, id: 'entry', declared_odometer_km:1100, event_kind: 'entry', registered_at: '2026-11-10T09:00:00Z' },
-      { ...vehicleEvent, id: 'exit', declared_odometer_km:1200, event_kind: 'exit', registered_at: '2026-11-10T11:00:00Z' }
+      { ...vehicleEvent, id: 'entry', source_row:2, declared_odometer_km:1100, event_kind: 'entry', registered_at: '2026-11-10T09:00:00Z' },
+      { ...vehicleEvent, id: 'exit', source_row:3, declared_odometer_km:1200, event_kind: 'exit', registered_at: '2026-11-10T11:00:00Z' }
     ]
   };
   window.fixture = { partial: false, reads: 0, events: tables.vehicle_shift_events };
@@ -140,6 +140,10 @@ async function checkMobile(browser) {
     await calculate.click();
     await mileagePanel.getByText('100.00 km · Ficha de turno',{exact:true}).waitFor();
     assert.equal(await mileagePanel.getByRole('alert').count(),0);
+    await page.evaluate(()=>{window.fixture.events[0].review_flags=['source_changed_pending_review'];});
+    const register = page.locator('#activity-turns');
+    await register.getByRole('button',{name:'Consultar turnos'}).click();
+    assert.match(await register.locator('tbody tr').first().innerText(),/Ficha alterada na reimportação/);
     await page.evaluate(()=>{window.fixture.formUnavailable=true;});
     await calculate.click();
     await mileagePanel.getByText('Não foi possível carregar os registos de turno importados.',{exact:true}).waitFor();

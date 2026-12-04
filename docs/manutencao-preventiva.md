@@ -68,3 +68,11 @@ Para repetir o ensaio local, instala as dependências com `npm ci --prefix tools
 O ensaio compara todos os campos das revisões e intervenções, incluindo viatura, componente, autor e hora. Na base recuperada, verifica que a regra desativada continua inativa, que a regra ativa calcula o intervalo e que o motorista continua sem acesso de leitura e gravação. Um administrador regista uma intervenção na cópia e a base rejeita a repetição. A comparação final confirma que a base de origem conserva os dados iniciais.
 
 Este ensaio cobre a base local de manutenção. A recuperação do projeto Supabase alojado e dos ficheiros de armazenamento continua por validar.
+
+## Ensaio conjunto dos módulos de viaturas em 4 de dezembro de 2026
+
+O ensaio local combinou o conteúdo dos PRs #108 (`580528aa`), #109 (`fede4111`), #115 (`920ab746`), #116 (`c2166c93`) e #98 (`75fff7cb`). Ao acrescentar o ramo dos turnos aos quatro ramos de viaturas, o Git assinalou dois blocos em conflito no `index.html` principal, nos endereços da folha de estilos e dos scripts. Ambos os lados alteravam as versões em cache. Escolher apenas o bloco dos turnos retirava os scripts de aquisição e de odómetro manual.
+
+Na cópia isolada, o portal carregou os scripts de turnos do PR #98, os de aquisição e odómetro manual e o módulo de manutenção antes de `app.js`, com uma única inclusão por módulo. A folha de estilos e o script principal usaram identificadores de cache novos para os conteúdos combinados. Na revisão de uma integração posterior, conferir estes dois blocos contra as versões então correntes.
+
+Passaram os cinco ensaios de navegador em ecrã móvel com dados fictícios: aquisição, histórico do odómetro manual, manutenção com CarTrack, conferência de viagens e turnos por QR. O teste `tests/vehicle-portal-scripts.test.cjs` também verifica os módulos presentes no ramo em teste. No ensaio conjunto, retirar o script de aquisição fez o teste falhar.

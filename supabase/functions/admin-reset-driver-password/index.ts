@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isActiveInternalAdmin } from "../internal-admin-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://fleet.simplicity2take.com",
@@ -34,9 +35,21 @@ Deno.serve(async (req) => {
       return json({ ok: false, error: "Sessão inválida." }, 401);
     }
 
+    const { data: callerProfile, error: profileLookupError } = await admin
+      .from("profiles")
+      .select("role,status")
+      .eq("id", caller.id)
+      .maybeSingle();
+    if (profileLookupError) {
+      return json({ ok: false, error: "Não foi possível validar as permissões do utilizador." }, 500);
+    }
+
+    // The primary-account allowlist is an additional restriction, never a substitute
+    // for the active role stored in the Fleet database.
     const adminEmails = new Set(["simplicity2take@gmail.com"]);
-    if (!caller.email || !adminEmails.has(caller.email.toLowerCase())) {
-      return json({ ok: false, error: "Apenas o administrador pode alterar palavras-passe." }, 403);
+    if (!isActiveInternalAdmin(callerProfile) || !caller.email ||
+        !adminEmails.has(caller.email.toLowerCase())) {
+      return json({ ok: false, error: "Apenas o administrador ativo pode alterar palavras-passe." }, 403);
     }
 
     const body = await req.json();
@@ -105,6 +118,7 @@ Deno.serve(async (req) => {
         }).eq("id", driverId);
 
       if (driverUpdateError) {
+        await admin.from("profiles").delete().eq("id", profileId);
         await admin.auth.admin.deleteUser(profileId);
         return json({ ok: false, error: driverUpdateError.message }, 400);
       }

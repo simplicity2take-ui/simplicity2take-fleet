@@ -13,7 +13,8 @@ const fetch=async(url,options={})=>{
  if(url.includes('/rpc/'))return new Response(writeFailure?'failure':'{}',{status:writeFailure?500:200});
  throw Error('Unexpected network access: '+url);
 };
-vm.runInNewContext(code,{Deno:{env:{get:()=> 'test-only'},serve:fn=>handler=fn},fetch,Request,Response,Headers,URL,Date,TextEncoder,Uint8Array,crypto:webcrypto,console:{info:s=>logs.push(JSON.parse(s)),error(){}},Number,Array,JSON,Map,Set});
+const statusHelpers = require('../supabase/functions/uber-report-import/status-import-helpers.ts');
+vm.runInNewContext(code,{...statusHelpers,Deno:{env:{get:()=> 'test-only'},serve:fn=>handler=fn},fetch,Request,Response,Headers,URL,Date,TextEncoder,Uint8Array,crypto:webcrypto,console:{info:s=>logs.push(JSON.parse(s)),error(){}},Number,Array,JSON,Map,Set});
 const request=(query='type=status',method='POST',bearer=true,csv=sourceCsv)=>({method,url:'https://fixture.test/?'+query,headers:new Headers(bearer?{Authorization:'Bearer test-user'}:{}),text:async()=>{bodyReads++;return csv}});
 const writes=()=>calls.filter(c=>c.method==='POST');
 (async()=>{

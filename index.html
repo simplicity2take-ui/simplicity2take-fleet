@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#0f4c81">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <link rel="apple-touch-icon" href="./simplicity2take-logo.jpeg">
-    <link rel="stylesheet" href="./styles.css?v=v63-native-shifts" />
+    <link rel="stylesheet" href="./styles.css?v=fleet-v1-review1" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>window.pdfjsLib && (window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js');</script>
 </head>
@@ -103,6 +103,20 @@
       </main>
     </div>
 
+    <dialog id="manualOdometerDialog" aria-labelledby="manualOdometerTitle">
+      <form class="modal-card">
+        <div class="modal-heading"><h2 id="manualOdometerTitle" data-value></h2><button type="button" class="icon-button" data-close aria-label="Fechar">×</button></div>
+        <p class="section-copy" data-value data-cartrack></p>
+        <label>Quilómetros inteiros no painel da viatura agora<input name="km" type="number" min="0" step="1" max="9007199254740991" required></label>
+        <button class="primary-button" type="submit" disabled>Registar leitura manual</button>
+        <p role="status" data-value data-status></p>
+        <button class="secondary-button" type="button" data-retry-history hidden>Voltar a consultar histórico</button>
+        <h3>Histórico de leituras manuais</h3>
+        <ol data-value></ol>
+        <button class="secondary-button" type="button" data-older hidden>Ver leituras anteriores</button>
+        <p role="status" data-value data-history-status></p>
+      </form>
+    </dialog>
     <dialog id="entityModal">
       <form method="dialog" class="modal-card" id="entityForm">
         <div class="modal-heading">
@@ -118,6 +132,77 @@
           <button class="primary-button" type="submit">Guardar</button>
         </menu>
       </form>
+    </dialog>
+
+    <dialog id="maintenancePlan" aria-labelledby="maintenanceTitle">
+      <form class="modal-card">
+        <div class="modal-heading"><h2 id="maintenanceTitle"></h2><button class="icon-button" data-close type="button" aria-label="Fechar">×</button></div>
+        <label>Regra da viatura<select name="rule"></select></label>
+        <fieldset name="fields" class="form-grid" disabled>
+          <legend>Intervalos de manutenção</legend>
+          <label>Componente ou intervenção<input name="component" list="maintenanceComponents" required></label>
+          <datalist id="maintenanceComponents">
+            <option value="Óleo do motor"></option>
+            <option value="Filtro de óleo"></option>
+            <option value="Filtro de gasóleo"></option>
+            <option value="Filtro de ar"></option>
+            <option value="Filtro do habitáculo"></option>
+            <option value="Pneu dianteiro esquerdo"></option>
+            <option value="Pneu dianteiro direito"></option>
+            <option value="Pneu traseiro esquerdo"></option>
+            <option value="Pneu traseiro direito"></option>
+            <option value="Distribuição"></option>
+            <option value="Bomba de água"></option>
+            <option value="Correia auxiliar"></option>
+            <option value="Discos dianteiros"></option>
+            <option value="Discos traseiros"></option>
+            <option value="Pastilhas dianteiras"></option>
+            <option value="Pastilhas traseiras"></option>
+            <option value="Suspensão"></option>
+          </datalist>
+          <label><input type="checkbox" name="inspection"> Apenas por inspeção</label>
+          <label>Intervalo (km)<input name="interval_km" type="number" min="1" max="2147483647" step="1"></label>
+          <label>Avisar com quantos km de antecedência<input name="warn_km" type="number" min="0" max="2147483647" step="1"></label>
+          <label>Intervalo (dias)<input name="interval_days" type="number" min="1" max="2147483647" step="1"></label>
+          <label>Avisar com quantos dias de antecedência<input name="warn_days" type="number" min="0" max="2147483647" step="1"></label>
+          <label><input name="enabled" type="checkbox" checked> Regra ativa</label>
+          <button type="submit" class="primary-button">Guardar regra</button>
+        </fieldset>
+        <p data-status role="status"></p>
+        <button data-refresh type="button">Consultar regras guardadas</button>
+      </form>
+      <section data-services hidden class="modal-card">
+        <h3 data-service-title></h3>
+        <form data-service-form>
+          <fieldset class="form-grid">
+            <legend>Intervenção concluída</legend>
+            <label>Data da intervenção<input type="date" name="performed_on" required></label>
+            <label>Odómetro na intervenção (km, opcional)<input name="service_km" type="number" min="0" max="2147483647" step="1"></label>
+            <button type="submit">Registar intervenção concluída</button>
+            <button type="button" data-verify-service hidden>Verificar intervenção guardada</button>
+          </fieldset>
+          <p data-service-message aria-live="polite"></p>
+        </form>
+        <form data-assess-form>
+          <label>Odómetro de hoje (km, opcional)<input name="current_km" type="number" min="0" max="2147483647" step="1"></label>
+          <button type="submit">Consultar estado da manutenção</button>
+          <p data-assessment aria-live="polite"></p>
+        </form>
+      </section>
+      <section data-rule-history hidden class="modal-card">
+        <h3>Histórico da regra</h3>
+        <button type="button" data-read-history>Consultar versões</button>
+        <p data-history-status aria-live="polite"></p>
+        <ol></ol>
+        <button type="button" data-older hidden>Ver versões anteriores</button>
+      </section>
+      <section data-service-history hidden class="modal-card">
+        <h3>Histórico de intervenções</h3>
+        <button type="button" data-read-history>Consultar histórico</button>
+        <p data-history-status aria-live="polite"></p>
+        <ol></ol>
+        <button type="button" data-older hidden>Ver intervenções anteriores</button>
+      </section>
     </dialog>
 
     <dialog id="qrModal">
@@ -148,17 +233,45 @@
       </div>
     </dialog>
 
+    <dialog id="acquisitionDialog" aria-labelledby="acquisitionTitle">
+      <form class="modal-card">
+        <div class="modal-heading"><h2 id="acquisitionTitle"></h2><button class="icon-button" type="button" data-close aria-label="Fechar">×</button></div>
+        <fieldset name="fields" class="form-grid" disabled>
+          <legend>Dados da aquisição</legend>
+          <label><span data-label="date">Data de aquisição</span><input type="date" name="transactionDate"></label>
+          <label><span data-label="price">Valor de aquisição (€)</span><input type="text" inputmode="decimal" name="price"></label>
+          <label><span data-label="km">Quilómetros à aquisição</span><input type="text" inputmode="numeric" name="km"></label>
+          <button type="submit" class="primary-button">Guardar aquisição</button>
+          <button type="button" class="secondary-button" data-void-sale hidden>Anular registo de venda</button>
+        </fieldset>
+        <p data-status role="status"></p>
+        <button type="button" class="secondary-button" data-reload hidden>Carregar versão guardada</button>
+        <button type="button" class="secondary-button" data-compare hidden>Conferir compra e venda guardadas</button>
+        <p data-comparison aria-live="polite"></p>
+        <section data-history hidden aria-label="Histórico de aquisição">
+          <h3>Histórico de aquisição</h3>
+          <ul></ul>
+          <button type="button" class="secondary-button" data-older>Ver versões anteriores</button>
+          <p aria-live="polite"></p>
+        </section>
+      </form>
+    </dialog>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-    <script src="./smartdocs-reader.js?v=v4-pdf-loader"></script>
+    <script src="./vehicle-maintenance.js?v=1"></script>
+    <script src="./smartdocs-reader.js?v=fleet-v1-review1"></script>
+    <script src="./cartrack-odometer.js?v=2"></script>
     <script src="./cartrack-ignition.js?v=v3-day"></script>
-    <script src="./shift-mileage.js?v=v1"></script>
-    <script src="./native-shifts.js?v=1"></script>
-    <script src="./native-shift-ui.js?v=2"></script>
-    <script src="./trip-conference.js?v=2"></script>
-    <script src="./trip-conference-ui.js?v=3"></script>
-    <script src="./app.js?v=v66-conference-autoload"></script>
+    <script src="./shift-mileage.js?v=fleet-v1-review1"></script>
+    <script src="./vehicle-acquisition.js?v=7"></script>
+    <script src="./native-shifts.js?v=fleet-v1-review1"></script>
+    <script src="./native-shift-ui.js?v=fleet-v1-review1"></script>
+    <script src="./trip-conference.js?v=fleet-v1-review1"></script>
+    <script src="./trip-conference-ui.js?v=fleet-v1-review1"></script>
+    <script src="./vehicle-manual-odometer.js?v=9"></script>
+    <script src="./app.js?v=fleet-v1-historico"></script>
     <script src="./uber-activity-view.js?v=v9-driver-status-only"></script>
   </body>
 </html>

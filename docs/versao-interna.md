@@ -1,0 +1,80 @@
+# Primeira versão interna do Fleet
+
+Candidata de integração para a SIMPLICITY2TAKE, preparada em 4 de dezembro de 2026 sobre o ramo principal no commit `709f942`. A aceitação operacional está pendente. Os resultados abaixo provêm de dados fictícios.
+
+## Ensaio do gestor
+
+O gerador produz três ficheiros HTML que abrem diretamente em Chrome ou Edge. Utiliza os ficheiros JavaScript do portal e os adaptadores em memória usados nos ensaios de navegador. As páginas bloqueiam ligações de rede. Cada cenário tem dados próprios e recomeça ao recarregar.
+
+```sh
+node tools/build-internal-preview.cjs /tmp/fleet-validacao
+```
+
+| Ficheiro | Operação | Resultado esperado |
+|---|---|---|
+| conference.html | Abrir Atividade → Conferência, selecionar 10/11/2026, procurar AA-00-AA e abrir o detalhe | No dia 10 há um serviço Bolt dentro do turno das 09h00 às 11h00. No conjunto dos dias 9 a 15 há cinco serviços Bolt e cinco Uber. Sábado tem apenas um Uber e domingo tem apenas uma ficha de turno. Uma matrícula diferente produz zero resultados. |
+| transactions.html | Abrir Viaturas → editar AA-00-AA → Dados de aquisição. Guardar um preço fictício, corrigir e abrir o histórico. Abrir Dados de venda e guardar uma data passada. | A revisão aumenta e os valores anteriores continuam consultáveis. A aquisição e a venda têm históricos próprios. |
+| maintenance.html | Editar a mesma matrícula → Manutenção preventiva. Criar «Filtro sintético», intervalo de 2 000 km e antecedência de 200 km. | A regra aparece na ficha com a primeira versão. A avaliação pede uma intervenção de referência. Os intervalos são exemplos de teste. |
+
+A navegação fora destes percursos pode requerer serviços que o ensaio não fornece. A autenticação, o envio de documentos e as importações com fornecedores são verificados separadamente. Utilizar exclusivamente valores fictícios.
+
+## Cobertura do núcleo
+
+| Área | Verificado | Validação ainda necessária |
+|---|---|---|
+| Viaturas e motoristas | Login por telefone, perfis, mudança de sessão e preservação do estado do motorista nas importações. A gravação conjunta da viatura e das associações é atómica. Arquivar uma viatura ou desativar um motorista fecha as associações sem apagar o histórico. As eliminações diretas destes registos e dos intervalos de associação ficam retiradas aos clientes autenticados. | Aplicar a migração candidata apenas em homologação e ensaiar criação, edição, transferência, arquivo e desativação com utilizadores fictícios. Uma associação iniciada no próprio dia não pode ser retirada porque os intervalos atuais só guardam datas; o gestor recebe uma indicação para a rever no dia seguinte. |
+| Documentação e QR | Papéis distintos, autorização por viatura, documentos expirados, limpeza após mudança de conta, consulta móvel de PDF e imagem, regras SQL de acesso e proteção do envio. | Rever permissões preexistentes do arquivo externo. Exercitar carregamento, consulta e recuperação de um ficheiro fictício num armazenamento de homologação. |
+| Turnos e conferência | Entrada por QR, persistência após recarga, saída, duplicados, conflitos entre fichas e aplicações e atribuição de viagens Uber/Bolt. Resultados parciais ficam sinalizados. | O ensaio em Chromium percorreu os sete dias e comparou serviços e declarações fictícias. Falta a homologação do circuito de importação até à consulta. |
+| Cartrack e odómetro | A ficha identifica o motorista e a viatura. Com Cartrack associado prevalecem as leituras do carro. Uma falha ou uma consulta parcial não autoriza assumir km da ficha. Sem associação confirmada ao Cartrack, as leituras válidas de entrada e saída permitem apurar km. | Validar a correspondência matrícula/dispositivo e as permissões de leitura num ambiente autorizado. |
+| Uber e Bolt | Importador de relatórios Uber com verificação de administrador e pré-visualização. O botão «Consultar frota Bolt» usa uma função dedicada a pré-visualização que nunca grava. Bolt valida o perfil e a empresa configurada antes de ler a frota. A ação de gravação exige a opção do servidor e confirmação do gestor. Conflitos de atribuição são sinalizados. O ensaio de histórico verifica rollback de importações conflitantes. | A sincronização de cadastro Bolt ainda pode gravar parcialmente se falhar a meio. Manter a gravação desligada até validar aplicação transacional, concorrência e recuperação. Cobertura de viagens e acesso dos fornecedores por confirmar. |
+| Aquisição, venda e manutenção | Valores em cêntimos, desconhecidos, revisão e anulação da venda, histórico por viatura. Regras preventivas, intervenções e avisos. Recuperação de aquisições, vendas, regras, intervenções e odómetros numa segunda base isolada, com verificação de permissões. | Conferir o esquema da instância de homologação e o restauro completo das identidades e dos ficheiros binários no armazenamento. |
+
+## Revisão dos 23 PRs abertos no início da integração
+
+| PRs | Decisão para a primeira versão |
+|---|---|
+| #95 e #97 | Integrados pela ordem das dependências. Incluem categorias documentais, acesso e ensaios de permissões. |
+| #38, #39, #40 e #96 | Integrado #96, que recupera os controlos de erros externos, normalização e duplicados no código Cartrack atual. |
+| #108, #109, #115 e #116 | Integrados. Odómetro Cartrack e manual, compra, venda e manutenção partilham a ficha da viatura. |
+| #98 | Integrado para os turnos, quilómetros e conferência de viagens. |
+| #31 | Integrado. Resolvida uma dupla leitura da sessão e declaração repetida da variável de perfis ao combinar com a autorização do ramo principal. |
+| #33, #34 e #35 | Integrados em sequência. Preservam atribuições, verificam conflitos e documentam o contrato transacional que falta validar. |
+| #41 | O portal combinado já implementa QR autenticado, consulta de documentos e limpeza da sessão. Recuperar pontualmente qualquer diferença necessária após validação com o gestor. |
+| #30 | Relatório operacional mais abrangente em ramo divergente. A V1 utiliza a conferência integrada. O relatório agregado e os recebimentos seguem para o fecho semanal. |
+| #32, #36 e #37 | Preparação multiempresa e políticas dependentes, fora deste lançamento. Rever separadamente os controlos de identidade e histórico do #37 aplicáveis à empresa interna. |
+| #28 e #29 | Recrutamento e admissão passam à fase posterior. |
+| #112 | Preservado como plano diretor e trabalho fiscal e legislativo. Retomar depois da aceitação do núcleo. |
+
+## Ensaios reproduzíveis
+
+Com Node 24, executar na raiz do repositório, com as dependências do ficheiro de bloqueio.
+
+```sh
+npm ci --prefix tools/driver-lifecycle-tests
+node --test tests/*.test.cjs
+node tests/native-shifts-db.mjs
+npm test --prefix tools/driver-lifecycle-tests
+node tests/bolt-trip-history-db.mjs
+```
+
+A bateria Node passou 308 testes sem omissões. O ensaio integrado instala as políticas de acesso e os módulos do núcleo na mesma base de dados fictícia. Após um turno por QR, grava aquisição, venda, manutenção e odómetro, recupera a base e verifica os mesmos registos como administrador, motorista associado e outro motorista. O restauro inclui os metadados documentais. Os ficheiros binários e o serviço de autenticação ficam para homologação. A regressão de ciclo de vida troca uma associação numa transação, conserva o intervalo anterior, rejeita a perda de uma associação iniciada no próprio dia, arquiva a viatura, desativa o motorista e confirma que os clientes autenticados não podem apagar o histórico. O reset da palavra-passe exige simultaneamente a conta principal autorizada e um perfil administrativo ativo, antes de ler os parâmetros do pedido; uma criação interrompida remove também o perfil incompleto. Os três comandos adicionais passaram os ensaios de turnos, sincronização de perfis e histórico Bolt. Os ensaios Chromium passaram para mudança de conta, visualização documental, QR e turnos, odómetro, conferência, transações e manutenção. O ensaio `tests/internal-preview-browser.cjs` abre os três ficheiros gerados, executa uma operação em cada um e verifica a ausência de pedidos HTTP.
+
+Os ensaios de navegador usam Playwright e Chromium. A pré-visualização de PDF utiliza PDF.js 3.11.174. O ensaio de turnos utiliza um servidor de ficheiros local em 127.0.0.1:8127. Para incluir Cartrack no ensaio da manutenção, usar `FLEET_TEST_CARTRACK_MAINTENANCE=1`. As verificações Deno da Bolt e da Uber têm workflows próprios no PR.
+
+## Ordem de lançamento
+
+1. Rever a candidata e percorrer os cenários offline com o gestor.
+2. Ensaiar o conjunto de SQL, Auth, funções e armazenamento numa instância descartável com dados exclusivamente fictícios. Verificar os papéis, as políticas documentais e o restauro integral. Desativar agendamentos, comunicações e gravações nos fornecedores durante o ensaio.
+3. Confirmar cobertura das importações, regra de quilometragem e consistência das atribuições. Registar o resultado e os desvios antes de solicitar autorização para produção.
+4. Depois da preparação da V1, continuar oficina e sinistros (#99–#101), operações e reconciliação (#102), documentos e administração (#103–#104), rentabilidade, fiscalidade e legislação (#105–#107). Os requisitos #110–#114 ficam registados no plano diretor. A abertura a outras empresas fica adiada e o Fleet continua independente de EV PARTS.
+
+
+### Resumo semanal Bolt
+
+Os dois portais contam apenas viagens Bolt com estado de conclusão explícito e uma hora do serviço. Para escolher a semana de Lisboa usam o fim, a chegada, a recolha ou a aceitação, por esta ordem. No ensaio de regressão, a versão anterior contou seis viagens onde os registos confirmavam duas. O aviso de histórico parcial aparece quando existem mais de 5 000 registos das duas plataformas e desaparece ao terminar a sessão.
+
+As listas de pessoas, viaturas, documentos e candidaturas começam vazias e são preenchidas com os dados permitidos pela sessão. O ensaio offline fornece as suas próprias fichas fictícias.
+
+### Preservação do histórico operacional
+
+A migração candidata `20261204170000_internal_fleet_lifecycle.sql` mantém a primeira versão limitada à SIMPLICITY2TAKE. A edição deixa de apagar e recriar `vehicle_assignments`: uma única função autenticada grava a viatura, fecha apenas os intervalos retirados e cria os novos. As ações do portal passam a **Arquivar** e **Desativar**. Não existe eliminação definitiva de viaturas ou motoristas no portal. A migração revoga também a alteração e eliminação direta dos intervalos de associação pelos clientes autenticados. Deve ser validada na instância descartável antes de qualquer pedido de publicação.

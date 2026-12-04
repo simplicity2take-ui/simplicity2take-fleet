@@ -7,7 +7,7 @@ function installFixture() {
   const profile = { id: 'admin', role: 'admin', status: 'Ativo', full_name: 'Administrador de teste' };
   const vehicle = { id: 'vehicle', plate: 'AA-00-AA' };
   const driver = { id: 'driver', full_name: 'Motorista de teste' };
-  const vehicleEvent = { vehicle_id: vehicle.id, driver_id: driver.id, vehicle_plate: vehicle.plate };
+  const vehicleEvent = { driver_name: driver.full_name, vehicle_id: vehicle.id, driver_id: driver.id, vehicle_plate: vehicle.plate };
   const tables = {
     profiles: [profile], drivers: [driver], vehicles: [vehicle],
     platform_trip_records: [{
@@ -26,7 +26,12 @@ function installFixture() {
       async getSession() { return { data: { session: { user: { id: profile.id } } } }; }
     },
     functions:{async invoke(name,{body}) {
-      if (name!=='cartrack-history' || !body.includeVehicleRoster) throw Error('Unexpected request');
+      if (name!=='cartrack-history' || body.includeVehicleRoster !== (body.page === 1)) throw Error('Unexpected request');
+      if (window.fixture.historyFailure === 'offline') throw Error('Network unavailable');
+      if (window.fixture.historyFailure === 'second-page') {
+        if (body.page === 2) return {error:{message:'Service unavailable'}};
+        return {data:{success:true,meta:{last_page:2,total:2},registeredPlates:[],trips:[{id:'first',registration:'BB11BB'}]}};
+      }
       return {data:{success:true,meta:{last_page:1,total:0},trips:[],registeredPlates:window.fixture.roster}};
     }},
     from(table) {
@@ -42,6 +47,7 @@ function installFixture() {
         range(start, end) { rows = rows.slice(start, end + 1); return this; },
         then(resolve) {
           window.fixture.reads++;
+          if (table === 'vehicle_shift_events' && window.fixture.formUnavailable) return resolve({error:{message:'Offline'}});
           return resolve({ data: single ? rows[0] : rows, count: window.fixture.partial && table === 'vehicles' ? null : count });
         }
       };
@@ -106,8 +112,8 @@ async function checkMobile(browser) {
     await page.evaluate(()=>{
       const previous = window.fixture.events[1];
       window.fixture.events.push(
-        {...previous,id:'next-entry',driver_id:'other',event_kind:'entry',registered_at:'2026-11-10T11:05:00Z',declared_odometer_km:1190},
-        {...previous,id:'next-exit',driver_id:'other',registered_at:'2026-11-10T11:55:00Z',declared_odometer_km:1210}
+        {...previous,id:'next-entry',driver_id:'other',driver_name:'Segundo motorista',event_kind:'entry',registered_at:'2026-11-10T11:05:00Z',declared_odometer_km:1190},
+        {...previous,id:'next-exit',driver_id:'other',driver_name:'Segundo motorista',registered_at:'2026-11-10T11:55:00Z',declared_odometer_km:1210}
       );
     });
     await calculate.click();
@@ -118,6 +124,26 @@ async function checkMobile(browser) {
     await calculate.click();
     await page.getByText('10.00 km · Ficha de turno',{exact:true}).waitFor();
     assert.equal(await warning.count(),0);
+    const mileagePanel = calculate.locator('xpath=ancestor::article');
+    for (const failure of ['offline','second-page']) {
+      await page.evaluate(mode=>{window.fixture.historyFailure=mode;}, failure);
+      await calculate.click();
+      await mileagePanel.getByRole('alert').waitFor();
+      const firstShift = mileagePanel.locator('tbody tr').first();
+      assert.equal(await mileagePanel.locator('tbody tr').count(),2);
+      assert.match(await firstShift.innerText(),/Motorista de teste/);
+      assert.match(await firstShift.innerText(),/AA-00-AA/);
+      assert.match(await firstShift.innerText(),/Histórico parcial/);
+      assert.doesNotMatch(await mileagePanel.innerText(),/km · Ficha de turno/);
+    }
+    await page.evaluate(()=>{window.fixture.historyFailure=null;});
+    await calculate.click();
+    await mileagePanel.getByText('100.00 km · Ficha de turno',{exact:true}).waitFor();
+    assert.equal(await mileagePanel.getByRole('alert').count(),0);
+    await page.evaluate(()=>{window.fixture.formUnavailable=true;});
+    await calculate.click();
+    await mileagePanel.getByText('Não foi possível carregar os registos de turno importados.',{exact:true}).waitFor();
+    assert.equal(await mileagePanel.locator('tbody tr').count(),0);
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

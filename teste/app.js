@@ -1453,8 +1453,9 @@ async function loadShiftMileage() {
   const request={loading:true,day,filter},userId=state.sessionUserId;
   state.shiftMileage=request;renderActivity();
   const current=()=>state.shiftMileage===request&&state.sessionUserId===userId&&state.profile?.role==="admin";
+  let form;
   try {
-    const form = await readShiftEvents(new Date(start).toISOString(), new Date(end).toISOString(), current);
+    form = await readShiftEvents(new Date(start).toISOString(), new Date(end).toISOString(), current);
     if (!form || !current()) return;
     const events = form.rows, trips = [];
     let registeredPlates = null;
@@ -1478,7 +1479,15 @@ async function loadShiftMileage() {
       if(page===10)partial=true;
     }
     if(current())state.shiftMileage={day,filter,dayStart,dayEnd,events,trips,partial,registeredPlates};
-  }catch(error){if(current())state.shiftMileage={day,filter,error:error.message};}
+  } catch {
+    if (!current()) return;
+    if (form) {
+      state.shiftMileage = {day,filter,dayStart,dayEnd,events:form.rows,trips:[],registeredPlates:null,partial:true,
+        error:"Não foi possível concluir a consulta ao CarTrack. Os quilómetros ficam por confirmar."};
+    } else {
+      state.shiftMileage = {day,filter,error:"Não foi possível carregar os registos de turno importados."};
+    }
+  }
   if(state.activeView==="activity"&&state.sessionUserId===userId&&state.profile?.role==="admin")renderActivity();
 }
 

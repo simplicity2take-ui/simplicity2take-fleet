@@ -77,4 +77,6 @@ As listas de pessoas, viaturas, documentos e candidaturas começam vazias e são
 
 ### Preservação do histórico operacional
 
+Se uma associação começar numa data futura, o Fleet pede ao gestor para rever o agendamento antes de arquivar a viatura ou desativar o motorista. A verificação abrange tanto o botão Desativar como a edição da ficha. O ensaio com uma associação a começar amanhã confirma que os três pedidos conservam os intervalos, o estado da viatura e os dados do motorista. A gravação da viatura volta a verificar o estado dos motoristas depois de obter o bloqueio usado pela desativação.
+
 A migração candidata `20261204170000_internal_fleet_lifecycle.sql` mantém a primeira versão limitada à SIMPLICITY2TAKE. A edição deixa de apagar e recriar `vehicle_assignments`: uma única função autenticada grava a viatura, fecha apenas os intervalos retirados e cria os novos. As ações do portal passam a **Arquivar** e **Desativar**. Não existe eliminação definitiva de viaturas ou motoristas no portal. A migração revoga também a alteração e eliminação direta dos intervalos de associação pelos clientes autenticados. Deve ser validada na instância descartável antes de qualquer pedido de publicação.

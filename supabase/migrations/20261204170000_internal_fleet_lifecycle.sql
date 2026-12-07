@@ -56,6 +56,8 @@ begin
   ) then
     raise exception 'A lista de motoristas contém valores repetidos ou inválidos' using errcode = '22023';
   end if;
+  -- Read status under the same lock used for driver deactivation.
+  lock table public.vehicle_assignments in share row exclusive mode;
   if exists (
     select 1
     from unnest(v_driver_ids) requested(driver_id)
@@ -64,9 +66,6 @@ begin
   ) then
     raise exception 'Só podem ser associados motoristas ativos' using errcode = '23514';
   end if;
-
-  -- Serialize assignment replacement with archive/deactivation and provider imports.
-  lock table public.vehicle_assignments in share row exclusive mode;
 
   if v_vehicle_id is null then
     if p_status <> 'Ativo' and cardinality(v_driver_ids) > 0 then
@@ -192,6 +191,13 @@ begin
   if p_status = 'Inativo' and v_existing_status is distinct from 'Inativo' then
     if exists (
       select 1 from public.vehicle_assignments
+      where driver_id = p_driver_id and active_from > current_date
+    ) then
+      raise exception 'Existe uma associação futura. Reveja o agendamento antes de continuar.'
+        using errcode = '22023';
+    end if;
+    if exists (
+      select 1 from public.vehicle_assignments
       where driver_id = p_driver_id and active_from = current_date
         and (active_until is null or active_until >= current_date)
     ) then
@@ -236,6 +242,13 @@ begin
   if not found then raise exception 'Viatura não encontrada' using errcode = 'P0002'; end if;
   if exists (
     select 1 from public.vehicle_assignments
+    where vehicle_id = p_vehicle_id and active_from > current_date
+  ) then
+    raise exception 'Existe uma associação futura. Reveja o agendamento antes de continuar.'
+      using errcode = '22023';
+  end if;
+  if exists (
+    select 1 from public.vehicle_assignments
     where vehicle_id = p_vehicle_id and active_from = current_date
       and (active_until is null or active_until >= current_date)
   ) then
@@ -271,6 +284,13 @@ begin
   lock table public.vehicle_assignments in share row exclusive mode;
   perform 1 from public.drivers where id = p_driver_id for update;
   if not found then raise exception 'Motorista não encontrado' using errcode = 'P0002'; end if;
+  if exists (
+    select 1 from public.vehicle_assignments
+    where driver_id = p_driver_id and active_from > current_date
+  ) then
+    raise exception 'Existe uma associação futura. Reveja o agendamento antes de continuar.'
+      using errcode = '22023';
+  end if;
   if exists (
     select 1 from public.vehicle_assignments
     where driver_id = p_driver_id and active_from = current_date

@@ -67,8 +67,25 @@ test('internal fleet lifecycle preserves assignments and blocks hard deletion', 
 
     await db.exec('reset role');
     await db.query('update vehicle_assignments set active_from=current_date-1 where driver_id=$1',[id(11)]);
+    await db.query('insert into vehicle_assignments(vehicle_id,driver_id,active_from) values($1,$2,current_date+1)',[id(20),id(11)]);
     await db.exec('set role authenticated');
     await login(1);
+    const snapshot = async () => (await db.query('select * from vehicle_assignments order by id')).rows;
+    const before = await snapshot();
+    for (const [query,args] of [
+      ['select s2t_archive_internal_vehicle($1)',[id(20)]],
+      ['select s2t_deactivate_internal_driver($1)',[id(11)]],
+      ["select s2t_update_internal_driver($1,'Alterado','','','Inativo')",[id(11)]]
+    ]) {
+      await assert.rejects(db.query(query,args), /associação futura/);
+      assert.deepEqual(await snapshot(), before);
+      assert.equal((await db.query('select status from vehicles where id=$1',[id(20)])).rows[0].status,'Ativo');
+      assert.deepEqual((await db.query('select full_name,status from drivers where id=$1',[id(11)])).rows[0],
+        {full_name:'Motorista B',status:'Ativo'});
+    }
+    await db.exec('reset role');
+    await db.exec('delete from vehicle_assignments where active_from > current_date');
+    await db.exec('set role authenticated');
     const archived = (await db.query('select public.s2t_archive_internal_vehicle($1) as result',[id(20)])).rows[0].result;
     assert.equal(archived.status, 'Inativo');
     assert.equal(Number(archived.closed_assignments), 1);

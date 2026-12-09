@@ -40,6 +40,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     'vehicle-transaction-check','vehicle-maintenance-rules','vehicle-manual-odometer']) await install('supabase/sql/'+module+'.sql');
   await db.exec('alter table drivers add column email text, add column phone text; alter table vehicles add column vehicle_year integer, add column vin text');
   await install('supabase/migrations/20261204170000_internal_fleet_lifecycle.sql');
+  await install('supabase/migrations/20261209100000_internal_vehicle_read_boundary.sql');
   await db.query('insert into fleet_private.shift_access(driver_id) values($1)',[driverId]);
   await db.exec('set role authenticated');
   await identity(db, driver);
@@ -104,6 +105,11 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   assert.equal((await db.query('select status from vehicles where id=$1',[car])).rows[0].status,'Manutenção');
   await db.query(...lifecycleRequests[0]);
   assert.equal((await db.query('select status from vehicles where id=$1',[car])).rows[0].status,'Inativo');
+  await identity(db,driver);
+  assert.deepEqual((await db.query('select * from vehicles')).rows,[]);
+  assert.deepEqual((await db.query('select * from documents')).rows,[]);
+  assert.equal((await db.query('select * from driver_shift_sessions')).rows.length,1);
+  await identity(db,admin);
   await db.query(...lifecycleRequests[3]);
   assert.equal((await db.query('select status from drivers where id=$1',[driverId])).rows[0].status,'Inativo');
   await db.query("select s2t_update_internal_driver($1,'Motorista de ensaio','','','Ativo')",[driverId]);

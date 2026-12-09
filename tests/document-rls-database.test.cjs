@@ -31,10 +31,14 @@ test('document SELECT policy with repository helpers and overlapping RLS policie
   await db.exec(`
     CREATE POLICY "s2t documents select" ON documents FOR SELECT TO authenticated USING (true);
     CREATE POLICY "fixture independent grant" ON documents FOR SELECT TO authenticated USING (true);
+    CREATE POLICY "fixture independent vehicles" ON vehicles FOR SELECT TO authenticated USING (true);
   `);
   const candidate = await read('docs/review-proposals/documents-driver-read-policy.sql');
   await db.exec(candidate);
   await db.exec(candidate);
+  const vehicleBoundary = await read('supabase/migrations/20261209100000_internal_vehicle_read_boundary.sql');
+  await db.exec(vehicleBoundary);
+  await db.exec(vehicleBoundary);
   const admin = uuid(1), alice = uuid(2), bob = uuid(3), orphan = uuid(4);
   const driverA = uuid(11), driverB = uuid(12);
   await db.exec(`
@@ -47,9 +51,11 @@ test('document SELECT policy with repository helpers and overlapping RLS policie
   `);
   const today = "(now() AT TIME ZONE 'Europe/Lisbon')::date";
   await db.exec(`
+    INSERT INTO vehicles VALUES (1),(2),(3),(4),(5),(6),(7);
     INSERT INTO vehicle_assignments VALUES
       (1, '${driverA}', true, ${today}, ${today}), (2, '${driverB}', true, ${today}, null),
-      (3, '${driverA}', true, ${today}-4, ${today}-1), (4, '${driverA}', true, ${today}+1, null);
+      (3, '${driverA}', true, ${today}-4, ${today}-1), (4, '${driverA}', true, ${today}+1, null),
+      (5, '${driverA}', false, ${today}, null), (6, '${driverA}', true, null, null), (7, '${driverA}', null, ${today}, null);
     INSERT INTO documents VALUES
       ('alice', '${driverA}', null, null), ('bob', '${driverB}', null, null),
       ('expired', '${driverA}', null, ${today}-1), ('shared', null, null, ${today}),
@@ -61,11 +67,11 @@ test('document SELECT policy with repository helpers and overlapping RLS policie
       ('car-2', '${driverA}', true), ('bob', '${driverA}', true);
   `);
 
-  async function visible(role, subject) {
+  async function visible(role, subject, table = 'documents') {
     await db.exec(role === 'anon' ? 'SET LOCAL ROLE anon' : 'SET LOCAL ROLE authenticated');
     try {
       await db.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [subject]);
-      const result = await db.query('SELECT id FROM documents ORDER BY id');
+      const result = await db.query('SELECT id FROM '+table+' ORDER BY id');
       return result.rows.map(row => row.id);
     } finally {
       await db.exec('RESET ROLE');
@@ -73,6 +79,17 @@ test('document SELECT policy with repository helpers and overlapping RLS policie
   }
   const all = ['alice', 'bob', 'car-1', 'car-2', 'car-3', 'car-4', 'expired', 'invalid', 'private', 'revoked', 'shared'];
   assert.deepEqual(await visible('authenticated', admin), all);
+  const vehicles = (role, user) => visible(role,user,'vehicles');
+  assert.deepEqual(await vehicles('authenticated',admin),[1,2,3,4,5,6,7]);
+  assert.deepEqual(await vehicles('authenticated',alice),[1,7]);
+  assert.deepEqual(await vehicles('authenticated',bob),[2]);
+  assert.deepEqual(await vehicles('authenticated',orphan),[]);
+  assert.deepEqual(await vehicles('authenticated',''),[]);
+  assert.deepEqual(await vehicles('anon',''),[]);
+  await db.exec('DROP POLICY "fixture independent vehicles" ON vehicles');
+  assert.deepEqual(await vehicles('authenticated',alice),[1,7]);
+  assert.deepEqual(await vehicles('authenticated',bob),[2]);
+  await db.exec('CREATE POLICY "fixture independent vehicles" ON vehicles FOR SELECT TO authenticated USING (true)');
   assert.deepEqual(await visible('authenticated', alice), ['alice', 'car-1', 'shared']);
   assert.deepEqual(await visible('authenticated', bob), ['bob', 'car-2']);
   assert.deepEqual(await visible('authenticated', orphan), []);
@@ -81,11 +98,15 @@ test('document SELECT policy with repository helpers and overlapping RLS policie
 
   await db.query("UPDATE drivers SET status = 'Inativo' WHERE id = $1", [driverA]);
   assert.deepEqual(await visible('authenticated', alice), []);
+  assert.deepEqual(await vehicles('authenticated',alice),[]);
   await db.query("UPDATE profiles SET status = 'Inativo' WHERE id = $1", [bob]);
   assert.deepEqual(await visible('authenticated', bob), []);
+  assert.deepEqual(await vehicles('authenticated',bob),[]);
   await db.query("UPDATE profiles SET role = 'candidate', status = 'Ativo' WHERE id = $1", [bob]);
   assert.deepEqual(await visible('authenticated', bob), []);
+  assert.deepEqual(await vehicles('authenticated',bob),[]);
   await db.query('UPDATE profiles SET status = null WHERE id = $1', [admin]);
   assert.deepEqual(await visible('authenticated', admin), []);
+  assert.deepEqual(await vehicles('authenticated',admin),[]);
   await db.exec('ROLLBACK');
 });

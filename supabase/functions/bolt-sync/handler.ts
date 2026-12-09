@@ -15,7 +15,7 @@ const BOLT_API_BASE = "https://node.bolt.eu/fleet-integration-gateway-v2";
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: corsHeaders });
 }
-import { assertCompatibleExternalId, assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, decideAssignment, hasOtherDriverAssignment, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusForSync, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
+import { assertCompatibleExternalId, assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusForSync, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
 import { extractBoltCompanies, fetchAllBoltPages } from "./bolt-v2.ts";
 
 async function getBoltToken() {
@@ -160,58 +160,18 @@ async function upsertDriver(admin: any, driver: any, vehicleByBoltId: Map<string
   let assignedVehicle = activeVehicleId ? vehicleByBoltId.get(activeVehicleId) : null;
   if (!assignedVehicle && activePlate) assignedVehicle = vehicleByPlate.get(activePlate) || null;
   let assignmentAction: "none" | "unchanged" | "created" | "conflict" = "none";
-  if (assignedVehicle?.id && (row.status !== "Ativo" || assignedVehicle.status !== "Ativo")) {
-    // External reports cannot override an administrative lifecycle decision.
-    assignmentAction = "conflict";
-  } else if (assignedVehicle?.id) {
-    // Never delete assignment history during an external sync. If a different
-    // active assignment exists, flag it for review instead of silently replacing it.
-    const assignmentDate = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Europe/Lisbon", year: "numeric", month: "2-digit", day: "2-digit"
-    }).format(new Date(now));
-    // A proposed assignment has no end date, so future intervals matter too.
-    // Unknown starts and explicitly revoked intervals require manual review.
-    const requiresReview = (assignment: any) =>
-      assignment.active === false || !assignment.active_from || assignment.active_from > assignmentDate;
-    const activeResult = await admin.from("vehicle_assignments")
-      .select("id, vehicle_id, active, active_from")
-      .eq("driver_id", row.id)
-      .or(`active_until.is.null,active_until.gte.${assignmentDate}`);
-    if (activeResult.error) throw activeResult.error;
-    const activeAssignments = activeResult.data || [];
-
-    // Check the other side of the relationship as well: another driver may
-    // already have this vehicle active. This is a fail-closed pre-insert check;
-    // a database transaction/constraint is still required to prevent races.
-    const vehicleActiveResult = await admin.from("vehicle_assignments")
-      .select("id, driver_id, active, active_from")
-      .eq("vehicle_id", assignedVehicle.id)
-      .or(`active_until.is.null,active_until.gte.${assignmentDate}`);
-    if (vehicleActiveResult.error) throw vehicleActiveResult.error;
-    const vehicleHasOtherDriver = hasOtherDriverAssignment(
-      vehicleActiveResult.data || [],
-      row.id,
-    );
-
-    const decision = decideAssignment(activeAssignments, assignedVehicle.id);
-    if (vehicleHasOtherDriver || activeAssignments.some(requiresReview) ||
-        (vehicleActiveResult.data || []).some(requiresReview)) {
-      assignmentAction = "conflict";
-    } else if (decision === "unchanged") {
-      assignmentAction = "unchanged";
-    } else if (decision === "conflict") {
-      assignmentAction = "conflict";
-    } else {
-      const assignment = await admin.from("vehicle_assignments").insert({
-        vehicle_id: assignedVehicle.id,
-        driver_id: row.id,
-        active_from: assignmentDate,
-        active_until: null,
-        source: "bolt"
-      });
-      if (assignment.error) throw assignment.error;
-      assignmentAction = "created";
+  if (assignedVehicle?.id) {
+    // The database rechecks both statuses and all intervals under the same
+    // transaction lock as manual lifecycle edits. Never fall back to an insert.
+    const assignment = await admin.rpc("s2t_review_internal_bolt_assignment", {
+      p_driver_id: row.id,
+      p_vehicle_id: assignedVehicle.id
+    });
+    if (assignment.error) throw assignment.error;
+    if (!["created", "unchanged", "conflict"].includes(assignment.data)) {
+      throw new Error("Resultado inesperado da revisão de associação Bolt.");
     }
+    assignmentAction = assignment.data;
   }
   return { row, created, assignedVehicleId: assignedVehicle?.id || null, assignmentAction };
 }

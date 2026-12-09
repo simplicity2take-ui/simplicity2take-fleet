@@ -1,6 +1,6 @@
 # Bolt assignment concurrency — transactional RPC contract
 
-**Status: design only.** This document does not add a migration, deploy a function, enable Bolt writes, call the live Bolt API, or change production data.
+**Status: original multi-company design; internal candidate described below.** No production deployment, live Bolt write or production data change is authorized.
 
 ## Why the PR #34 check is not sufficient
 
@@ -79,3 +79,7 @@ The concurrency tests must use two independent database sessions/connections and
 - [ ] Edge Function calls the RPC instead of inserting assignments directly.
 - [ ] Full import partial-failure/idempotency design is completed separately.
 - [ ] Explicit approval obtained before any production migration, deployment or live Bolt write.
+
+## Candidata interna (9 de dezembro de 2026)
+
+A decisão posterior do proprietário adiou a abertura multiempresa. O PR #117 contém a migração candidata `20261209110000_internal_bolt_assignment_rpc.sql` e a chamada pelo Edge Function, apenas para o esquema de empresa única. A função exige `service_role`, verifica estados sob bloqueio e considera também intervalos futuros que se sobreporiam a uma nova associação sem termo. A data vem do PostgreSQL no fuso de Lisboa, não do cliente. O ensaio PGlite verifica funcionalidade, permissões, rollback e a presença do bloqueio na transação; não prova concorrência entre sessões independentes. A secção anterior mantém-se como requisito para uma futura versão multiempresa. A escrita integral Bolt continua bloqueada por defeito; faltam os ensaios reais de concorrência em homologação e a atomicidade da importação completa. Não instalar em produção sem autorização.

@@ -59,48 +59,27 @@ for (const portal of ['app.js','teste/app.js']) {
   });
 }
 
-test('Bolt assignment review uses Lisbon dates and does not create assignments over future or inactive records',async () => {
-  const cases = [
-    {label:'new', expected:'created'},
-    {label:'closed yesterday',driverRows:[{vehicle_id:'v',active_from:'2026-07-01',active_until:'2026-07-10'}],expected:'created'},
-    {label:'other current vehicle',driverRows:[{vehicle_id:'other',active_from:'2026-07-11',active_until:null}],expected:'conflict'},
-    {label:'duplicate current',driverRows:[{vehicle_id:'v',active_from:'2026-07-11'},{vehicle_id:'v',active_from:'2026-07-01'}],expected:'conflict'},
-    {label:'matching today', driverRows:[{vehicle_id:'v', active_from:'2026-07-11',active_until:null}], expected:'unchanged'},
-    {label:'future same driver', driverRows:[{vehicle_id:'v',active_from:'2026-07-12',active_until:null}], expected:'conflict'},
-    {label:'future other driver', vehicleRows:[{driver_id:'other',active_from:'2026-07-12',active_until:null}], expected:'conflict'},
-    {label:'revoked assignment', driverRows:[{vehicle_id:'v',active:false,active_from:'2026-07-10',active_until:null}],expected:'conflict'},
-    {label:'missing start',driverRows:[{vehicle_id:'v',active_from:null,active_until:null}],expected:'conflict'},
-    {label:'inactive driver',driverStatus:'Inativo',expected:'conflict'},
-    {label:'maintenance vehicle',vehicleStatus:'Manutenção',expected:'conflict'}
-  ];
-  for (const scenario of cases) {
-    const inserts=[];
-    const dayQueries=[];
-    const existing={id:'d',status:scenario.driverStatus||'Ativo',bolt_driver_uuid:'bolt-d'};
-    const admin={from(table){
-      const filters={};
-      const chain={
-        select(){return chain;},eq(col,val){filters[col]=val;return chain;},
-        lte(col,val){filters[col]=val;dayQueries.push(val);return chain;},
-        or(expression){dayQueries.push(expression);filters.endDate=expression.split(".").pop();return chain;},
-        update(payload){Object.assign(existing,payload);return chain;},
-        async maybeSingle(){return {data:existing};},
-        async single(){return {data:existing};},
-        async insert(payload){assert.equal(table,'vehicle_assignments');inserts.push(payload);return {};},
-        then(resolve){const rows=filters.driver_id ? scenario.driverRows||[] : scenario.vehicleRows||[];
-          return Promise.resolve({data:rows.filter(row=>(!filters.active_from || (row.active_from && row.active_from<=filters.active_from)) && (!row.active_until || row.active_until>=filters.endDate))}).then(resolve);}
-      };
-      return chain;
-    }};
-    class Clock extends Date {
-      constructor(...args){super(...(args.length?args:['2026-07-10T23:30:00Z']));}
-    }
-    const handle=vm.runInNewContext(handlerCode+'\nupsertDriver',{...require(base+'normalization.ts'),Intl,Date:Clock});
-    const result=await handle(admin,{driver_uuid:'bolt-d',status:'active',active_vehicle:{uuid:'bolt-v'}},
-      new Map([['bolt-v',{id:'v',status:scenario.vehicleStatus||'Ativo'}]]),new Map(),'2026-07-10T23:30:00Z');
-    assert.equal(result.assignmentAction,scenario.expected,scenario.label);
-    assert.equal(inserts.length,scenario.expected==='created'?1:0,scenario.label);
-    if(inserts.length) assert.equal(inserts[0].active_from,'2026-07-11',scenario.label);
-    for(const query of dayQueries) assert.ok(query.includes('2026-07-11'),scenario.label + ': ' + query);
+test('Bolt assignment decisions are delegated to the database RPC without a direct insert fallback',async () => {
+  for (const outcome of ['created','unchanged','conflict','unexpected','error']) {
+    const calls=[];
+    const existing={id:'d',status:'Ativo',bolt_driver_uuid:'bolt-d'};
+    const admin={
+      from(table){
+        assert.equal(table,'drivers');
+        const chain={select(){return chain;},eq(){return chain;},update(){return chain;},
+          async maybeSingle(){return {data:existing};},async single(){return {data:existing};}};
+        return chain;
+      },
+      async rpc(name,args){
+        calls.push([name,JSON.stringify(args)]);
+        return outcome==='error'?{error:new Error('fixture RPC failure')}:{data:outcome};
+      }
+    };
+    const handle=vm.runInNewContext(handlerCode+'\nupsertDriver',{...require(base+'normalization.ts')});
+    const result=handle(admin,{driver_uuid:'bolt-d',status:'active',active_vehicle:{uuid:'bolt-v'}},
+      new Map([['bolt-v',{id:'v',status:'Ativo'}]]),new Map(),'2026-07-10T23:30:00Z');
+    if(outcome==='error'||outcome==='unexpected') await assert.rejects(result);
+    else assert.equal((await result).assignmentAction,outcome);
+    assert.deepEqual(calls,[['s2t_review_internal_bolt_assignment','{"p_driver_id":"d","p_vehicle_id":"v"}']]);
   }
 });

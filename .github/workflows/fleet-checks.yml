@@ -65,3 +65,12 @@ jobs:
         run: node tests/bolt-trip-history-db.mjs
       - name: Verify Bolt assignment concurrency in disposable PostgreSQL
         run: node tests/internal-bolt-assignment-concurrency.mjs
+      - name: Validate Bolt recovery in isolated mobile browser
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          set -eu
+          BROWSER="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -x "$BROWSER"
+          npm install --prefix "$RUNNER_TEMP/fleet-browser" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          FLEET_PLAYWRIGHT_MODULE="$RUNNER_TEMP/fleet-browser/node_modules/playwright" FLEET_CHROMIUM_PATH="$BROWSER" node tests/internal-bolt-recovery-browser.cjs

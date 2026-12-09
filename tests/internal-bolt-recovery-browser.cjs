@@ -18,6 +18,8 @@ const root=path.resolve(__dirname,'..');
         window.boltFixture={enabled:false,pending:true,calls:[],loseResponse:true,id};
         window.supabase.createClient=()=>{
           const client=create();
+          client.auth.signOut=async()=>{window.boltFixture.signOuts=(window.boltFixture.signOuts||0)+1;return {error:null};};
+          client.auth.signInWithPassword=async()=>({data:{user:{id:'admin-test',email:'admin@example.test'}},error:null});
           client.functions={async invoke(name,{body}){
             const f=window.boltFixture;f.calls.push({name,body});
             if(name!=='bolt-sync')throw Error('Unexpected provider request');
@@ -52,6 +54,25 @@ const root=path.resolve(__dirname,'..');
       });
       // CDN dependencies are blocked and fixture supplies Supabase locally.
       await page.goto('http://fleet.test/'+portal);
+      if(portal){
+        // The driver-only portal must reject both restored and explicit admin login.
+        await page.waitForFunction(()=>window.boltFixture.signOuts===1);
+        await page.locator('#toast').filter({hasText:'Este QR é exclusivo para acesso de motorista'}).waitFor();
+        await page.locator('#loginIdentifier').fill('admin@example.test');
+        await page.locator('#loginPassword').fill('fixture-only-password');
+        await page.locator('#loginForm button[type=submit]').click();
+        await page.waitForFunction(()=>window.boltFixture.signOuts===2);
+        await page.locator('#toast').filter({hasText:'Email/telemóvel ou palavra-passe inválidos'}).waitFor();
+        assert.equal(await page.locator('#loginScreen').isVisible(),true);
+        assert.equal(await page.locator('#appShell').isVisible(),false);
+        assert.equal(await page.locator('[data-bolt-recovery-panel]').count(),0);
+        assert.deepEqual(await page.evaluate(()=>window.boltFixture.calls),[]);
+        assert.deepEqual(errors,[]);
+        assert.deepEqual(outbound,[]);
+        await page.close();
+        console.log('PASS isolated mobile driver portal rejects admin recovery access');
+        continue;
+      }
       await page.locator('[data-view="settings"]').first().click();
       const panel=page.locator('[data-bolt-recovery-panel]');
       const check=panel.getByRole('button',{name:'Consultar operação pendente'});

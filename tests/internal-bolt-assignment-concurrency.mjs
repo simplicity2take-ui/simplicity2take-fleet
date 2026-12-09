@@ -1,0 +1,96 @@
+// Real PostgreSQL, private disposable cluster. Never accepts a connection URL.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const candidates = existsSync('/usr/lib/postgresql')
+  ? readdirSync('/usr/lib/postgresql').sort((a,b)=>Number(b)-Number(a)).map(v=>join('/usr/lib/postgresql',v,'bin')) : [];
+const bin = candidates.find(dir=>['initdb','pg_ctl','psql'].every(name=>existsSync(join(dir,name))));
+assert.ok(bin,'A local PostgreSQL installation is required; no external database is used.');
+const root = mkdtempSync(join(tmpdir(),'fleet-bolt-pg-'));
+const data = join(root,'data'), socket = join(root,'socket');
+mkdirSync(socket);
+const env = Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('PG')));
+const port='55439';
+const args=['-X','-q','-A','-t','-v','ON_ERROR_STOP=1','-h',socket,'-p',port,'-U','fleet_fixture','-d','postgres'];
+const exec = (name, flags, options={})=>execFileSync(join(bin,name),flags,{env,encoding:'utf8',timeout:30000,...options});
+const query = sql=>exec('psql',[...args,'-c',sql]).trim();
+const sessions = new Set();
+
+function session(label) {
+  const child=spawn(join(bin,'psql'),args,{env:{...env,PGAPPNAME:label},stdio:['pipe','pipe','pipe']});
+  sessions.add(child);
+  let output='',errors='';
+  child.stdout.on('data',chunk=>{output+=chunk;});
+  child.stderr.on('data',chunk=>{errors+=chunk;});
+  child.stdin.on('error',()=>{});
+  const done=new Promise(resolve=>{
+    child.on('error',error=>resolve({code:-1,output,errors:String(error)}));
+    child.on('close',code=>{sessions.delete(child);resolve({code,output:output.trim(),errors});});
+  });
+  return {child,done,output:()=>output,errors:()=>errors};
+}
+async function until(predicate, description) {
+  const deadline=Date.now()+10000;
+  while(Date.now()<deadline) {
+    if(predicate()) return;
+    await sleep(50);
+  }
+  throw new Error('Timed out: '+description);
+}
+const id=n=>'90000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const [d1,d2,v1,v2]=[1,2,3,4].map(id);
+const call=(d,v)=>`select public.s2t_review_internal_bolt_assignment('${d}','${v}');`;
+const count=()=>Number(query('select count(*) from vehicle_assignments'));
+
+async function race(name, first, second, expectedFirst='created') {
+  query('delete from vehicle_assignments; update drivers set status=\'Ativo\'; update vehicles set status=\'Ativo\'');
+  const a=session('fleet-a-'+name);
+  // Keep the transaction open after the first decision until B is demonstrably blocked.
+  a.child.stdin.write('begin; set local statement_timeout=15000; set local role service_role; '+first+'\n');
+  await until(()=>a.output().split(/\r?\n/).includes(expectedFirst),name+' first result: '+a.errors());
+  const b=session('fleet-b-'+name);
+  b.child.stdin.end('begin; set local statement_timeout=15000; set local role service_role; '+second+' commit;\n');
+  await until(()=>query(`select exists(select 1 from pg_stat_activity b
+    join pg_stat_activity a on a.application_name='fleet-a-${name}'
+    where b.application_name='fleet-b-${name}' and a.pid=any(pg_blocking_pids(b.pid)))`)==='t',name+' blocked session');
+  a.child.stdin.end('commit;\n');
+  const [ar,br]=await Promise.all([a.done,b.done]);
+  assert.equal(ar.code,0,ar.errors);
+  assert.equal(br.code,0,br.errors);
+  assert.equal(br.output,'conflict',name);
+  assert.equal(count(),expectedFirst==='created'?1:0,name);
+  console.log('PASS concurrent PostgreSQL: '+name);
+}
+
+try {
+  exec('initdb',['-D',data,'-U','fleet_fixture','--auth=trust','--no-locale']);
+  exec('pg_ctl',['-D',data,'-l',join(root,'postgres.log'),'-o',`-k ${socket} -h '' -p ${port}`,'-w','start']);
+  query(`
+    create role anon; create role authenticated; create role service_role;
+    create table drivers(id uuid primary key,status text);
+    create table vehicles(id uuid primary key,status text);
+    create table vehicle_assignments(id uuid primary key default gen_random_uuid(),
+      driver_id uuid references drivers(id),vehicle_id uuid references vehicles(id),
+      active boolean,active_from date,active_until date,source text);
+    grant select,insert,update,delete on all tables in schema public to service_role;
+    insert into drivers values ('${d1}','Ativo'),('${d2}','Ativo');
+    insert into vehicles values ('${v1}','Ativo'),('${v2}','Ativo');
+  `);
+  query(readFileSync(new URL('../supabase/migrations/20261209110000_internal_bolt_assignment_rpc.sql',import.meta.url),'utf8'));
+  await race('same-vehicle',call(d1,v1),call(d2,v1));
+  assert.equal(query('select driver_id from vehicle_assignments'),d1);
+  await race('same-driver',call(d1,v1),call(d1,v2));
+  assert.equal(query('select vehicle_id from vehicle_assignments'),v1);
+  await race('driver-deactivation',`update drivers set status='Inativo' where id='${d1}'; select 'disabled';`,call(d1,v1),'disabled');
+  assert.equal(query(`select status from drivers where id='${d1}'`),'Inativo');
+} finally {
+  for(const child of sessions) child.kill();
+  if(existsSync(join(data,'postmaster.pid'))) {
+    exec('pg_ctl',['-D',data,'-m','immediate','-w','stop']);
+  }
+  rmSync(root,{recursive:true,force:true});
+}

@@ -63,3 +63,5 @@ jobs:
         run: npm test --prefix tools/driver-lifecycle-tests
       - name: Verify Bolt history preservation
         run: node tests/bolt-trip-history-db.mjs
+      - name: Verify Bolt assignment concurrency in disposable PostgreSQL
+        run: node tests/internal-bolt-assignment-concurrency.mjs

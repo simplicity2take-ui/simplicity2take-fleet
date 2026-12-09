@@ -6,6 +6,7 @@ on:
       - "supabase/functions/bolt-sync/**"
       - "supabase/functions/bolt-fleet-preview/**"
       - "supabase/functions/drive-upload/**"
+      - "supabase/functions/document-access/**"
       - ".github/workflows/bolt-sync-typecheck.yml"
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ jobs:
           deno-version: v2.x
       - name: Type-check Bolt sync Edge Function
         run: deno check supabase/functions/bolt-sync/index.ts supabase/functions/bolt-fleet-preview/index.ts
-      - name: Type-check document upload Edge Function
-        run: deno check supabase/functions/drive-upload/index.ts
+      - name: Type-check document Edge Functions
+        run: deno check supabase/functions/drive-upload/index.ts supabase/functions/document-access/index.ts
       - name: Run Bolt normalization unit tests
         run: deno test supabase/functions/bolt-sync/*_test.ts

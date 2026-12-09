@@ -124,85 +124,92 @@ Deno.serve(async (request) => {
       return json({ error: "document_id inválido." }, 400);
     }
 
-    const { data: document, error: documentError } =
-      await supabase
-        .from("documents")
-        .select("id,name,original_file_name,mime_type,drive_file_id,vehicle_id,driver_id,expiry_date")
-        .eq("id", documentId)
-        .maybeSingle();
-
-    if (documentError) throw documentError;
-    if (!document?.drive_file_id) {
-      return json({ error: "Documento não autorizado ou sem ficheiro." }, 404);
-    }
-
-    // Enforce document validity server-side; an expired file must never be
-    // delivered to a driver, even if they bypass the UI.
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("role,status")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (profileError) throw profileError;
-    // A valid JWT is not enough once an account has been inactivated.
-    if (profile?.status !== "Ativo") {
-      return json({ error: "Conta inativa ou não autorizada." }, 403);
-    }
-    const isAdmin = profile.role === "admin";
-
-    if (!isAdmin) {
-      if (profile?.role !== "driver" || !document) {
-        return json({ error: "Documento não autorizado." }, 403);
-      }
-      const { data: driver, error: driverError } = await supabase
-        .from("drivers")
-        .select("id,status")
-        .eq("profile_id", user.id)
-        .maybeSingle();
-      if (driverError) throw driverError;
-      if (!driver || driver.status !== "Ativo") {
-        return json({ error: "Motorista inativo ou não autorizado." }, 403);
-      }
-
-      // Reject inconsistent records that are simultaneously personal and
-      // vehicle documents. They must be repaired by an administrator.
-      if (document.driver_id && document.vehicle_id) {
-        return json({ error: "Documento não autorizado." }, 403);
-      }
-      // A personal document must belong to the requesting driver.
-      if (document.driver_id && document.driver_id !== driver.id) {
-        return json({ error: "Documento não autorizado." }, 403);
-      }
-
-      if (document.vehicle_id) {
-        const { data: assignments, error: assignmentError } = await supabase
-          .from("vehicle_assignments")
-          .select("active,active_from,active_until")
-          .eq("vehicle_id", document.vehicle_id)
-          .eq("driver_id", driver.id);
-        if (assignmentError) throw assignmentError;
-        const todayLocal = lisbonToday();
-        const assigned = (assignments || []).some(item =>
-          item.active !== false && Boolean(item.active_from) && item.active_from <= todayLocal && (!item.active_until || item.active_until >= todayLocal)
-        );
-        if (!assigned) return json({ error: "Viatura não atribuída ao motorista." }, 403);
-      } else if (!document.driver_id) {
-        const { data: viewer, error: viewerError } = await supabase
-          .from("document_viewers")
-          .select("document_id")
-          .eq("document_id", document.id)
-          .eq("driver_id", driver.id)
-          .eq("can_view", true)
+    const userId = user.id;
+    async function checkDocumentAccess() {
+      const { data: document, error: documentError } =
+        await supabase
+          .from("documents")
+          .select("id,name,original_file_name,mime_type,drive_file_id,vehicle_id,driver_id,expiry_date")
+          .eq("id", documentId)
           .maybeSingle();
-        if (viewerError) throw viewerError;
-        if (!viewer) return json({ error: "Documento não autorizado." }, 403);
+
+      if (documentError) throw documentError;
+      if (!document?.drive_file_id) {
+        return json({ error: "Documento não autorizado ou sem ficheiro." }, 404);
       }
-      const today = lisbonToday();
-      if (document.expiry_date && document.expiry_date < today) {
-        return json({ error: "Documento expirado. Contacte o administrador." }, 403);
+
+      // Enforce document validity server-side; an expired file must never be
+      // delivered to a driver, even if they bypass the UI.
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("role,status")
+        .eq("id", userId)
+        .maybeSingle();
+
+      if (profileError) throw profileError;
+      // A valid JWT is not enough once an account has been inactivated.
+      if (profile?.status !== "Ativo") {
+        return json({ error: "Conta inativa ou não autorizada." }, 403);
       }
+      const isAdmin = profile.role === "admin";
+
+      if (!isAdmin) {
+        if (profile?.role !== "driver" || !document) {
+          return json({ error: "Documento não autorizado." }, 403);
+        }
+        const { data: driver, error: driverError } = await supabase
+          .from("drivers")
+          .select("id,status")
+          .eq("profile_id", userId)
+          .maybeSingle();
+        if (driverError) throw driverError;
+        if (!driver || driver.status !== "Ativo") {
+          return json({ error: "Motorista inativo ou não autorizado." }, 403);
+        }
+
+        // Reject inconsistent records that are simultaneously personal and
+        // vehicle documents. They must be repaired by an administrator.
+        if (document.driver_id && document.vehicle_id) {
+          return json({ error: "Documento não autorizado." }, 403);
+        }
+        // A personal document must belong to the requesting driver.
+        if (document.driver_id && document.driver_id !== driver.id) {
+          return json({ error: "Documento não autorizado." }, 403);
+        }
+
+        if (document.vehicle_id) {
+          const { data: assignments, error: assignmentError } = await supabase
+            .from("vehicle_assignments")
+            .select("active,active_from,active_until")
+            .eq("vehicle_id", document.vehicle_id)
+            .eq("driver_id", driver.id);
+          if (assignmentError) throw assignmentError;
+          const todayLocal = lisbonToday();
+          const assigned = (assignments || []).some(item =>
+            item.active !== false && Boolean(item.active_from) && item.active_from <= todayLocal && (!item.active_until || item.active_until >= todayLocal)
+          );
+          if (!assigned) return json({ error: "Viatura não atribuída ao motorista." }, 403);
+        } else if (!document.driver_id) {
+          const { data: viewer, error: viewerError } = await supabase
+            .from("document_viewers")
+            .select("document_id")
+            .eq("document_id", document.id)
+            .eq("driver_id", driver.id)
+            .eq("can_view", true)
+            .maybeSingle();
+          if (viewerError) throw viewerError;
+          if (!viewer) return json({ error: "Documento não autorizado." }, 403);
+        }
+        const today = lisbonToday();
+        if (document.expiry_date && document.expiry_date < today) {
+          return json({ error: "Documento expirado. Contacte o administrador." }, 403);
+        }
+      }
+      return document;
     }
+
+    const document = await checkDocumentAccess();
+    if (document instanceof Response) return document;
 
     // Use the same service account as drive-upload, so new uploads are
     // immediately readable without a second Google Apps Script integration.
@@ -285,6 +292,20 @@ Deno.serve(async (request) => {
       ? contentType : "application/octet-stream";
     if (verifiedType === "application/octet-stream") {
       return json({ error: "Formato do documento não corresponde ao ficheiro." }, 415);
+    }
+    // The remote read can take time. Recheck authorization and the document
+    // identity before releasing any bytes, rather than relying on stale grants.
+    const { data: { user: currentUser }, error: currentUserError } =
+      await supabase.auth.getUser();
+    if (currentUserError || !currentUser || currentUser.id !== userId) {
+      return json({ error: "Sessão inválida." }, 401);
+    }
+    const latest = await checkDocumentAccess();
+    if (latest instanceof Response) return latest;
+    const fields = ["id", "drive_file_id", "driver_id", "vehicle_id", "expiry_date",
+      "mime_type", "original_file_name", "name"] as const;
+    if (fields.some(field => latest[field] !== document[field])) {
+      return json({ error: "O documento foi alterado durante a consulta. Volte a abrir." }, 409);
     }
     headers.set("content-type", verifiedType);
     headers.set("x-content-type-options", "nosniff");

@@ -97,7 +97,7 @@ async function invoke(options = {}) {
       }
       assert.equal(url, 'https://www.googleapis.com/drive/v3/files/drive-file-example?alt=media');
       assert.equal(options.headers.Authorization, 'Bearer fixture-token');
-      return scenario.media();
+      return scenario.media(scenario);
     },
     console: { error() {} }
   };
@@ -339,5 +339,29 @@ test('the 12 MiB download limit accepts the boundary and cancels excess transfer
     assert.equal(response.status, 413);
     assert.equal(cancelled, true);
     assert.equal(body.locked, false);
+  }
+});
+
+test('a permission change during binary transfer prevents document delivery', async () => {
+  const pdf = Buffer.from(samples['application/pdf'], 'base64');
+  const cases = [
+    { label:'viewer revoked', change:s=>{s.viewers=[];}, status:403 },
+    { label:'driver disabled', change:s=>{s.driver={...s.driver,status:'Inativo'};}, status:403 },
+    { label:'profile disabled', change:s=>{s.profileStatus='Inativo';}, status:403 },
+    { label:'session rejected', change:s=>{s.authUser=null;}, status:401 },
+    { label:'document replaced', change:s=>{s.document={...s.document,drive_file_id:'different-file'};}, status:409 },
+    { label:'document removed', change:s=>{s.document=null;}, status:404 },
+    { label:'document expires', change:s=>{s.document={...s.document,expiry_date:'2020-01-01'};}, status:403 },
+    { label:'vehicle assignment revoked', start:{document:{...defaults().document,vehicle_id:'vehicle-1'},assignments:[{vehicle_id:'vehicle-1',driver_id:'driver-1',active:true,active_from:'2020-01-01'}]},change:s=>{s.assignments=[];},status:403 },
+    { label:'admin disabled', start:{role:'admin'},change:s=>{s.profileStatus='Inativo';},status:403 },
+  ];
+  for (const item of cases) {
+    const {response,traces}=await readMedia(scenario=>new Response(new ReadableStream({
+      start(controller) { controller.enqueue(pdf); item.change(scenario); controller.close(); }
+    }),{headers:{'content-type':'application/pdf'}}),item.start);
+    assert.equal(response.status,item.status,item.label);
+    assert.match(response.headers.get('content-type'),/json/,item.label);
+    assert.doesNotMatch(await response.text(),/%PDF/,item.label);
+    assert.equal(traces.networkCalls,2,item.label);
   }
 });

@@ -3271,7 +3271,6 @@ async function fetchDocumentBlob(documentId) {
   if (!doc) throw new Error("Documento não encontrado ou sem autorização.");
   const user = currentUser();
   const sessionCache = documentBlobCache;
-  const cacheAllowed = user.role === "admin";
   const checkAccess = () => {
     const current = currentUser();
     if (sessionCache !== documentBlobCache || !current || current.id !== user.id || current.role !== user.role) {
@@ -3287,8 +3286,7 @@ async function fetchDocumentBlob(documentId) {
     throw new Error("Sessão terminada. Entre novamente para abrir o documento.");
   }
   checkAccess();
-  const cached = cacheAllowed ? sessionCache.get(documentId) : null;
-  if (cached) return { doc, data: cached };
+  // Every opening or download requires current server authorization, including admins.
   // Read raw bytes: functions.invoke treats image/jpeg and image/png as text.
   const response = await fetch(`${SUPABASE_URL}/functions/v1/document-access`, {
     method: "POST",
@@ -3303,7 +3301,6 @@ async function fetchDocumentBlob(documentId) {
   const data = await response.blob();
   if (!data.size) throw new Error("O ficheiro recebido está vazio.");
   checkAccess();
-  if (cacheAllowed) sessionCache.set(documentId, data);
   return { doc, data };
 }
 

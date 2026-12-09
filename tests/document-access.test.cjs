@@ -29,23 +29,28 @@ const assert = require('node:assert/strict');
     assert.equal(calls, 2); // Each driver opening revalidates server access.
     role = 'admin';
     await context.fetchDocumentBlob('doc'); await context.fetchDocumentBlob('doc');
-    assert.equal(calls, 3);
+    assert.equal(calls, 4); // Every administrator opening revalidates access too.
+    assert.equal(context.documentBlobCache.size, 0);
+    status = 403;
+    await assert.rejects(context.fetchDocumentBlob('doc'), /Sem autorização/);
+    assert.equal(calls, 5); // Server revocation with stale local metadata.
+    status = 200;
     authUser = 'account-b';
     await assert.rejects(context.fetchDocumentBlob('doc'), /Sessão terminada/);
     authUser = 'account-a';
     token = null;
     await assert.rejects(context.fetchDocumentBlob('doc'), /Sessão terminada/);
-    assert.equal(calls, 3);
+    assert.equal(calls, 5);
     token = 'test-session';
     context.documentBlobCache.clear(); status = 403;
     await assert.rejects(context.fetchDocumentBlob('doc'), /Sem autorização/);
     assert.equal(context.documentBlobCache.size, 0);
     token = null;
     await assert.rejects(context.fetchDocumentBlob('doc'), /Sessão terminada/);
-    assert.equal(calls, 4);
+    assert.equal(calls, 6);
     authorized = false;
     await assert.rejects(context.fetchDocumentBlob('doc'), /sem autorização/);
-    assert.equal(calls, 4);
+    assert.equal(calls, 6);
     // Clear the session while an admin fetch is pending and re-enter as the same user.
     // The old response must not populate the newly opened session's cache.
     authorized = true; token = 'test-session';
@@ -62,6 +67,6 @@ const assert = require('node:assert/strict');
     release(new Response(bytes, { headers: { 'content-type': 'image/jpeg' } }));
     await assert.rejects(pending, /sessão mudou/i);
     assert.equal(context.documentBlobCache.size, 0);
-    console.log(path + ': PASS JPEG bytes preserved, session used, driver revalidation, admin cache, denial and missing-session handling.');
+    console.log(path + ': PASS JPEG bytes preserved, session used, driver and admin revalidation, denial and missing-session handling.');
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

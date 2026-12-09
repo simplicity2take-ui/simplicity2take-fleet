@@ -28,7 +28,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     insert into drivers values ('${driverId}','${driver}','Motorista de ensaio','Ativo'),
       ('${otherDriverId}','${outsider}','Outro motorista','Ativo');
     insert into vehicles values ('${car}','${qr}','AA-00-AA','Marca','Modelo','Ativo');
-    insert into vehicle_assignments values ('${car}','${driverId}',true,current_date - 1,null);
+    insert into vehicle_assignments values ('${car}','${driverId}',true,(now() AT TIME ZONE 'Europe/Lisbon')::date - 1,null);
     insert into documents values ('${documentId}',null,'${car}',null);
   `);
   const install = async file => db.exec(await fs.readFile(path.join(__dirname,'..',file),'utf8'));

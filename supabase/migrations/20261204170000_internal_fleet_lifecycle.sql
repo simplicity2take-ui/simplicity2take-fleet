@@ -60,6 +60,7 @@ security definer
 set search_path = ''
 as $function$
 declare
+  v_today date := (now() AT TIME ZONE 'Europe/Lisbon')::date;
   v_vehicle_id uuid := p_vehicle_id;
   v_driver_ids uuid[] := coalesce(p_driver_ids, '{}'::uuid[]);
   v_existing_status text;
@@ -126,8 +127,8 @@ begin
       into v_current_driver_ids
     from public.vehicle_assignments va
     where va.vehicle_id = v_vehicle_id
-      and (va.active_from is null or va.active_from <= current_date)
-      and (va.active_until is null or va.active_until >= current_date);
+      and (va.active_from is null or va.active_from <= v_today)
+      and (va.active_until is null or va.active_until >= v_today);
 
     -- An open-ended interval starting today must not overlap a scheduled
     -- interval for the same vehicle and driver. Leave the schedule untouched.
@@ -135,7 +136,7 @@ begin
       select 1
       from public.vehicle_assignments va
       where va.vehicle_id = v_vehicle_id
-        and va.active_from > current_date
+        and va.active_from > v_today
         and va.driver_id = any(v_driver_ids)
         and not (va.driver_id = any(v_current_driver_ids))
     ) then
@@ -153,8 +154,8 @@ begin
       select 1
       from public.vehicle_assignments va
       where va.vehicle_id = v_vehicle_id
-        and va.active_from = current_date
-        and (va.active_until is null or va.active_until >= current_date)
+        and va.active_from = v_today
+        and (va.active_until is null or va.active_until >= v_today)
         and not (va.driver_id = any(v_driver_ids))
     ) then
       raise exception 'Uma associação iniciada hoje não pode ser removida sem perder histórico. Reveja-a amanhã.'
@@ -173,22 +174,22 @@ begin
 
   if p_status = 'Ativo' then
     update public.vehicle_assignments va
-       set active_until = current_date - 1
+       set active_until = v_today - 1
      where va.vehicle_id = v_vehicle_id
-       and (va.active_from is null or va.active_from < current_date)
-       and (va.active_until is null or va.active_until >= current_date)
+       and (va.active_from is null or va.active_from < v_today)
+       and (va.active_until is null or va.active_until >= v_today)
        and not (va.driver_id = any(v_driver_ids));
 
     insert into public.vehicle_assignments (vehicle_id, driver_id, active_from, active_until)
-    select v_vehicle_id, requested.driver_id, current_date, null
+    select v_vehicle_id, requested.driver_id, v_today, null
     from unnest(v_driver_ids) requested(driver_id)
     where not exists (
       select 1
       from public.vehicle_assignments va
       where va.vehicle_id = v_vehicle_id
         and va.driver_id = requested.driver_id
-        and (va.active_from is null or va.active_from <= current_date)
-        and (va.active_until is null or va.active_until >= current_date)
+        and (va.active_from is null or va.active_from <= v_today)
+        and (va.active_until is null or va.active_until >= v_today)
     );
   end if;
 
@@ -215,6 +216,7 @@ set search_path = ''
 as $function$
 declare
   v_existing_status text;
+  v_today date := (now() AT TIME ZONE 'Europe/Lisbon')::date;
   v_closed integer := 0;
 begin
   if auth.uid() is null or not public.s2t_is_active_internal_admin() then
@@ -235,24 +237,24 @@ begin
     perform public.s2t_require_no_open_internal_shift(p_driver_id, null);
     if exists (
       select 1 from public.vehicle_assignments
-      where driver_id = p_driver_id and active_from > current_date
+      where driver_id = p_driver_id and active_from > v_today
     ) then
       raise exception 'Existe uma associação futura. Reveja o agendamento antes de continuar.'
         using errcode = '22023';
     end if;
     if exists (
       select 1 from public.vehicle_assignments
-      where driver_id = p_driver_id and active_from = current_date
-        and (active_until is null or active_until >= current_date)
+      where driver_id = p_driver_id and active_from = v_today
+        and (active_until is null or active_until >= v_today)
     ) then
       raise exception 'O motorista tem uma associação iniciada hoje. Para preservar o histórico, desative-o amanhã.'
         using errcode = '22023';
     end if;
     update public.vehicle_assignments
-       set active_until = current_date - 1
+       set active_until = v_today - 1
      where driver_id = p_driver_id
-       and (active_from is null or active_from < current_date)
-       and (active_until is null or active_until >= current_date);
+       and (active_from is null or active_from < v_today)
+       and (active_until is null or active_until >= v_today);
     get diagnostics v_closed = row_count;
   end if;
 
@@ -276,6 +278,7 @@ security definer
 set search_path = ''
 as $function$
 declare
+  v_today date := (now() AT TIME ZONE 'Europe/Lisbon')::date;
   v_closed integer := 0;
 begin
   if auth.uid() is null or not public.s2t_is_active_internal_admin() then
@@ -287,24 +290,24 @@ begin
   perform public.s2t_require_no_open_internal_shift(null, p_vehicle_id);
   if exists (
     select 1 from public.vehicle_assignments
-    where vehicle_id = p_vehicle_id and active_from > current_date
+    where vehicle_id = p_vehicle_id and active_from > v_today
   ) then
     raise exception 'Existe uma associação futura. Reveja o agendamento antes de continuar.'
       using errcode = '22023';
   end if;
   if exists (
     select 1 from public.vehicle_assignments
-    where vehicle_id = p_vehicle_id and active_from = current_date
-      and (active_until is null or active_until >= current_date)
+    where vehicle_id = p_vehicle_id and active_from = v_today
+      and (active_until is null or active_until >= v_today)
   ) then
     raise exception 'A viatura tem uma associação iniciada hoje. Para preservar o histórico, arquive-a amanhã.'
       using errcode = '22023';
   end if;
   update public.vehicle_assignments
-     set active_until = current_date - 1
+     set active_until = v_today - 1
    where vehicle_id = p_vehicle_id
-     and (active_from is null or active_from < current_date)
-     and (active_until is null or active_until >= current_date);
+     and (active_from is null or active_from < v_today)
+     and (active_until is null or active_until >= v_today);
   get diagnostics v_closed = row_count;
   update public.vehicles set status = 'Inativo' where id = p_vehicle_id;
   return jsonb_build_object('vehicle_id', p_vehicle_id, 'closed_assignments', v_closed, 'status', 'Inativo');
@@ -321,6 +324,7 @@ security definer
 set search_path = ''
 as $function$
 declare
+  v_today date := (now() AT TIME ZONE 'Europe/Lisbon')::date;
   v_closed integer := 0;
 begin
   if auth.uid() is null or not public.s2t_is_active_internal_admin() then
@@ -332,24 +336,24 @@ begin
   perform public.s2t_require_no_open_internal_shift(p_driver_id, null);
   if exists (
     select 1 from public.vehicle_assignments
-    where driver_id = p_driver_id and active_from > current_date
+    where driver_id = p_driver_id and active_from > v_today
   ) then
     raise exception 'Existe uma associação futura. Reveja o agendamento antes de continuar.'
       using errcode = '22023';
   end if;
   if exists (
     select 1 from public.vehicle_assignments
-    where driver_id = p_driver_id and active_from = current_date
-      and (active_until is null or active_until >= current_date)
+    where driver_id = p_driver_id and active_from = v_today
+      and (active_until is null or active_until >= v_today)
   ) then
     raise exception 'O motorista tem uma associação iniciada hoje. Para preservar o histórico, desative-o amanhã.'
       using errcode = '22023';
   end if;
   update public.vehicle_assignments
-     set active_until = current_date - 1
+     set active_until = v_today - 1
    where driver_id = p_driver_id
-     and (active_from is null or active_from < current_date)
-     and (active_until is null or active_until >= current_date);
+     and (active_from is null or active_from < v_today)
+     and (active_until is null or active_until >= v_today);
   get diagnostics v_closed = row_count;
   update public.drivers set status = 'Inativo' where id = p_driver_id;
   return jsonb_build_object('driver_id', p_driver_id, 'closed_assignments', v_closed, 'status', 'Inativo');

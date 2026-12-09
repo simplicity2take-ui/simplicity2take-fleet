@@ -27,6 +27,13 @@ test('internal fleet lifecycle preserves assignments and blocks hard deletion', 
       );
       grant select,insert,update,delete on profiles,drivers,vehicles,vehicle_assignments to authenticated;
     `);
+    // Deliberately use a database session whose calendar day differs from Lisbon.
+    for (const zone of ['Pacific/Kiritimati','Pacific/Pago_Pago']) {
+      await db.query("select set_config('TimeZone',$1,false)",[zone]);
+      if ((await db.query("select current_date <> (now() AT TIME ZONE 'Europe/Lisbon')::date as differs")).rows[0].differs) break;
+    }
+    assert.equal((await db.query("select current_date <> (now() AT TIME ZONE 'Europe/Lisbon')::date as differs")).rows[0].differs,true);
+
     await db.query('insert into profiles values($1,$2,$3),($4,$5,$6)',
       [id(1),'admin','Ativo',id(2),'driver','Ativo']);
     await db.query('insert into drivers values($1,$2,$3,$4,$5),($6,$7,$8,$9,$10)',
@@ -35,7 +42,7 @@ test('internal fleet lifecycle preserves assignments and blocks hard deletion', 
     await db.query('insert into vehicles values($1,$2,$3,$4,$5,$6,$7)',
       [id(20),'AA-00-AA','Marca','Modelo',2024,'VIN-TESTE','Ativo']);
     await db.query(`insert into vehicle_assignments(vehicle_id,driver_id,active_from)
-      values($1,$2,current_date-10)`, [id(20),id(10)]);
+      values($1,$2,(now() AT TIME ZONE 'Europe/Lisbon')::date-10)`, [id(20),id(10)]);
     await db.exec(sql);
     await db.exec('set role authenticated');
     await login(1);
@@ -45,14 +52,14 @@ test('internal fleet lifecycle preserves assignments and blocks hard deletion', 
       [id(20),'AA-00-AA','Marca','Modelo revisto',2024,'VIN-TESTE','Ativo',drivers]);
     // A future interval must not be silently overlapped by today's open-ended assignment.
     await db.exec('reset role');
-    await db.query('insert into vehicle_assignments(vehicle_id,driver_id,active_from) values($1,$2,current_date+1)',[id(20),id(11)]);
+    await db.query("insert into vehicle_assignments(vehicle_id,driver_id,active_from) values($1,$2,(now() AT TIME ZONE 'Europe/Lisbon')::date+1)",[id(20),id(11)]);
     await db.exec('set role authenticated');
     const beforeFuture = (await db.query('select * from vehicle_assignments order by id')).rows;
     await assert.rejects(save([id(11)]), /associação futura/);
     assert.deepEqual((await db.query('select * from vehicle_assignments order by id')).rows, beforeFuture);
     assert.equal((await db.query('select model from vehicles where id=$1',[id(20)])).rows[0].model, 'Modelo');
     await db.exec('reset role');
-    await db.exec('delete from vehicle_assignments where active_from > current_date');
+    await db.exec("delete from vehicle_assignments where active_from > (now() AT TIME ZONE 'Europe/Lisbon')::date");
     await db.exec('set role authenticated');
 
     // Explicit null must not bypass the allowed-status validation.
@@ -72,6 +79,8 @@ test('internal fleet lifecycle preserves assignments and blocks hard deletion', 
     assert.ok(rows[0].active_until, 'the previous assignment must be closed, not deleted');
     assert.equal(rows[1].driver_id, id(11));
     assert.equal(rows[1].active_until, null);
+    assert.equal((await db.query("select active_from = (now() AT TIME ZONE 'Europe/Lisbon')::date as correct from vehicle_assignments where driver_id=$1",[id(11)])).rows[0].correct,true);
+    assert.equal((await db.query("select active_until = (now() AT TIME ZONE 'Europe/Lisbon')::date-1 as correct from vehicle_assignments where driver_id=$1",[id(10)])).rows[0].correct,true);
     assert.equal((await db.query('select model from vehicles where id=$1',[id(20)])).rows[0].model, 'Modelo revisto');
 
     await save([id(11)]);
@@ -84,11 +93,11 @@ test('internal fleet lifecycle preserves assignments and blocks hard deletion', 
     await assert.rejects(db.exec('delete from vehicles'));
     await assert.rejects(db.exec('delete from drivers'));
     await assert.rejects(db.exec('delete from vehicle_assignments'));
-    await assert.rejects(db.exec('update vehicle_assignments set active_until=current_date'));
+    await assert.rejects(db.exec("update vehicle_assignments set active_until=(now() AT TIME ZONE 'Europe/Lisbon')::date"));
 
     await db.exec('reset role');
-    await db.query('update vehicle_assignments set active_from=current_date-1 where driver_id=$1',[id(11)]);
-    await db.query('insert into vehicle_assignments(vehicle_id,driver_id,active_from) values($1,$2,current_date+1)',[id(20),id(11)]);
+    await db.query("update vehicle_assignments set active_from=(now() AT TIME ZONE 'Europe/Lisbon')::date-1 where driver_id=$1",[id(11)]);
+    await db.query("insert into vehicle_assignments(vehicle_id,driver_id,active_from) values($1,$2,(now() AT TIME ZONE 'Europe/Lisbon')::date+1)",[id(20),id(11)]);
     await db.exec('set role authenticated');
     await login(1);
     const snapshot = async () => (await db.query('select * from vehicle_assignments order by id')).rows;
@@ -105,24 +114,32 @@ test('internal fleet lifecycle preserves assignments and blocks hard deletion', 
         {full_name:'Motorista B',status:'Ativo'});
     }
     await db.exec('reset role');
-    await db.exec('delete from vehicle_assignments where active_from > current_date');
+    await db.exec("delete from vehicle_assignments where active_from > (now() AT TIME ZONE 'Europe/Lisbon')::date");
     await db.exec('set role authenticated');
     const archived = (await db.query('select public.s2t_archive_internal_vehicle($1) as result',[id(20)])).rows[0].result;
     assert.equal(archived.status, 'Inativo');
     assert.equal(Number(archived.closed_assignments), 1);
+    assert.equal((await db.query("select active_until = (now() AT TIME ZONE 'Europe/Lisbon')::date-1 as correct from vehicle_assignments where driver_id=$1",[id(11)])).rows[0].correct,true);
     assert.equal((await db.query('select status from vehicles where id=$1',[id(20)])).rows[0].status, 'Inativo');
 
     await db.exec('reset role');
     await db.query("update vehicles set status='Ativo' where id=$1",[id(20)]);
     await db.query(`insert into vehicle_assignments(vehicle_id,driver_id,active_from)
-      values($1,$2,current_date-2)`,[id(20),id(10)]);
+      values($1,$2,(now() AT TIME ZONE 'Europe/Lisbon')::date-2)`,[id(20),id(10)]);
     await db.exec('set role authenticated');
     const deactivated = (await db.query(`select public.s2t_update_internal_driver(
       $1,$2,$3,$4,$5) as result`,[id(10),'Motorista A Revisto','novo@example.test','910000009','Inativo'])).rows[0].result;
     assert.equal(deactivated.status, 'Inativo');
     const savedDriver = (await db.query('select full_name,email,phone,status from drivers where id=$1',[id(10)])).rows[0];
     assert.deepEqual(savedDriver, {full_name:'Motorista A Revisto',email:'novo@example.test',phone:'910000009',status:'Inativo'});
-    assert.ok((await db.query('select active_until from vehicle_assignments where driver_id=$1 order by active_from desc limit 1',[id(10)])).rows[0].active_until);
+    assert.equal((await db.query("select active_until = (now() AT TIME ZONE 'Europe/Lisbon')::date-1 as correct from vehicle_assignments where driver_id=$1 order by active_from desc limit 1",[id(10)])).rows[0].correct,true);
+    await db.exec('reset role');
+    await db.query("insert into drivers(id,full_name,status) values($1,'Motorista C','Ativo')",[id(12)]);
+    await db.query("insert into vehicle_assignments(vehicle_id,driver_id,active_from) values($1,$2,(now() AT TIME ZONE 'Europe/Lisbon')::date-1)",[id(20),id(12)]);
+    await db.exec('set role authenticated');
+    const disabled = (await db.query('select s2t_deactivate_internal_driver($1) as result',[id(12)])).rows[0].result;
+    assert.equal(Number(disabled.closed_assignments),1);
+    assert.equal((await db.query("select active_until = (now() AT TIME ZONE 'Europe/Lisbon')::date-1 as correct from vehicle_assignments where driver_id=$1",[id(12)])).rows[0].correct,true);
 
     await login(2);
     await assert.rejects(db.query('select public.s2t_archive_internal_vehicle($1)',[id(20)]), /permissão/);

@@ -88,3 +88,7 @@ A edição da ficha de uma viatura ativa não pode iniciar hoje uma associação
 ### Proteção dos turnos em curso
 
 O ensaio integrado reproduziu a possibilidade de arquivar uma viatura durante um turno aberto. As funções de gestão passam a rejeitar o arquivo, a passagem para manutenção e a desativação do motorista (pela ficha ou pelo botão) enquanto existir um turno nativo em curso. A verificação usa o bloqueio da ficha que o início do turno também utiliza, não altera horários nem quilómetros e não impede edições que mantenham o estado ativo. A instalação sem o módulo de turnos continua compatível. O ensaio abre um turno por QR, confirma a rejeição e a igualdade dos quatro conjuntos de registos, termina o turno pelo motorista e confirma as operações autorizadas depois do encerramento, preservando a sessão histórica. A bateria de 308 testes e os três ensaios adicionais passaram com dados fictícios; falta homologação.
+
+### Data operacional de Lisboa
+
+As operações de associação, arquivo e desativação passam a usar explicitamente a data civil de Europe/Lisbon, tal como os portais e a proposta de política documental. Antes, a data dependia do fuso horário da sessão PostgreSQL e podia divergir do dia mostrado ao gestor. O ensaio seleciona um fuso cuja data difere de Lisboa e reproduz a gravação no dia errado na versão anterior. Verifica as datas de início e fim, a proteção dos agendamentos e o fecho por arquivo e pelas duas ações de desativação, sempre com dados fictícios. A migração continua sujeita a homologação.

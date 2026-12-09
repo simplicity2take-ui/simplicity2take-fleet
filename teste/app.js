@@ -1952,6 +1952,84 @@ async function runBoltSync(canWrite) {
   }
 }
 
+async function reviewBoltRecovery(cancel = false) {
+  const generation = state.sessionGeneration;
+  const isCurrentAdmin = () => generation === state.sessionGeneration &&
+    state.profile?.role === "admin" && state.profile?.status === "Ativo";
+  if (!isCurrentAdmin()) return;
+  const panel = document.querySelector("[data-bolt-recovery-panel]");
+  if (!panel) return;
+  const status = panel.querySelector("[data-bolt-recovery-status]");
+  const lookup = panel.querySelector("[data-bolt-recovery-lookup]");
+  const action = panel.querySelector("[data-bolt-recovery-cancel]");
+  const reason = panel.querySelector("[data-bolt-recovery-reason]");
+  const current = () => isCurrentAdmin() && document.querySelector("[data-bolt-recovery-panel]") === panel;
+  if (lookup.disabled) return;
+  const id = action.dataset.syncId;
+  const validId = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+  if (cancel && (action.disabled || !validId(id) ||
+      !["interrupted_request","confirmed_rollback","administrative_review"].includes(reason.value))) return;
+  const selectedReason = reason.value;
+  if (cancel && !window.confirm("Cancelar a operação pendente " + id +
+      "? Uma gravação já concluída não será desfeita. A decisão ficará na auditoria.")) return;
+  if (!current()) return;
+  lookup.disabled = true;
+  action.disabled = true;
+  delete action.dataset.syncId;
+  status.textContent = cancel ? "A confirmar o resultado…" : "A consultar operações pendentes…";
+  try {
+    let result;
+    if (cancel) {
+      try {
+        result = await supabaseClient.functions.invoke("bolt-sync", {body:{
+          cancel_pending:true,confirm_recovery:true,sync_id:id,reason:selectedReason
+        }});
+      } catch { result = null; }
+      if (!current()) return;
+      if (result?.error || result?.data?.ok !== true || result.data.sync_id !== id ||
+          !["committed","rejected"].includes(result.data.state)) {
+        // A lost response is not evidence that cancellation failed. Never retry
+        // cancellation automatically; ask only for the durable status.
+        result = await supabaseClient.functions.invoke("bolt-sync", {body:{status_only:true,sync_id:id}});
+      }
+      if (!current()) return;
+      if (result?.error || result?.data?.ok !== true || result.data.sync_id !== id ||
+          !["committed","rejected"].includes(result.data.state)) {
+        status.textContent = "Resultado não confirmado. Consulte novamente antes de agir. Referência: " + id;
+        return;
+      }
+      try {
+        const key = "s2t-fleet-bolt-pending-v1";
+        if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+      } catch { /* Local marker remains recoverable from the server. */ }
+      status.textContent = result.data.state === "committed"
+        ? "A operação já estava concluída. Nenhuma gravação foi anulada."
+        : "Operação encerrada sem gravação. Pode fazer nova consulta Bolt.";
+      return;
+    }
+    result = await supabaseClient.functions.invoke("bolt-sync", {body:{pending_only:true}});
+    if (!current()) return;
+    if (result.error || result.data?.ok !== true) throw new Error("Consulta inválida");
+    if (result.data.state === "none") {
+      status.textContent = "Não existe uma operação Bolt pendente no servidor.";
+      return;
+    }
+    if (result.data.state !== "pending" || !validId(result.data.sync_id) ||
+        typeof result.data.created_at !== "string" || !Number.isFinite(Date.parse(result.data.created_at))) throw new Error("Resposta inválida");
+    status.textContent = "Operação pendente: " + result.data.sync_id + " · " +
+      new Date(result.data.created_at).toLocaleString("pt-PT") +
+      (result.data.recoveryAvailable === true ? ". Se necessário, selecione o motivo e confirme o cancelamento." : ". Recuperação bloqueada no servidor.");
+    if (result.data.recoveryAvailable === true) {
+      action.dataset.syncId = result.data.sync_id;
+      action.disabled = false;
+    }
+  } catch {
+    if (current()) status.textContent = "Não foi possível confirmar o estado Bolt. Consulte novamente.";
+  } finally {
+    if (current()) lookup.disabled = false;
+  }
+}
+
 async function syncUber() {
   const button = document.querySelector("[data-uber-sync]");
   if (button) { button.disabled = true; button.textContent = "A sincronizar Uber…"; }
@@ -2156,6 +2234,19 @@ function renderSettings() {
             <p>O Portal usa a API Fleet Integration da Bolt com OAuth Client Credentials. O Client Secret nunca fica no navegador.</p>
           </div>
           <button class="primary-button" type="button" data-bolt-sync>Consultar frota Bolt</button>
+          <div class="integration-note" data-bolt-recovery-panel>
+            <strong>Recuperação de sincronização Bolt</strong>
+            <p data-bolt-recovery-status role="status" aria-live="polite">Consulte uma operação pendente sem contactar a Bolt.</p>
+            <button class="secondary-button" type="button" data-bolt-recovery-lookup>Consultar operação pendente</button>
+            <label>Motivo da resolução
+              <select data-bolt-recovery-reason>
+                <option value="administrative_review">Revisão administrativa</option>
+                <option value="interrupted_request">Pedido interrompido</option>
+                <option value="confirmed_rollback">Reversão confirmada</option>
+              </select>
+            </label>
+            <button class="secondary-button" type="button" data-bolt-recovery-cancel disabled>Cancelar operação pendente</button>
+          </div>
         </div>
         <div class="settings-list">
           <div class="settings-row"><strong>Google Drive</strong><span class="tag active">Ligado</span></div>
@@ -3312,6 +3403,8 @@ function bindPortalEvents() {
     if (target.dataset.deleteDocument) return handleAdminAction({type:"delete-document",id:target.dataset.deleteDocument});
     if (target.dataset.requestPassword) return copyPasswordRequest();
     if (target.dataset.boltSync !== undefined) return syncBolt();
+    if (target.dataset.boltRecoveryLookup !== undefined) return reviewBoltRecovery();
+    if (target.dataset.boltRecoveryCancel !== undefined) return reviewBoltRecovery(true);
     if (["current", "previous"].includes(target.dataset.activityWeek)) {
       state.cartrackIgnitionHistory = null;
       state.cartrackIgnitionDay = "";

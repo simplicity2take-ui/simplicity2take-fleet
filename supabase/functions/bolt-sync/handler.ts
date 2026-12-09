@@ -133,7 +133,7 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     if (!isPreview && requestBody?.pending_only === true) {
       const pending = await admin.from("s2t_internal_bolt_operations").select("sync_id,created_at").eq("state","pending").maybeSingle();
       if (pending.error) throw pending.error;
-      return json({ok:true,state:pending.data ? "pending" : "none",
+      return json({ok:true,state:pending.data ? "pending" : "none",recoveryAvailable:Deno.env.get("BOLT_SYNC_ALLOW_RECOVERY") === "true",
         ...(pending.data ? {sync_id:pending.data.sync_id,created_at:pending.data.created_at} : {})});
     }
     if (!isPreview && requestBody?.cancel_pending === true) {

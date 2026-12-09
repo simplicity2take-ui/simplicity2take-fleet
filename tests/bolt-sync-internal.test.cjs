@@ -207,12 +207,54 @@ test('administrative Bolt recovery is separately gated, authenticated and does n
   const request=async(body)=>{const res=await handle(new Request('https://fleet.invalid',{method:'POST',headers:{Authorization:'Bearer fixture'},body:JSON.stringify(body)}));return [res.status,await res.json()];};
   const cancel={cancel_pending:true,confirm_recovery:true,sync_id,reason:'administrative_review',actor_id:'untrusted'};
   assert.equal((await request(cancel))[0],409);
+  assert.equal((await request({pending_only:true}))[1].recoveryAvailable,false);
   enabled=true;assert.equal((await request({...cancel,confirm_recovery:false}))[0],409);
   assert.equal((await request({...cancel,reason:'invalid'}))[0],400);
   role='driver';assert.equal((await request(cancel))[0],403);assert.equal((await request({pending_only:true}))[0],403);
   role='admin';status='Inativo';assert.equal((await request(cancel))[0],403);
   status='Ativo';assert.equal((await request({pending_only:true}))[1].sync_id,sync_id);
+  assert.equal((await request({pending_only:true}))[1].recoveryAvailable,true);
   assert.equal(calls.length,0);
   assert.equal((await request(cancel))[1].cancelled,true);
   assert.deepEqual(calls,[['s2t_cancel_pending_internal_bolt_operation',{p_sync_id:sync_id,p_actor_id:actor,p_reason:'administrative_review'}]]);
 });
+
+for (const portal of ['app.js','teste/app.js']) {
+  test(portal+' administrative recovery enables only a validated pending operation and never retries cancellation',async()=>{
+    const source=fs.readFileSync(require.resolve('../'+portal),'utf8');
+    assert.match(source,/data-bolt-recovery-cancel disabled/);
+    const code=source.slice(source.indexOf('async function reviewBoltRecovery('),source.indexOf('async function syncUber()'));
+    for(const mode of ['disabled','no_pending','invalid','driver','inactive','decline','rejected','committed','lost_rejected','lost_unknown','session_changed']){
+      const calls=[],localStorage=storage(),key='s2t-fleet-bolt-pending-v1';
+      localStorage.setItem(key,sync_id);
+      const state={sessionGeneration:1,profile:{role:mode==='driver'?'driver':'admin',status:mode==='inactive'?'Inativo':'Ativo'}};
+      const status={},lookup={disabled:false},action={disabled:true,dataset:{}},reason={value:'administrative_review'};
+      const panel={querySelector:q=>({'[data-bolt-recovery-status]':status,'[data-bolt-recovery-lookup]':lookup,'[data-bolt-recovery-cancel]':action,'[data-bolt-recovery-reason]':reason}[q])};
+      const context={state,localStorage,document:{querySelector:()=>panel},window:{confirm:()=>mode!=='decline'},
+        supabaseClient:{functions:{async invoke(name,{body}){
+          assert.equal(name,'bolt-sync');calls.push(JSON.parse(JSON.stringify(body)));
+          if(body.pending_only)return {data:{ok:true,state:mode==='no_pending'?'none':'pending',sync_id:mode==='invalid'?'bad':sync_id,created_at:'2026-12-09T12:00:00Z',recoveryAvailable:mode!=='disabled'}};
+          if(body.cancel_pending){
+            if(mode==='session_changed'){state.sessionGeneration++;return {data:{ok:true,sync_id,state:'rejected'}};}
+            if(mode.startsWith('lost'))throw new Error('fixture lost response');
+            return {data:{ok:true,sync_id,state:mode==='committed'?'committed':'rejected'}};
+          }
+          return {data:{ok:true,sync_id,state:mode==='lost_rejected'?'rejected':'unknown'}};
+        }}}};
+      const run=vm.runInNewContext(code+'\nreviewBoltRecovery',context);
+      await run();
+      const blocked=['disabled','no_pending','invalid','driver','inactive'];
+      assert.equal(action.disabled,blocked.includes(mode),mode);
+      await run(true);
+      assert.equal(calls.filter(x=>x.cancel_pending).length,blocked.includes(mode)||mode==='decline'?0:1,mode);
+      if(mode==='driver'||mode==='inactive')assert.equal(calls.length,0);
+      if(mode==='lost_rejected'||mode==='lost_unknown')assert.equal(calls.filter(x=>x.status_only).length,1);
+      if(['rejected','committed','lost_rejected'].includes(mode))assert.equal(localStorage.getItem(key),null);
+      else assert.equal(localStorage.getItem(key),sync_id);
+      if(mode==='lost_unknown')assert.match(status.textContent,/Resultado não confirmado/);
+      if(mode==='committed')assert.match(status.textContent,/já estava concluída/);
+      if(mode==='session_changed')assert.equal(lookup.disabled,true);
+      if(calls.some(x=>x.cancel_pending))assert.deepEqual(calls.find(x=>x.cancel_pending),{cancel_pending:true,confirm_recovery:true,sync_id,reason:'administrative_review'});
+    }
+  });
+}

@@ -130,6 +130,14 @@ try {
   assert.equal(query(`select count(*) from s2t_internal_bolt_operation_recovery_audit where sync_id='${id(12)}'`),'0');
   assert.equal(query(`select count(*) from s2t_internal_bolt_apply_receipts where sync_id='${id(12)}'`),'1');
 
+  query(readFileSync(new URL('../supabase/migrations/20261209150000_internal_bolt_unreserved_recovery.sql',import.meta.url),'utf8'));
+  const beginCall=n=>`select public.s2t_begin_internal_bolt_operation('${id(n)}')->>'state';`;
+  await recoveryRace('cancel-before-reservation',cancelCall(20),beginCall(20),/rejected/,/rejected/);
+  assert.equal(query(`select count(*) from s2t_internal_bolt_apply_receipts where sync_id='${id(20)}'`),'0');
+  await recoveryRace('reservation-before-cancel',beginCall(21),cancelCall(21),/reserved/,/rejected/);
+  assert.equal(query("select count(*) from s2t_internal_bolt_operations where state='pending'"),'0');
+  assert.equal(query(`select count(*) from s2t_internal_bolt_operation_recovery_audit where sync_id in ('${id(20)}','${id(21)}')`),'2');
+
 } finally {
   for(const child of sessions) child.kill();
   if(existsSync(join(data,'postmaster.pid'))) {

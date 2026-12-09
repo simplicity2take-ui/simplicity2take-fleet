@@ -126,4 +126,17 @@ test('normalized Bolt snapshot is atomic, idempotent and restricted to the servi
   await assert.rejects(db.exec('delete from s2t_internal_bolt_operation_recovery_audit'),/permission denied/);
   await assert.rejects(db.exec("update s2t_internal_bolt_operation_recovery_audit set reason='confirmed_rollback'"),/permission denied/);
 
+  await db.exec('reset role');
+  const unreserved=await read('20261209150000_internal_bolt_unreserved_recovery.sql');
+  await db.exec(unreserved);await db.exec(unreserved);
+  await db.exec('set role service_role');
+  const beforeUnreserved=await snapshot();
+  assert.deepEqual(await cancel(15),{state:'rejected',cancelled:true});
+  assert.equal((await begin(15)).state,'rejected');
+  await assert.rejects(reservedApply(15),/No pending/);
+  assert.deepEqual(await snapshot(),beforeUnreserved);
+  assert.equal((await begin(14)).state,'pending');
+  assert.equal((await cancel(15)).state,'rejected');
+  assert.equal((await db.query('select count(*) from s2t_internal_bolt_operation_recovery_audit where sync_id=$1',[id(15)])).rows[0].count,1);
+
 });

@@ -23,10 +23,10 @@ for(const portal of ['app.js','teste/app.js']) test(portal+' reconciles real tra
     GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO service_role;
   `);
   for(const name of ['20261209110000_internal_bolt_assignment_rpc.sql','20261209120000_internal_bolt_atomic_apply.sql',
-    '20261209130000_internal_bolt_operation_gate.sql','20261209140000_internal_bolt_operation_recovery.sql'])
+    '20261209130000_internal_bolt_operation_gate.sql','20261209140000_internal_bolt_operation_recovery.sql','20261209150000_internal_bolt_unreserved_recovery.sql'])
     await db.exec(fs.readFileSync(require.resolve('../supabase/migrations/'+name),'utf8'));
   const actor='12345678-1234-4123-8123-123456789def';
-  let role='admin',status='Ativo',writes=false,recovery=false,failDriver=false,loseApply=false,loseCancel=false;
+  let role='admin',status='Ativo',writes=false,recovery=false,failDriver=false,loseApply=false,loseCancel=false,dropBeforeReservation=false;
   const calls=[],provider=[],notices=[];
   const storage=new Map(),localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
   const sql=(q,args=[])=>db.query(q,args);
@@ -66,6 +66,7 @@ for(const portal of ['app.js','teste/app.js']) test(portal+' reconciles real tra
     createClient,fetch,Response,URLSearchParams,setTimeout:f=>f(),console:{error(){}},crypto,TextEncoder});
   async function invoke(name,{body}){
     calls.push(JSON.parse(JSON.stringify(body)));
+    if(body.confirm_write&&dropBeforeReservation){dropBeforeReservation=false;throw Error('fixture request not sent');}
     const res=await handle(new Request('https://fleet.invalid/'+name,{method:'POST',headers:{Authorization:'Bearer fixture'},body:JSON.stringify(body)}),name==='bolt-fleet-preview');
     if(body.confirm_write&&loseApply){loseApply=false;throw Error('fixture response lost');}
     if(body.cancel_pending&&loseCancel){loseCancel=false;throw Error('fixture response lost');}
@@ -128,4 +129,21 @@ for(const portal of ['app.js','teste/app.js']) test(portal+' reconciles real tra
   assert.equal(await count('drivers'),1);assert.equal(await count('vehicles'),1);
   assert.equal(await count('vehicle_assignments'),1);assert.equal(await count('s2t_internal_bolt_apply_receipts'),2);
   assert.equal(localStorage.getItem(key),null);
+  dropBeforeReservation=true;
+  await ui.syncBolt();
+  const unreserved=localStorage.getItem(key);
+  assert.ok(unreserved);
+  assert.equal((await sql('select count(*) from s2t_internal_bolt_operations where sync_id=$1',[unreserved])).rows[0].count,0);
+  ui=launch();await ui.reviewBoltRecovery();
+  assert.match(statusEl.textContent,/Referência local sem resultado confirmado/);
+  assert.equal(action.disabled,false);
+  await ui.reviewBoltRecovery(true);
+  assert.equal(localStorage.getItem(key),null);
+  assert.equal((await sql('select state from s2t_internal_bolt_operations where sync_id=$1',[unreserved])).rows[0].state,'rejected');
+  const delayed=calls.find(x=>x.confirm_write&&x.sync_id===unreserved);
+  const late=await invoke('bolt-sync',{body:delayed});
+  assert.ok(late.error);
+  assert.equal(await count('s2t_internal_bolt_apply_receipts'),2);
+  assert.equal(await count('s2t_internal_bolt_operation_recovery_audit'),2);
+
 });

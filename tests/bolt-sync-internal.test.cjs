@@ -226,7 +226,7 @@ for (const portal of ['app.js','teste/app.js']) {
     const code=source.slice(source.indexOf('async function reviewBoltRecovery('),source.indexOf('async function syncUber()'));
     for(const mode of ['disabled','no_pending','invalid','driver','inactive','decline','rejected','committed','lost_rejected','lost_unknown','session_changed']){
       const calls=[],localStorage=storage(),key='s2t-fleet-bolt-pending-v1';
-      localStorage.setItem(key,sync_id);
+      if(mode!=='no_pending')localStorage.setItem(key,sync_id);
       const state={sessionGeneration:1,profile:{role:mode==='driver'?'driver':'admin',status:mode==='inactive'?'Inativo':'Ativo'}};
       const status={},lookup={disabled:false},action={disabled:true,dataset:{}},reason={value:'administrative_review'};
       const panel={querySelector:q=>({'[data-bolt-recovery-status]':status,'[data-bolt-recovery-lookup]':lookup,'[data-bolt-recovery-cancel]':action,'[data-bolt-recovery-reason]':reason}[q])};
@@ -249,7 +249,7 @@ for (const portal of ['app.js','teste/app.js']) {
       assert.equal(calls.filter(x=>x.cancel_pending).length,blocked.includes(mode)||mode==='decline'?0:1,mode);
       if(mode==='driver'||mode==='inactive')assert.equal(calls.length,0);
       if(mode==='lost_rejected'||mode==='lost_unknown')assert.equal(calls.filter(x=>x.status_only).length,1);
-      if(['rejected','committed','lost_rejected'].includes(mode))assert.equal(localStorage.getItem(key),null);
+      if(['rejected','committed','lost_rejected','no_pending'].includes(mode))assert.equal(localStorage.getItem(key),null);
       else assert.equal(localStorage.getItem(key),sync_id);
       if(mode==='lost_unknown')assert.match(status.textContent,/Resultado não confirmado/);
       if(mode==='committed')assert.match(status.textContent,/já estava concluída/);

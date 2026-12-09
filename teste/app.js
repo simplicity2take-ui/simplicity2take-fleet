@@ -2011,7 +2011,32 @@ async function reviewBoltRecovery(cancel = false) {
     if (!current()) return;
     if (result.error || result.data?.ok !== true) throw new Error("Consulta inválida");
     if (result.data.state === "none") {
-      status.textContent = "Não existe uma operação Bolt pendente no servidor.";
+      let localId = null;
+      try { localId = localStorage.getItem("s2t-fleet-bolt-pending-v1"); } catch { /* No local reference available. */ }
+      if (!validId(localId)) {
+        status.textContent = "Não existe uma operação Bolt pendente no servidor.";
+        return;
+      }
+      const recoveryAvailable = result.data.recoveryAvailable === true;
+      const receipt = await supabaseClient.functions.invoke("bolt-sync", {body:{status_only:true,sync_id:localId}});
+      if (!current()) return;
+      if (receipt.error || receipt.data?.ok !== true || receipt.data.sync_id !== localId ||
+          !["committed","rejected","unknown"].includes(receipt.data.state)) throw new Error("Consulta inválida");
+      if (["committed","rejected"].includes(receipt.data.state)) {
+        try {
+          if (localStorage.getItem("s2t-fleet-bolt-pending-v1") === localId) localStorage.removeItem("s2t-fleet-bolt-pending-v1");
+        } catch { /* Local marker remains recoverable. */ }
+        status.textContent = receipt.data.state === "committed"
+          ? "A operação já estava concluída. Nenhuma gravação foi anulada."
+          : "Operação encerrada sem gravação. Pode fazer nova consulta Bolt.";
+        return;
+      }
+      status.textContent = "Referência local sem resultado confirmado: " + localId +
+        (recoveryAvailable ? ". Se necessário, confirme o encerramento para impedir uma gravação atrasada." : ". Recuperação bloqueada no servidor.");
+      if (recoveryAvailable) {
+        action.dataset.syncId = localId;
+        action.disabled = false;
+      }
       return;
     }
     if (result.data.state !== "pending" || !validId(result.data.sync_id) ||

@@ -160,14 +160,22 @@ async function upsertDriver(admin: any, driver: any, vehicleByBoltId: Map<string
   let assignedVehicle = activeVehicleId ? vehicleByBoltId.get(activeVehicleId) : null;
   if (!assignedVehicle && activePlate) assignedVehicle = vehicleByPlate.get(activePlate) || null;
   let assignmentAction: "none" | "unchanged" | "created" | "conflict" = "none";
-  if (assignedVehicle?.id) {
+  if (assignedVehicle?.id && (row.status !== "Ativo" || assignedVehicle.status !== "Ativo")) {
+    // External reports cannot override an administrative lifecycle decision.
+    assignmentAction = "conflict";
+  } else if (assignedVehicle?.id) {
     // Never delete assignment history during an external sync. If a different
     // active assignment exists, flag it for review instead of silently replacing it.
-    const assignmentDate = new Date().toISOString().slice(0, 10);
+    const assignmentDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Lisbon", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(new Date(now));
+    // A proposed assignment has no end date, so future intervals matter too.
+    // Unknown starts and explicitly revoked intervals require manual review.
+    const requiresReview = (assignment: any) =>
+      assignment.active === false || !assignment.active_from || assignment.active_from > assignmentDate;
     const activeResult = await admin.from("vehicle_assignments")
-      .select("id, vehicle_id")
+      .select("id, vehicle_id, active, active_from")
       .eq("driver_id", row.id)
-      .lte("active_from", assignmentDate)
       .or(`active_until.is.null,active_until.gte.${assignmentDate}`);
     if (activeResult.error) throw activeResult.error;
     const activeAssignments = activeResult.data || [];
@@ -176,9 +184,8 @@ async function upsertDriver(admin: any, driver: any, vehicleByBoltId: Map<string
     // already have this vehicle active. This is a fail-closed pre-insert check;
     // a database transaction/constraint is still required to prevent races.
     const vehicleActiveResult = await admin.from("vehicle_assignments")
-      .select("id, driver_id")
+      .select("id, driver_id, active, active_from")
       .eq("vehicle_id", assignedVehicle.id)
-      .lte("active_from", assignmentDate)
       .or(`active_until.is.null,active_until.gte.${assignmentDate}`);
     if (vehicleActiveResult.error) throw vehicleActiveResult.error;
     const vehicleHasOtherDriver = hasOtherDriverAssignment(
@@ -187,7 +194,8 @@ async function upsertDriver(admin: any, driver: any, vehicleByBoltId: Map<string
     );
 
     const decision = decideAssignment(activeAssignments, assignedVehicle.id);
-    if (vehicleHasOtherDriver) {
+    if (vehicleHasOtherDriver || activeAssignments.some(requiresReview) ||
+        (vehicleActiveResult.data || []).some(requiresReview)) {
       assignmentAction = "conflict";
     } else if (decision === "unchanged") {
       assignmentAction = "unchanged";
@@ -197,7 +205,7 @@ async function upsertDriver(admin: any, driver: any, vehicleByBoltId: Map<string
       const assignment = await admin.from("vehicle_assignments").insert({
         vehicle_id: assignedVehicle.id,
         driver_id: row.id,
-        active_from: new Date().toISOString().slice(0, 10),
+        active_from: assignmentDate,
         active_until: null,
         source: "bolt"
       });

@@ -107,6 +107,29 @@ try {
   assert.equal(query("select count(*) from s2t_internal_bolt_operations where state='pending'"),'1');
   console.log('PASS concurrent PostgreSQL: cross-device Bolt operation reservation');
 
+  query(readFileSync(new URL('../supabase/migrations/20261209140000_internal_bolt_operation_recovery.sql',import.meta.url),'utf8'));
+  const cancelCall=n=>`select public.s2t_cancel_pending_internal_bolt_operation('${id(n)}','${id(99)}','administrative_review')->>'state';`;
+  const applyCall=n=>`select public.s2t_apply_reserved_internal_bolt_snapshot('${id(n)}','{"version":1,"vehicles":[],"drivers":[]}')->>'syncedAt';`;
+  async function recoveryRace(name,first,second,expectedFirst,expectedSecond,secondFails=false){
+    const firstSession=session('fleet-recovery-a-'+name),secondSession=session('fleet-recovery-b-'+name);
+    firstSession.child.stdin.write('begin; set local statement_timeout=15000; set local role service_role; '+first+'\n');
+    await until(()=>expectedFirst.test(firstSession.output()),name+' first response');
+    secondSession.child.stdin.end('begin; set local statement_timeout=15000; set local role service_role; '+second+' commit;\n');
+    await until(()=>query(`select exists(select 1 from pg_stat_activity b join pg_stat_activity a on a.application_name='fleet-recovery-a-${name}' where b.application_name='fleet-recovery-b-${name}' and a.pid=any(pg_blocking_pids(b.pid)))`)==='t',name+' blocked');
+    firstSession.child.stdin.end('commit;\n');
+    const [x,y]=await Promise.all([firstSession.done,secondSession.done]);
+    assert.equal(x.code,0,x.errors);
+    if(secondFails){assert.notEqual(y.code,0);assert.match(y.errors,expectedSecond);}
+    else {assert.equal(y.code,0,y.errors);assert.match(y.output,expectedSecond);}
+    console.log('PASS concurrent PostgreSQL: '+name);
+  }
+  await recoveryRace('cancel-before-apply',cancelCall(10),applyCall(10),/rejected/,/No pending Bolt operation/,true);
+  assert.equal(query(`select count(*) from s2t_internal_bolt_apply_receipts where sync_id='${id(10)}'`),'0');
+  assert.equal(query(`set role service_role; select public.s2t_begin_internal_bolt_operation('${id(12)}')->>'state'`),'reserved');
+  await recoveryRace('apply-before-cancel',applyCall(12),cancelCall(12),/\d{4}-\d{2}-\d{2}/,/committed/);
+  assert.equal(query(`select count(*) from s2t_internal_bolt_operation_recovery_audit where sync_id='${id(12)}'`),'0');
+  assert.equal(query(`select count(*) from s2t_internal_bolt_apply_receipts where sync_id='${id(12)}'`),'1');
+
 } finally {
   for(const child of sessions) child.kill();
   if(existsSync(join(data,'postmaster.pid'))) {

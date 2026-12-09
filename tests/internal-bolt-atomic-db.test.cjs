@@ -102,4 +102,28 @@ test('normalized Bolt snapshot is atomic, idempotent and restricted to the servi
   await assert.rejects(reservedApply(11),/No pending/);
   await assert.rejects(db.exec('delete from s2t_internal_bolt_operations'),/permission denied/);
 
+  await db.exec('reset role');
+  const recovery=await read('20261209140000_internal_bolt_operation_recovery.sql');
+  await db.exec(recovery);await db.exec(recovery);
+  const cancel=async(n,reason='administrative_review')=>(await db.query('select s2t_cancel_pending_internal_bolt_operation($1,$2,$3) as result',[id(n),id(99),reason])).rows[0].result;
+  for(const role of ['anon','authenticated']){
+    await db.exec('set role '+role);
+    await assert.rejects(cancel(13),/permission denied/);
+    await db.exec('reset role');
+  }
+  await db.exec('set role service_role');
+  assert.equal((await cancel(10)).state,'committed');
+  assert.equal((await cancel(999)).state,'unknown');
+  await assert.rejects(cancel(13,'invalid'),/valid recovery metadata/);
+  const beforeCancellation=await snapshot();
+  assert.deepEqual(await cancel(13),{state:'rejected',cancelled:true});
+  assert.deepEqual(await cancel(13),{state:'rejected'});
+  assert.deepEqual(await snapshot(),beforeCancellation);
+  await assert.rejects(reservedApply(13),/No pending/);
+  assert.equal((await begin(14)).state,'reserved');
+  const audit=(await db.query('select sync_id,actor_id,reason from s2t_internal_bolt_operation_recovery_audit')).rows;
+  assert.deepEqual(audit,[{sync_id:id(13),actor_id:id(99),reason:'administrative_review'}]);
+  await assert.rejects(db.exec('delete from s2t_internal_bolt_operation_recovery_audit'),/permission denied/);
+  await assert.rejects(db.exec("update s2t_internal_bolt_operation_recovery_audit set reason='confirmed_rollback'"),/permission denied/);
+
 });

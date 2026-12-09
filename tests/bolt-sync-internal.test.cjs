@@ -188,3 +188,31 @@ for (const portal of ['app.js','teste/app.js']) {
     }
   });
 }
+
+test('administrative Bolt recovery is separately gated, authenticated and does not call provider',async()=>{
+  let role='admin',status='Ativo',enabled=false;
+  const calls=[];
+  const actor='12345678-1234-4123-8123-123456789def';
+  const createClient=()=>({
+    auth:{getUser:async()=>({data:{user:{id:actor}}})},
+    from(table){
+      assert.ok(['profiles','s2t_internal_bolt_operations'].includes(table));
+      return {select(){return this;},eq(){return this;},async maybeSingle(){return {data:table==='profiles'?{role,status}:{sync_id,created_at:'2026-12-09T12:00:00Z'}};}};
+    },
+    async rpc(name,args){calls.push([name,JSON.parse(JSON.stringify(args))]);return {data:{state:'rejected',cancelled:true}};}
+  });
+  const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'normalization.ts'),
+    Deno:{env:{get:k=>k==='BOLT_SYNC_ALLOW_RECOVERY'?String(enabled):'fixture'}},createClient,fetch:()=>{throw Error('provider forbidden');},
+    Response,URLSearchParams,setTimeout,console,crypto,TextEncoder});
+  const request=async(body)=>{const res=await handle(new Request('https://fleet.invalid',{method:'POST',headers:{Authorization:'Bearer fixture'},body:JSON.stringify(body)}));return [res.status,await res.json()];};
+  const cancel={cancel_pending:true,confirm_recovery:true,sync_id,reason:'administrative_review',actor_id:'untrusted'};
+  assert.equal((await request(cancel))[0],409);
+  enabled=true;assert.equal((await request({...cancel,confirm_recovery:false}))[0],409);
+  assert.equal((await request({...cancel,reason:'invalid'}))[0],400);
+  role='driver';assert.equal((await request(cancel))[0],403);assert.equal((await request({pending_only:true}))[0],403);
+  role='admin';status='Inativo';assert.equal((await request(cancel))[0],403);
+  status='Ativo';assert.equal((await request({pending_only:true}))[1].sync_id,sync_id);
+  assert.equal(calls.length,0);
+  assert.equal((await request(cancel))[1].cancelled,true);
+  assert.deepEqual(calls,[['s2t_cancel_pending_internal_bolt_operation',{p_sync_id:sync_id,p_actor_id:actor,p_reason:'administrative_review'}]]);
+});

@@ -130,6 +130,27 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
 
     const requestBody = await req.clone().json().catch(() => ({}));
     const isPreview = previewOnly || requestBody?.dry_run === true;
+    if (!isPreview && requestBody?.pending_only === true) {
+      const pending = await admin.from("s2t_internal_bolt_operations").select("sync_id,created_at").eq("state","pending").maybeSingle();
+      if (pending.error) throw pending.error;
+      return json({ok:true,state:pending.data ? "pending" : "none",
+        ...(pending.data ? {sync_id:pending.data.sync_id,created_at:pending.data.created_at} : {})});
+    }
+    if (!isPreview && requestBody?.cancel_pending === true) {
+      // Recovery stays separately disabled by default; no provider request.
+      if (Deno.env.get("BOLT_SYNC_ALLOW_RECOVERY") !== "true" || requestBody.confirm_recovery !== true) {
+        return json({ok:false,code:"BOLT_RECOVERY_DISABLED",error:"A recuperação administrativa está bloqueada."},409);
+      }
+      if (!validSyncId(requestBody.sync_id) ||
+          !["interrupted_request","confirmed_rollback","administrative_review"].includes(requestBody.reason)) {
+        return json({ok:false,code:"BOLT_RECOVERY_INVALID"},400);
+      }
+      const result = await admin.rpc("s2t_cancel_pending_internal_bolt_operation", {
+        p_sync_id:requestBody.sync_id,p_actor_id:authData.user.id,p_reason:requestBody.reason
+      });
+      if (result.error || !result.data) throw new Error("Bolt recovery failed");
+      return json({ok:true,sync_id:requestBody.sync_id,...result.data});
+    }
     if (!isPreview && requestBody?.status_only === true) {
       if (!validSyncId(requestBody.sync_id)) return json({ok:false, code:"INVALID_SYNC_ID"},400);
       const receipt = await admin.from("s2t_internal_bolt_apply_receipts")

@@ -83,3 +83,65 @@ test('Bolt assignment decisions are delegated to the database RPC without a dire
     assert.deepEqual(calls,[['s2t_review_internal_bolt_assignment','{"p_driver_id":"d","p_vehicle_id":"v"}']]);
   }
 });
+
+test('Bolt updates cannot restore an administrative status or a stale missing-source value',async () => {
+  for (const table of ['drivers','vehicles']) {
+    const initial=table==='drivers'
+      ? {id:'d',status:'Ativo',bolt_driver_uuid:'bolt-d',full_name:'Antes',email:'old@example.test',phone:'910000001'}
+      : {id:'v',status:'Ativo',bolt_vehicle_uuid:'bolt-v',plate:'AA-00-AA',model:'Antes',vehicle_year:2024,vin:'VIN-ANTIGO'};
+    const actual={...initial};
+    let sent;
+    const admin={from(name){
+      assert.equal(name,table);
+      const chain={select(){return chain;},eq(){return chain;},ilike(){return chain;},
+        async maybeSingle(){return {data:{...initial}};},
+        update(payload){
+          // Simulate the manager's committed edit after the provider lookup.
+          Object.assign(actual,table==='drivers'
+            ? {status:'Inativo',full_name:'Revisto',email:'new@example.test',phone:'910000002'}
+            : {status:'Manutenção',plate:'BB-00-BB',model:'Revisto',vehicle_year:2025,vin:'VIN-NOVO'});
+          sent={...payload};
+          Object.assign(actual,payload);
+          return chain;
+        },async single(){return {data:actual};}};
+      return chain;
+    }};
+    const handle=vm.runInNewContext(handlerCode+'\n'+(table==='drivers'?'upsertDriver':'upsertVehicle'),{...require(base+'normalization.ts')});
+    if(table==='drivers') {
+      await handle(admin,{driver_uuid:'bolt-d',status:'active'},new Map(),new Map(),'2026-07-10T23:30:00Z');
+      assert.deepEqual(actual,{...initial,status:'Inativo',full_name:'Revisto',email:'new@example.test',phone:'910000002',bolt_last_synced_at:'2026-07-10T23:30:00Z'});
+    } else {
+      await handle(admin,{uuid:'bolt-v',status:'active'},'2026-07-10T23:30:00Z');
+      assert.deepEqual(actual,{...initial,status:'Manutenção',plate:'BB-00-BB',model:'Revisto',vehicle_year:2025,vin:'VIN-NOVO',bolt_last_synced_at:'2026-07-10T23:30:00Z'});
+    }
+    assert.equal(Object.hasOwn(sent,'status'),false);
+  }
+});
+
+test('Bolt retains initial status mapping only for new records and updates explicit provider values',async () => {
+  for(const table of ['drivers','vehicles']) {
+    for(const existing of [false,true]) {
+      let sent,method;
+      const row={id:'fixture',status:null};
+      const admin={from(name){
+        assert.equal(name,table);
+        const chain={select(){return chain;},eq(){return chain;},ilike(){return chain;},
+          async maybeSingle(){return {data:existing?row:null};},
+          update(payload){method='update';sent=payload;return chain;},
+          insert(payload){method='insert';sent=payload;return chain;},
+          async single(){return {data:{...row,...sent}};}};
+        return chain;
+      }};
+      const isDriver=table==='drivers';
+      const handle=vm.runInNewContext(handlerCode+'\n'+(isDriver?'upsertDriver':'upsertVehicle'),{...require(base+'normalization.ts')});
+      const result=isDriver
+        ? await handle(admin,{driver_uuid:'bolt-d',status:'active',first_name:'Nome',email:'new@example.test'},new Map(),new Map(),'2026-07-10T23:30:00Z')
+        : await handle(admin,{uuid:'bolt-v',status:'active',model:'Modelo',plate:'AA-00-AA'},'2026-07-10T23:30:00Z');
+      assert.equal(method,existing?'update':'insert');
+      assert.equal(result.row.status,existing?null:'Ativo');
+      assert.equal(Object.hasOwn(sent,'status'),!existing);
+      assert.equal(isDriver?sent.full_name:sent.model,isDriver?'Nome':'Modelo');
+      assert.equal(isDriver?sent.email:sent.plate,isDriver?'new@example.test':'AA-00-AA');
+    }
+  }
+});

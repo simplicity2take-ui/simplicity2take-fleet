@@ -15,7 +15,7 @@ const BOLT_API_BASE = "https://node.bolt.eu/fleet-integration-gateway-v2";
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: corsHeaders });
 }
-import { assertCompatibleExternalId, assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusForSync, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
+import { assertCompatibleExternalId, assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
 import { extractBoltCompanies, fetchAllBoltPages } from "./bolt-v2.ts";
 
 async function getBoltToken() {
@@ -88,13 +88,22 @@ async function upsertVehicle(admin: any, vehicle: any, now: string) {
     existing = lookup.data;
   }
   assertCompatibleExternalId(boltId, existing?.bolt_vehicle_uuid, "da viatura");
-  const payload: any = {
-    plate: plate || existing?.plate || "",
-    model: model || existing?.model || "",
-    vehicle_year: year || existing?.vehicle_year || null,
-    vin: vin || existing?.vin || null,
-    status: existing ? statusForSync(state, existing.status) : statusToPortal(state, "Inativo"),
-    bolt_vehicle_uuid: boltId || existing?.bolt_vehicle_uuid || null,
+  // Existing statuses belong to Fleet, not the provider. Do not copy values
+  // from a stale lookup into UPDATE when the provider supplied no value.
+  const payload: any = existing ? {
+    ...(plate ? { plate } : {}),
+    ...(model ? { model } : {}),
+    ...(year ? { vehicle_year: year } : {}),
+    ...(vin ? { vin } : {}),
+    ...(boltId ? { bolt_vehicle_uuid: boltId } : {}),
+    bolt_last_synced_at: now
+  } : {
+    plate: plate || "",
+    model: model || "",
+    vehicle_year: year || null,
+    vin: vin || null,
+    status: statusToPortal(state, "Inativo"),
+    bolt_vehicle_uuid: boltId || null,
     bolt_last_synced_at: now
   };
   if (existing) {
@@ -138,13 +147,20 @@ async function upsertDriver(admin: any, driver: any, vehicleByBoltId: Map<string
     existing = lookup.data;
   }
   assertCompatibleExternalId(boltId, existing?.bolt_driver_uuid, "do motorista");
-  const payload: any = {
-    full_name: fullName || existing?.full_name || "Motorista Bolt",
-    email: email || existing?.email || null,
-    phone: phone || existing?.phone || null,
-    status: existing ? statusForSync(state, existing.status) : statusToPortal(state, "Inativo"),
-    bolt_driver_uuid: boltId || existing?.bolt_driver_uuid || null,
-    bolt_partner_uuid: partnerUuid || existing?.bolt_partner_uuid || null,
+  const payload: any = existing ? {
+    ...(fullName ? { full_name: fullName } : {}),
+    ...(email ? { email } : {}),
+    ...(phone ? { phone } : {}),
+    ...(boltId ? { bolt_driver_uuid: boltId } : {}),
+    ...(partnerUuid ? { bolt_partner_uuid: partnerUuid } : {}),
+    bolt_last_synced_at: now
+  } : {
+    full_name: fullName || "Motorista Bolt",
+    email: email || null,
+    phone: phone || null,
+    status: statusToPortal(state, "Inativo"),
+    bolt_driver_uuid: boltId || null,
+    bolt_partner_uuid: partnerUuid || null,
     bolt_last_synced_at: now
   };
   let row: any, created = false;

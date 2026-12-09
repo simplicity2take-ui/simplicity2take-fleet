@@ -130,3 +130,7 @@ Do not deploy or run a real sync until:
 ## Current status
 
 The pure Deno type-check and unit tests pass for the tested commit. They do not establish database atomicity, tenant isolation, API pagination completeness or live-sync correctness. No production deployment or sync is authorized by this design.
+
+## Candidata SQL interna (9 de dezembro de 2026)
+
+A decisão posterior do proprietário adiou a abertura multiempresa. A migração candidata `20261209120000_internal_bolt_atomic_apply.sql` implementa uma função invocadora exclusiva do serviço para o esquema de empresa única, com identificador de sincronização, snapshot versionado, identificação conservadora (rejeição de ambiguidades e duplicados internos), bloqueios e recibo idempotente. Os ensaios PGlite reproduzem falhas nas fases de viaturas, motoristas e associações e confirmam rollback. O Edge Function ainda não utiliza este contrato; é necessário integrar a normalização, a recuperação do identificador após resposta perdida e testar duas sessões no fluxo completo. A implementação anterior multiempresa continua fora do âmbito atual. Nenhuma escrita Bolt real foi autorizada.

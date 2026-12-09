@@ -57,7 +57,10 @@ async function invoke(options = {}) {
       throw new Error('Unexpected table: ' + table);
     };
     const chain = {
-      select() { return chain; },
+      select(columns) {
+        if (table === 'vehicle_assignments') assert.ok(columns.split(',').includes('active'));
+        return chain;
+      },
       eq(column, value) { filters[column] = value; return chain; },
       async maybeSingle() { return { data: result(), error: null }; },
       then(resolve, reject) {
@@ -165,6 +168,24 @@ test('vehicle files require a currently active assignment to the correct vehicle
     assignments: [{ vehicle_id: 'vehicle-1', driver_id: 'driver-1', active_from: '2020-01-01', active_until: null }]
   });
   assert.equal(active.response.status, 503);
+  const revoked = await invoke({
+    document: doc,
+    assignments: [{ vehicle_id: 'vehicle-1', driver_id: 'driver-1', active: false, active_from: '2020-01-01', active_until: null }]
+  });
+  assert.equal(revoked.response.status, 403);
+  assert.equal(revoked.traces.tokenConfigRead, 0);
+  assert.equal(revoked.traces.networkCalls, 0);
+  const legacy = await invoke({
+    document: doc,
+    assignments: [{ vehicle_id: 'vehicle-1', driver_id: 'driver-1', active: null, active_from: '2020-01-01', active_until: null }]
+  });
+  assert.equal(legacy.response.status, 503);
+  const missingStart = await invoke({
+    document: doc,
+    assignments: [{ vehicle_id: 'vehicle-1', driver_id: 'driver-1', active: true, active_from: null, active_until: null }]
+  });
+  assert.equal(missingStart.response.status, 403);
+  assert.equal(missingStart.traces.tokenConfigRead, 0);
 });
 
 test('company document access requires an explicit active viewer grant', async () => {

@@ -61,7 +61,7 @@ test('document SELECT policy with repository helpers and overlapping RLS policie
       ('expired', '${driverA}', null, ${today}-1), ('shared', null, null, ${today}),
       ('revoked', null, null, null), ('private', null, null, null),
       ('car-1', null, 1, null), ('car-2', null, 2, null), ('car-3', null, 3, null), ('car-4', null, 4, null),
-      ('invalid', '${driverA}', 1, null);
+      ('car-5', null, 5, null), ('car-7', null, 7, null), ('invalid', '${driverA}', 1, null);
     INSERT INTO document_viewers VALUES
       ('shared', '${driverA}', true), ('revoked', '${driverA}', false),
       ('car-2', '${driverA}', true), ('bob', '${driverA}', true);
@@ -77,7 +77,7 @@ test('document SELECT policy with repository helpers and overlapping RLS policie
       await db.exec('RESET ROLE');
     }
   }
-  const all = ['alice', 'bob', 'car-1', 'car-2', 'car-3', 'car-4', 'expired', 'invalid', 'private', 'revoked', 'shared'];
+  const all = ['alice', 'bob', 'car-1', 'car-2', 'car-3', 'car-4', 'car-5', 'car-7', 'expired', 'invalid', 'private', 'revoked', 'shared'];
   assert.deepEqual(await visible('authenticated', admin), all);
   const vehicles = (role, user) => visible(role,user,'vehicles');
   assert.deepEqual(await vehicles('authenticated',admin),[1,2,3,4,5,6,7]);
@@ -90,7 +90,7 @@ test('document SELECT policy with repository helpers and overlapping RLS policie
   assert.deepEqual(await vehicles('authenticated',alice),[1,7]);
   assert.deepEqual(await vehicles('authenticated',bob),[2]);
   await db.exec('CREATE POLICY "fixture independent vehicles" ON vehicles FOR SELECT TO authenticated USING (true)');
-  assert.deepEqual(await visible('authenticated', alice), ['alice', 'car-1', 'shared']);
+  assert.deepEqual(await visible('authenticated', alice), ['alice', 'car-1', 'car-7', 'shared']);
   assert.deepEqual(await visible('authenticated', bob), ['bob', 'car-2']);
   assert.deepEqual(await visible('authenticated', orphan), []);
   assert.deepEqual(await visible('authenticated', ''), []);

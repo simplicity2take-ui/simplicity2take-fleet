@@ -13,11 +13,12 @@ function portal(file) {
   }
   const records = {
     drivers: [{ id: 'a', profile_id: 'p', status: 'Ativo' }],
-    vehicles: [{ id: 'old' }, { id: 'new' }, { id: 'no-start' }],
+    vehicles: [{ id: 'old' }, { id: 'new' }, { id: 'no-start' }, { id: 'revoked-car' }],
     vehicle_assignments: [
       { vehicle_id: 'old', driver_id: 'a', active_from: '2026-07-01', active_until: '2026-07-10' },
       { vehicle_id: 'new', driver_id: 'a', active_from: '2026-07-11', active_until: null },
       { vehicle_id: 'no-start', driver_id: 'a', active_from: null, active_until: null },
+      { vehicle_id: 'revoked-car', driver_id: 'a', active: false, active_from: '2026-07-01', active_until: null },
     ],
     documents: [
       { id: 'own', driver_id: 'a' }, { id: 'foreign', driver_id: 'b' },
@@ -25,6 +26,7 @@ function portal(file) {
       { id: 'last-day', driver_id: 'a', expiry_date: '2026-07-10' },
       { id: 'old-car', vehicle_id: 'old' }, { id: 'new-car', vehicle_id: 'new' },
       { id: 'unknown-start', vehicle_id: 'no-start' },
+      { id: 'revoked-car-doc', vehicle_id: 'revoked-car' },
       { id: 'mixed', driver_id: 'a', vehicle_id: 'old' },
       { id: 'company' }, { id: 'revoked' },
     ],
@@ -76,7 +78,7 @@ for (const file of ['app.js', 'teste/app.js']) {
     advance();
     assert.deepEqual(ids(), ['company', 'new-car', 'own']);
     state.profile.role = 'admin';
-    assert.equal(ids().length, 10);
+    assert.equal(ids().length, 11);
     assert.deepEqual(Array.from(state.vehicles.find(vehicle => vehicle.id === 'no-start').driverIds), ['a']);
   });
   test(file + ' shows the vehicle TVDE licence only within the assigned vehicle and validity period', async () => {

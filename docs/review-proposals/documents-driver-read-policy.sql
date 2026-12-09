@@ -64,6 +64,7 @@ USING (
           FROM public.vehicle_assignments va
           WHERE va.vehicle_id = documents.vehicle_id
             AND va.driver_id = public.s2t_driver_id()
+            AND coalesce(va.active, true)
             AND va.active_from <= (now() AT TIME ZONE 'Europe/Lisbon')::date
             AND (va.active_until IS NULL OR va.active_until >= (now() AT TIME ZONE 'Europe/Lisbon')::date)
         )

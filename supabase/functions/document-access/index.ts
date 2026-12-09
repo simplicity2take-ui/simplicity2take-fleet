@@ -178,13 +178,13 @@ Deno.serve(async (request) => {
       if (document.vehicle_id) {
         const { data: assignments, error: assignmentError } = await supabase
           .from("vehicle_assignments")
-          .select("active_from,active_until")
+          .select("active,active_from,active_until")
           .eq("vehicle_id", document.vehicle_id)
           .eq("driver_id", driver.id);
         if (assignmentError) throw assignmentError;
         const todayLocal = lisbonToday();
         const assigned = (assignments || []).some(item =>
-          item.active_from <= todayLocal && (!item.active_until || item.active_until >= todayLocal)
+          item.active !== false && Boolean(item.active_from) && item.active_from <= todayLocal && (!item.active_until || item.active_until >= todayLocal)
         );
         if (!assigned) return json({ error: "Viatura não atribuída ao motorista." }, 403);
       } else if (!document.driver_id) {

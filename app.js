@@ -299,6 +299,8 @@ async function loadBackendData() {
 }
 
 function assignmentIsActive(assignment, today, allowMissingStart) {
+  // Administrative editing retains legacy rows for review; driver access does not.
+  if (!allowMissingStart && assignment.active === false) return false;
   const started = assignment.active_from ? assignment.active_from <= today : allowMissingStart;
   return started &&
     (assignment.active_until == null || assignment.active_until >= today);

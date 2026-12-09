@@ -1,6 +1,7 @@
 // Run from the repository root with Playwright and Chromium. All network requests are intercepted.
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const { chromium } = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
 
@@ -32,18 +33,26 @@ function sessionFixture() {
 }
 
 (async () => {
-  const browser = await chromium.launch({executablePath: process.env.FLEET_CHROMIUM_PATH, headless: true});
+  const browser = await chromium.launch({executablePath: process.env.FLEET_CHROMIUM_PATH, headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND']});
   try {
     for (const entry of ['/', '/teste/']) {
       const context = await browser.newContext({serviceWorkers: 'block'});
       await context.addInitScript(sessionFixture);
-      await context.route('**/*', route => {
+      await context.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin === 'https://fleet.invalid') {
           const file = path.resolve(root, '.' + url.pathname + (url.pathname.endsWith('/') ? 'index.html' : ''));
-          if (file.startsWith(root + path.sep)) return route.fulfill({path:file});
+          if (file.startsWith(root + path.sep)) {
+            if (path.basename(file) === 'app.js') {
+              const body = (await fs.readFile(file, 'utf8'))
+                .replace(/(const SUPABASE_URL = )"[^"]*";/g, '$1"https://backend.invalid";')
+                .replace(/(const SUPABASE_PUBLISHABLE_KEY = )"[^"]*";/g, '$1"offline-fixture";');
+              return route.fulfill({contentType:'application/javascript', body});
+            }
+            return route.fulfill({path:file});
+          }
         }
-        if (route.request().resourceType() === 'script') return route.fulfill({contentType:'application/javascript', body:''});
+        if (['https://cdnjs.cloudflare.com','https://cdn.jsdelivr.net'].includes(url.origin) && route.request().resourceType() === 'script') return route.fulfill({contentType:'application/javascript', body:''});
         return route.abort();
       });
       const page = await context.newPage();

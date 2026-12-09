@@ -164,7 +164,7 @@
       let totalPages = 1;
       if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
         await ensurePdfReader();
-        task = root.pdfjsLib.getDocument({ data: await file.arrayBuffer() });
+        task = root.pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
         pdf = await task.promise;
         totalPages = pdf.numPages;
         pagesRead = Math.min(totalPages, 10);

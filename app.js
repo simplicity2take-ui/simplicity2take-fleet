@@ -3357,7 +3357,7 @@ async function openDocument(documentId) {
 
       const bytes = await data.arrayBuffer();
       if (!isCurrent()) return;
-      pdfTask = window.pdfjsLib.getDocument({ data: bytes });
+      pdfTask = window.pdfjsLib.getDocument({ data: bytes, isEvalSupported: false });
       const pdf = await pdfTask.promise;
       if (!isCurrent()) return;
       content.replaceChildren();

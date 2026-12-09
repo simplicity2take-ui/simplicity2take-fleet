@@ -1,6 +1,7 @@
 // Run with Playwright, Chromium and the PDF.js build referenced by the portal.
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const { chromium } = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
 const pdfBuild = process.env.FLEET_PDFJS_BUILD || path.dirname(require.resolve('pdfjs-dist/build/pdf.min.js'));
@@ -68,7 +69,15 @@ async function check(browser, entry, role) {
       if (url.origin === 'https://fleet.invalid') {
         const pathname = url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname;
         const file = path.resolve(root, '.' + pathname);
-        if (file.startsWith(root + path.sep)) return route.fulfill({ path: file });
+        if (file.startsWith(root + path.sep)) {
+          if (path.basename(file) === 'app.js') {
+            const body = (await fs.readFile(file, 'utf8'))
+              .replace(/(const SUPABASE_URL = )"[^"]*";/g, '$1"https://backend.invalid";')
+              .replace(/(const SUPABASE_PUBLISHABLE_KEY = )"[^"]*";/g, '$1"offline-fixture";');
+            return route.fulfill({contentType:'application/javascript', body});
+          }
+          return route.fulfill({path:file});
+        }
       }
       if (url.origin === 'https://cdnjs.cloudflare.com' && ['/ajax/libs/pdf.js/3.11.174/pdf.min.js', '/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'].includes(url.pathname)) {
         return route.fulfill({ path: path.join(pdfBuild, path.basename(url.pathname)), headers: { 'access-control-allow-origin': '*', 'content-type': 'text/javascript' } });

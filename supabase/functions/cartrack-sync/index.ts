@@ -43,6 +43,37 @@ function registrationOf(row: ProviderRow) {
   return (row.registration ?? "").trim().toUpperCase();
 }
 
+function vehicleIdentity(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
+  if (typeof value === "string" && value.trim() && value === value.trim()) return value;
+  throw new SyncFailure("validation", "A CarTrack devolveu um identificador de viatura inválido.", 502);
+}
+
+// Match the same plate representation used by the portal for lookup, but
+// never silently merge distinct provider registrations or change stored keys.
+function verifyFleetIdentities(vehicles: ProviderRow[], statuses: ProviderRow[]) {
+  const ids = new Map<string, string>();
+  const plates = new Map<string, string>();
+  const conflict = () => new SyncFailure("validation", "A CarTrack devolveu identidades de viaturas contraditórias.", 502);
+  for (const row of [...vehicles, ...statuses]) {
+    const id = vehicleIdentity(row.vehicle_id);
+    const registration = registrationOf(row);
+    if (!registration) continue;
+    const plate = registration.replace(/[^A-Z0-9]/g, "");
+    if (plate) {
+      const previous = plates.get(plate);
+      if (previous !== undefined && previous !== registration) throw conflict();
+      plates.set(plate, registration);
+    }
+    if (id !== null) {
+      const previous = ids.get(id);
+      if (previous !== undefined && previous !== registration) throw conflict();
+      ids.set(id, registration);
+    }
+  }
+}
+
 function telemetryNumber(value: unknown): number | null {
   if (typeof value === "string") {
     const text = value.trim();
@@ -156,6 +187,7 @@ Deno.serve(async (req: Request) => {
     const headers = { Accept: "application/json", Authorization: "Basic " + btoa(username + ":" + password) };
     const vehicles = await readRows("/vehicles?limit=1000", "vehicles", headers);
     const statuses = await readRows("/vehicles/status?odometer_in_km=true", "status", headers);
+    verifyFleetIdentities(vehicles, statuses);
     const readings = statuses.filter(row => registrationOf(row)).map(row => ({
       registration: registrationOf(row),
       vehicle_id: row.vehicle_id ?? null,

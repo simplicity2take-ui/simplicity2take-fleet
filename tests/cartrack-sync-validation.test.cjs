@@ -220,3 +220,44 @@ test('counts, continuation hints and page limits must agree before saving', asyn
   assert.equal(r.status, 200);
   assert.equal(r.body.vehiclesSaved, 0);
 });
+
+test('one CarTrack vehicle identifier cannot refer to different plates in either list or across lists', async () => {
+  const alternate = { registration: 'BB-11-BB', vehicle_id: '7', odometer: 75, event_ts: telemetry.data[0].event_ts };
+  for (const [vehicles, statuses] of [
+    [{data:[...roster.data, alternate]}, telemetry],
+    [roster, {data:[...telemetry.data, alternate]}],
+    [roster, {data:[alternate]}],
+    [roster, {data:[{...alternate, registration:'XX00AA'}]}],
+  ]) {
+    const result = await synchronize(vehicles, statuses);
+    assert.equal(result.status, 502);
+    assert.equal(result.body.stage, 'validation');
+    assert.equal(result.writes.length, 0);
+  }
+});
+
+test('plate variants cannot silently create duplicate or disconnected telemetry rows', async () => {
+  const alternate = { registration:'XX00AA', vehicle_id:8, odometer:75, event_ts:telemetry.data[0].event_ts };
+  for (const [vehicles, statuses] of [
+    [{data:[...roster.data, alternate]}, telemetry],
+    [roster, {data:[...telemetry.data, alternate]}],
+    [roster, {data:[alternate]}],
+    [roster, {data:[{...alternate,vehicle_id:null}]}],
+  ]) {
+    const result = await synchronize(vehicles, statuses);
+    assert.equal(result.status, 502);
+    assert.equal(result.body.stage, 'validation');
+    assert.equal(result.writes.length, 0);
+  }
+});
+
+test('invalid CarTrack vehicle identifiers fail before persistence even on unmatched plates', async () => {
+  for (const id of [true, {}, [], '', '  ', ' 7 ', 1.5, 1e30]) {
+    for (const registration of ['XX-00-AA', 'BB-11-BB']) {
+      const result = await synchronize(roster, {data:[{...telemetry.data[0],registration,vehicle_id:id}]});
+      assert.equal(result.status, 502);
+      assert.equal(result.body.stage, 'validation');
+      assert.equal(result.writes.length, 0);
+    }
+  }
+});

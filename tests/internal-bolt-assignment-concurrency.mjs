@@ -70,7 +70,7 @@ try {
   exec('initdb',['-D',data,'-U','fleet_fixture','--auth=trust','--no-locale']);
   exec('pg_ctl',['-D',data,'-l',join(root,'postgres.log'),'-o',`-k ${socket} -h '' -p ${port}`,'-w','start']);
   query(`
-    create role anon; create role authenticated; create role service_role;
+    create role anon; create role authenticated; create role service_role bypassrls;
     create table drivers(id uuid primary key,status text);
     create table vehicles(id uuid primary key,status text);
     create table vehicle_assignments(id uuid primary key default gen_random_uuid(),
@@ -87,6 +87,26 @@ try {
   assert.equal(query('select vehicle_id from vehicle_assignments'),v1);
   await race('driver-deactivation',`update drivers set status='Inativo' where id='${d1}'; select 'disabled';`,call(d1,v1),'disabled');
   assert.equal(query(`select status from drivers where id='${d1}'`),'Inativo');
+  // The gate uses a durable singleton, not browser-local state.
+  query(`alter table drivers add column full_name text, add column email text, add column phone text,
+    add column bolt_driver_uuid text, add column bolt_partner_uuid text, add column bolt_last_synced_at timestamptz;
+    alter table vehicles add column plate text, add column model text, add column vehicle_year integer,
+    add column vin text, add column bolt_vehicle_uuid text, add column bolt_last_synced_at timestamptz;`);
+  for(const name of ['20261209120000_internal_bolt_atomic_apply.sql','20261209130000_internal_bolt_operation_gate.sql'])
+    query(readFileSync(new URL('../supabase/migrations/'+name,import.meta.url),'utf8'));
+  const a=session('fleet-gate-a'), b=session('fleet-gate-b');
+  a.child.stdin.write(`begin; set local statement_timeout=15000; set local role service_role;
+    select public.s2t_begin_internal_bolt_operation('${id(10)}')->>'state';\n`);
+  await until(()=>a.output().includes('reserved'),'first reservation');
+  b.child.stdin.end(`begin; set local statement_timeout=15000; set local role service_role;
+    select public.s2t_begin_internal_bolt_operation('${id(11)}')->>'state'; commit;\n`);
+  await until(()=>query("select exists(select 1 from pg_stat_activity b join pg_stat_activity a on a.application_name='fleet-gate-a' where b.application_name='fleet-gate-b' and a.pid=any(pg_blocking_pids(b.pid)))")==='t','second reservation blocked');
+  a.child.stdin.end('commit;\n');
+  const [ar,br]=await Promise.all([a.done,b.done]);
+  assert.equal(ar.code,0,ar.errors);assert.equal(br.code,0,br.errors);assert.equal(br.output,'busy');
+  assert.equal(query("select count(*) from s2t_internal_bolt_operations where state='pending'"),'1');
+  console.log('PASS concurrent PostgreSQL: cross-device Bolt operation reservation');
+
 } finally {
   for(const child of sessions) child.kill();
   if(existsSync(join(data,'postmaster.pid'))) {

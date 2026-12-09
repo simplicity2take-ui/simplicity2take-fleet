@@ -135,7 +135,10 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
       const receipt = await admin.from("s2t_internal_bolt_apply_receipts")
         .select("outcome").eq("sync_id",requestBody.sync_id).maybeSingle();
       if (receipt.error) throw receipt.error;
-      return json({ok:true, sync_id:requestBody.sync_id, state:receipt.data ? "committed" : "unknown", ...(receipt.data ? receipt.data.outcome : {})});
+      if (receipt.data) return json({ok:true,sync_id:requestBody.sync_id,state:"committed",...receipt.data.outcome});
+      const operation = await admin.from("s2t_internal_bolt_operations").select("state").eq("sync_id",requestBody.sync_id).maybeSingle();
+      if (operation.error) throw operation.error;
+      return json({ok:true,sync_id:requestBody.sync_id,state:operation.data?.state === "rejected" ? "rejected" : "unknown"});
     }
     if (!isPreview && !isBoltWriteAllowed(Deno.env.get("BOLT_SYNC_ALLOW_WRITES"), requestBody?.confirm_write)) {
       return json({ok:false,code:"BOLT_SYNC_WRITES_DISABLED",sync_id:validSyncId(requestBody?.sync_id) ? requestBody.sync_id : null,error:"A sincronização com gravações está bloqueada.",writesPerformed:false},409);
@@ -233,7 +236,19 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     if (digest !== requestBody.snapshot_digest) {
       return json({ok:false,code:"BOLT_SNAPSHOT_CHANGED",sync_id:validSyncId(requestBody?.sync_id) ? requestBody.sync_id : null,error:"Os dados Bolt mudaram. É necessária uma nova pré-visualização.",writesPerformed:false},409);
     }
-    const result = await admin.rpc("s2t_apply_internal_bolt_snapshot", {
+    const reservation = await admin.rpc("s2t_begin_internal_bolt_operation", { p_sync_id:requestBody.sync_id });
+    if (reservation.error) throw new Error("Bolt reservation failed");
+    if (reservation.data?.state === "committed") {
+      // Do not return an old receipt for a potentially different payload.
+      return json({ok:false,code:"BOLT_ALREADY_COMMITTED",sync_id:requestBody.sync_id},409);
+    }
+    if (reservation.data?.state === "busy" || reservation.data?.state === "rejected") {
+      return json({ok:false,code:"BOLT_OPERATION_BUSY",sync_id:requestBody.sync_id,writesPerformed:false},409);
+    }
+    if (reservation.data?.state !== "reserved") {
+      return json({ok:false,code:"BOLT_OPERATION_PENDING",sync_id:requestBody.sync_id},409);
+    }
+    const result = await admin.rpc("s2t_apply_reserved_internal_bolt_snapshot", {
       p_sync_id: requestBody.sync_id,
       p_snapshot: snapshot
     });

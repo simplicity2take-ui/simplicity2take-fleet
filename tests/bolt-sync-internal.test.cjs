@@ -76,15 +76,15 @@ test('normalized snapshot maps only expected fields and is independent of page o
 });
 
 test('confirmation applies exactly one atomic RPC, rejects changed snapshot and recovers receipt without provider',async () => {
-  let enabled=true, changed=false, outcome=null;
+  let enabled=true, changed=false, outcome=null, reserved='reserved';
   const calls=[], rpcs=[];
   const createClient=()=>({
     auth:{getUser:async()=>({data:{user:{id:'fixture'}}})},
     from(table){
-      assert.ok(['profiles','s2t_internal_bolt_apply_receipts'].includes(table));
-      return {select(){return this;},eq(){return this;},async maybeSingle(){return {data:table==='profiles'?{role:'admin',status:'Ativo'}:outcome?{outcome}:null};}};
+      assert.ok(['profiles','s2t_internal_bolt_apply_receipts','s2t_internal_bolt_operations'].includes(table));
+      return {select(){return this;},eq(){return this;},async maybeSingle(){return {data:table==='profiles'?{role:'admin',status:'Ativo'}:table==='s2t_internal_bolt_operations'?null:outcome?{outcome}:null};}};
     },
-    async rpc(name,args){rpcs.push([name,args]);outcome={drivers:{received:1,created:1,updated:0},vehicles:{received:1,created:1,updated:0},assignments:{created:1,conflictsRequiringReview:0}};return {data:outcome};}
+    async rpc(name,args){rpcs.push([name,args]);if(name==='s2t_begin_internal_bolt_operation')return {data:{state:reserved}};outcome={drivers:{received:1,created:1,updated:0},vehicles:{received:1,created:1,updated:0},assignments:{created:1,conflictsRequiringReview:0}};return {data:outcome};}
   });
   const fetch=async url=>{
     const endpoint=new URL(url).pathname.split('/').pop();calls.push(endpoint);
@@ -99,12 +99,13 @@ test('confirmation applies exactly one atomic RPC, rejects changed snapshot and 
   enabled=false; assert.equal((await request(confirm))[0],409);
   enabled=true; assert.equal((await request({confirm_write:true}))[0],400);
   changed=true; assert.equal((await request(confirm))[1].code,'BOLT_SNAPSHOT_CHANGED');assert.equal(rpcs.length,0);
-  changed=false; assert.equal((await request(confirm))[0],200);
-  assert.equal(rpcs.length,1);assert.equal(rpcs[0][0],'s2t_apply_internal_bolt_snapshot');
-  assert.equal(rpcs[0][1].p_sync_id,preview.sync_id);assert.equal(rpcs[0][1].p_snapshot.vehicles[0].model,'old');
+  changed=false; reserved='busy'; assert.equal((await request(confirm))[1].code,'BOLT_OPERATION_BUSY');assert.equal(rpcs.length,1);
+  reserved='reserved'; assert.equal((await request(confirm))[0],200);
+  assert.equal(rpcs.length,3);assert.equal(rpcs[2][0],'s2t_apply_reserved_internal_bolt_snapshot');
+  assert.equal(rpcs[2][1].p_sync_id,preview.sync_id);assert.equal(rpcs[2][1].p_snapshot.vehicles[0].model,'old');
   const count=calls.length;
   assert.equal((await request({status_only:true,sync_id:preview.sync_id}))[1].state,'committed');
-  assert.equal(calls.length,count);assert.equal(rpcs.length,1);
+  assert.equal(calls.length,count);assert.equal(rpcs.length,3);
   outcome=null;
   assert.equal((await request({status_only:true,sync_id:preview.sync_id}))[1].state,'unknown');
 });

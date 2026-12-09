@@ -73,4 +73,33 @@ test('normalized Bolt snapshot is atomic, idempotent and restricted to the servi
   assert.equal(receipts.length,2);
   assert.ok(receipts.every(r=>/^[0-9a-f]{64}$/.test(r.payload_digest) && !JSON.stringify(r).includes('Motorista')));
 
+  await db.exec('reset role');
+  const gate=await read('20261209130000_internal_bolt_operation_gate.sql');
+  await db.exec(gate);await db.exec(gate);
+  const begin=async(n)=>(await db.query('select s2t_begin_internal_bolt_operation($1) as result',[id(n)])).rows[0].result;
+  const reservedApply=async(n,p=payload)=>(await db.query('select s2t_apply_reserved_internal_bolt_snapshot($1,$2::jsonb) as result',[id(n),JSON.stringify(p)])).rows[0].result;
+  for(const role of ['anon','authenticated']){
+    await db.exec('set role '+role);
+    await assert.rejects(begin(10),/permission denied/);
+    await assert.rejects(reservedApply(10),/permission denied/);
+    await db.exec('reset role');
+  }
+  await db.exec('set role service_role');
+  assert.equal((await begin(1)).state,'committed');
+  assert.equal((await begin(10)).state,'reserved');
+  assert.equal((await begin(10)).state,'pending');
+  assert.deepEqual(await begin(11),{state:'busy',pending_sync_id:id(10)});
+  assert.equal((await begin(11)).state,'rejected');
+  await assert.rejects(reservedApply(11),/No pending/);
+  const beforeFailedApply=await snapshot();
+  await assert.rejects(reservedApply(10,{...payload,version:2}));
+  assert.deepEqual(await snapshot(),beforeFailedApply);
+  assert.equal((await begin(10)).state,'pending');
+  assert.equal((await begin(12)).state,'busy');
+  await reservedApply(10,{version:1,vehicles:[],drivers:[]});
+  assert.equal((await begin(10)).state,'committed');
+  assert.equal((await begin(13)).state,'reserved');
+  await assert.rejects(reservedApply(11),/No pending/);
+  await assert.rejects(db.exec('delete from s2t_internal_bolt_operations'),/permission denied/);
+
 });

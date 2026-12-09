@@ -1862,7 +1862,12 @@ async function runBoltSync(canWrite) {
     const unknown = id => new Error("Resultado Bolt não confirmado. Não repita a gravação sem revisão. Referência: " + id);
     const readReceipt = async id => {
       const receipt = await supabaseClient.functions.invoke("bolt-sync", { body: { status_only: true, sync_id: id } }).catch(() => null);
-      if (receipt?.error || receipt?.data?.ok !== true || receipt.data.sync_id !== id || receipt.data.state !== "committed") throw unknown(id);
+      if (receipt?.error || receipt?.data?.ok !== true || receipt.data.sync_id !== id) throw unknown(id);
+      if (receipt.data.state === "rejected") {
+        clearPending(id);
+        throw new Error("Gravação Bolt recusada sem alterações. Faça uma nova pré-visualização.");
+      }
+      if (receipt.data.state !== "committed") throw unknown(id);
       return receipt.data;
     };
     const clearPending = id => {
@@ -1904,7 +1909,7 @@ async function runBoltSync(canWrite) {
         if (applied.error || applied.data?.ok !== true || applied.data.sync_id !== operationId) {
           const refusal = applied.data || await applied.error?.context?.json?.().catch(() => null);
           if (refusal?.sync_id === operationId && refusal.writesPerformed === false &&
-              ["BOLT_SNAPSHOT_CHANGED","BOLT_SYNC_WRITES_DISABLED","BOLT_PREVIEW_REQUIRED"].includes(refusal.code)) {
+              ["BOLT_SNAPSHOT_CHANGED","BOLT_SYNC_WRITES_DISABLED","BOLT_PREVIEW_REQUIRED","BOLT_OPERATION_BUSY"].includes(refusal.code)) {
             rejected = refusal.code;
           }
           throw new Error("Não foi possível confirmar a gravação.");

@@ -40,7 +40,7 @@ function setup(listResponse, createdResponse, afterCreateResponse) {
 
 test('reuses exactly one matching Drive folder with no writes', async () => {
   const h = setup({ files: [folder()] });
-  assert.equal(await h.context.ensureFolder('token', folderName, parentId), fileId);
+  assert.equal(await h.context.ensureFolder('token', folderName, parentId, async () => {}), fileId);
   assert.equal(h.calls.length, 1);
   const url = new URL(h.calls[0].url);
   assert.equal(url.searchParams.get('pageSize'), '2');
@@ -51,7 +51,7 @@ test('reuses exactly one matching Drive folder with no writes', async () => {
 
 test('creates a folder when lookup confirms no matches', async () => {
   const h = setup({ files: [] }, folder());
-  assert.equal(await h.context.ensureFolder('token', folderName, parentId), fileId);
+  assert.equal(await h.context.ensureFolder('token', folderName, parentId, async () => {}), fileId);
   assert.equal(h.calls.length, 3, 'Created folders must be re-listed after POST');
   assert.equal(h.calls[2].init.method, undefined);
   const url = new URL(h.calls[1].url);
@@ -76,7 +76,7 @@ for (const [label, response] of [
 ]) {
   test('fails closed for ' + label, async () => {
     const h = setup(response);
-    await assert.rejects(h.context.ensureFolder('token', folderName, parentId), /ambiguous or invalid/);
+    await assert.rejects(h.context.ensureFolder('token', folderName, parentId, async () => {}), /ambiguous or invalid/);
     assert.equal(h.calls.length, 1, 'No folder should be created after an uncertain lookup');
   });
 }
@@ -89,7 +89,7 @@ for (const [label, data] of [
 ]) {
   test('rejects unverified created folder metadata: ' + label, async () => {
     const h = setup({ files: [] }, data);
-    await assert.rejects(h.context.ensureFolder('token', folderName, parentId), /requested parent folder/);
+    await assert.rejects(h.context.ensureFolder('token', folderName, parentId, async () => {}), /requested parent folder/);
     assert.equal(h.calls.length, 2);
   });
 }
@@ -98,7 +98,7 @@ test('duplicate folders appearing during creation are rejected before use', asyn
   const concurrent = folder({ id: 'OtherCreatedFolder123456789' });
   const h = setup({ files: [] }, folder(), { files: [folder(), concurrent] });
   await assert.rejects(
-    h.context.ensureFolder('token', folderName, parentId), /ambiguous or invalid/
+    h.context.ensureFolder('token', folderName, parentId, async () => {}), /ambiguous or invalid/
   );
   assert.equal(h.calls.length, 3, 'Two reads surround one folder create');
   assert.equal(h.calls.filter(call => call.init.method === 'POST').length, 1);
@@ -106,7 +106,7 @@ test('duplicate folders appearing during creation are rejected before use', asyn
 
 test('new folder not yet visible in listing is not trusted', async () => {
   const h = setup({ files: [] }, folder(), { files: [] });
-  await assert.rejects(h.context.ensureFolder('token', folderName, parentId), /could not be verified/);
+  await assert.rejects(h.context.ensureFolder('token', folderName, parentId, async () => {}), /could not be verified/);
   assert.equal(h.calls.length, 3);
 });
 
@@ -114,20 +114,20 @@ test('new folder replaced with a different folder in subsequent search is reject
   const h = setup({ files: [] }, folder(), {
     files: [folder({ id: 'DifferentFolder123456789' })]
   });
-  await assert.rejects(h.context.ensureFolder('token', folderName, parentId), /could not be verified/);
+  await assert.rejects(h.context.ensureFolder('token', folderName, parentId, async () => {}), /could not be verified/);
   assert.equal(h.calls.length, 3);
 });
 
 test('new folder search with unfinished pagination is rejected', async () => {
   const h = setup({ files: [] }, folder(), { files: [folder()], nextPageToken: 'more' });
-  await assert.rejects(h.context.ensureFolder('token', folderName, parentId), /ambiguous or invalid/);
+  await assert.rejects(h.context.ensureFolder('token', folderName, parentId, async () => {}), /ambiguous or invalid/);
   assert.equal(h.calls.length, 3);
 });
 
 test('escapes path identifiers in Google Drive search queries', async () => {
   const parentWithQuote = "Root'\\Parent123456789";
   const h = setup({ files: [] }, folder({ parents: [parentWithQuote] }));
-  await h.context.ensureFolder('token', folderName, parentWithQuote);
+  await h.context.ensureFolder('token', folderName, parentWithQuote, async () => {});
   const q = new URL(h.calls[0].url).searchParams.get('q');
   assert(q.includes("name='António O\\'Brien'"));
   assert(q.includes("Root\\'\\\\Parent123456789"));

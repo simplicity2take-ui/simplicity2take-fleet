@@ -41,16 +41,17 @@ async function run(options = {}) {
   const { readBoundedUploadJson, UploadRequestTooLargeError } = await import(
     pathToFileURL(path.join(__dirname, '..', 'supabase/functions/drive-upload/read-bounded-upload.mjs')).href
   );
+  let revoked = false;
   const events = { list: [], uploadLookups: [], folderCreates: [], fileUploads: [], mediaReads: [], logs: [] };
   const createClient = () => ({
-    auth: { async getUser() { return { data: { user: { id: 'admin-user' } }, error: null }; } },
+    auth: { async getUser() { return { data: { user: revoked && options.revokeSession ? null : { id: 'admin-user' } }, error: null }; } },
     from(table) {
       assert.equal(table, 'profiles');
       return {
         select() { return this; },
         eq() { return this; },
         async maybeSingle() {
-          return { data: options.profile || { role: 'admin', status: 'Ativo' }, error: null };
+          return { data: revoked ? { role: 'admin', status: 'Inativo' } : options.profile || { role: 'admin', status: 'Ativo' }, error: null };
         }
       };
     }
@@ -73,6 +74,7 @@ async function run(options = {}) {
         url: String(url), size: init.body.byteLength,
         fixtureMetadata: new TextDecoder().decode(init.body.subarray(0, 400))
       });
+      if (options.revokeAt === 'upload') revoked = true;
       const data = options.uploadReturn || {
         id: 'UploadedFile1234567890', name: 'seguro.pdf', mimeType: 'application/pdf',
         parents: [target], size: String(Buffer.from(pdf, 'base64').byteLength),
@@ -93,6 +95,7 @@ async function run(options = {}) {
       const q = u.searchParams.get('q') || '';
       if (q.includes("appProperties has")) {
         events.uploadLookups.push({ query: q, url: String(url) });
+        if (options.revokeAt === 'lookup') revoked = true;
         return new Response(JSON.stringify(options.recoveredList || { files: [] }), { status: 200 });
       }
       const isTop = q.includes("name='Motoristas'");
@@ -108,6 +111,7 @@ async function run(options = {}) {
         : configured === undefined
           ? { files: [isTop ? defaultTop : defaultTarget] } : configured;
       events.list.push({ kind: isTop ? 'top' : 'driver', query: q, url: String(url) });
+      if (options.revokeAt === (isTop ? 'top' : 'target')) revoked = true;
       return new Response(JSON.stringify(response), { status: 200 });
     }
     throw Error('Unexpected network destination: ' + u.pathname);
@@ -422,4 +426,24 @@ test('full Edge Function: mismatched checksum cannot trigger media fallback', as
   assert.equal(result.data.ok,false);
   assert.equal(result.events.mediaReads.length,0);
   assert.equal(result.events.fileUploads.length,0);
+});
+
+test('revocation during Drive lookup prevents subsequent writes and confirmations', async () => {
+  const cases = [
+    { revokeAt:'top', topList:{files:[]}, writes:0, folders:0 },
+    { revokeAt:'target', driverList:{files:[]}, writes:0, folders:0 },
+    { revokeAt:'target', writes:0, folders:0 },
+    { revokeAt:'lookup', uploadId, recoveredList:{files:[recoveredFile()]}, recoverOnly:true, writes:0, folders:0 },
+    { revokeAt:'lookup', uploadId, writes:0, folders:0 },
+    { revokeAt:'upload', uploadId, writes:1, folders:0 },
+    { revokeAt:'target', revokeSession:true, writes:0, folders:0, status:401 }
+  ];
+  for (const fixture of cases) {
+    const result = await run(fixture);
+    assert.equal(result.response.status, fixture.status || 403, JSON.stringify(fixture));
+    assert.equal(result.data.ok, false);
+    assert.equal(result.data.fileId, undefined);
+    assert.equal(result.events.folderCreates.length, fixture.folders);
+    assert.equal(result.events.fileUploads.length, fixture.writes);
+  }
 });

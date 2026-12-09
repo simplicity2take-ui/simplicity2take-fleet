@@ -112,9 +112,10 @@ async function findFolder(token: string, name: string, parentId: string) {
   return data.files.length === 1 ? data.files[0].id : null;
 }
 
-async function ensureFolder(token: string, name: string, parentId: string) {
+async function ensureFolder(token: string, name: string, parentId: string, requireAdmin: () => Promise<void>) {
   const existing = await findFolder(token, name, parentId);
   if (existing) return existing;
+  await requireAdmin();
   const response = await driveRequest(token, "https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,parents&ignoreDefaultVisibility=true", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -226,6 +227,11 @@ function decodeBase64(base64: string) {
   return Uint8Array.from(binary, char => char.charCodeAt(0));
 }
 
+class UploadAuthorizationError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return json({ ok: false, error: "Método não permitido." }, 405);
@@ -239,13 +245,26 @@ Deno.serve(async request => {
       Deno.env.get("SUPABASE_ANON_KEY")!,
       { global: { headers: { Authorization: auth } } }
     );
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return json({ ok: false, error: "Sessão inválida." }, 401);
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) return json({ ok: false, error: "Sessão inválida." }, 401);
 
     const { data: profile, error: profileError } = await supabase.from("profiles")
       .select("role,status").eq("id", user.id).maybeSingle();
     if (profileError || profile?.role !== "admin" || profile.status !== "Ativo") {
       return json({ ok: false, error: "Conta administrativa inativa ou não autorizada." }, 403);
+    }
+
+    const userId = user.id;
+    async function requireAdmin() {
+      const { data: { user: current }, error } = await supabase.auth.getUser();
+      if (error || !current || current.id !== userId) {
+        throw new UploadAuthorizationError("Sessão inválida.", 401);
+      }
+      const { data: active, error: activeError } = await supabase.from("profiles")
+        .select("role,status").eq("id", userId).maybeSingle();
+      if (activeError || active?.role !== "admin" || active.status !== "Ativo") {
+        throw new UploadAuthorizationError("Conta administrativa inativa ou não autorizada.", 403);
+      }
     }
 
     // Enforce the limit against actual bytes, even with missing or incorrect Content-Length.
@@ -315,6 +334,7 @@ Deno.serve(async request => {
 
     // Check the actual bytes, not just the filename, MIME, length or upload UUID.
     const checksum = await sha256(binary);
+    await requireAdmin();
     const rootFolderId = Deno.env.get("GOOGLE_DRIVE_ROOT_FOLDER_ID");
     const serviceAccountJson = Deno.env.get("GOOGLE_SERVICE_ACCOUNT_JSON");
     if (!rootFolderId || !serviceAccountJson) {
@@ -327,21 +347,25 @@ Deno.serve(async request => {
     const folderNames: Record<string, string> = { drivers: "Motoristas", vehicles: "Veículos", documents: "Empresa" };
     const topFolderName = folderNames[folderType];
     if (!topFolderName) return json({ ok: false, error: "Destino do documento inválido." }, 400);
+    await requireAdmin();
     const topFolderId = recoverOnly
       ? await findFolder(token, topFolderName, rootFolderId)
-      : await ensureFolder(token, topFolderName, rootFolderId);
+      : await ensureFolder(token, topFolderName, rootFolderId, requireAdmin);
     if (!topFolderId) {
       return json({ ok: false, error: "Não foi possível confirmar o carregamento anterior. Contacte o administrador." }, 409);
     }
+    await requireAdmin();
     const targetFolderId = folderName
-      ? (recoverOnly ? await findFolder(token, folderName, topFolderId) : await ensureFolder(token, folderName, topFolderId))
+      ? (recoverOnly ? await findFolder(token, folderName, topFolderId) : await ensureFolder(token, folderName, topFolderId, requireAdmin))
       : topFolderId;
     if (!targetFolderId) {
       return json({ ok: false, error: "Não foi possível confirmar o carregamento anterior. Contacte o administrador." }, 409);
     }
+    await requireAdmin();
     if (uploadId) {
       const recovered = await findUploadedFile(token, targetFolderId, uploadId,
         fileName, mimeType, binary.byteLength, checksum);
+      await requireAdmin();
       if (recovered) {
         return json({ ok: true, fileId: recovered.id, fileName, mimeType });
       }
@@ -367,6 +391,7 @@ Deno.serve(async request => {
     payload.set(binary, metadataPart.length);
     payload.set(endPart, metadataPart.length + binary.length);
 
+    await requireAdmin();
     const upload = await driveRequest(token, "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,parents,size,appProperties,sha256Checksum&ignoreDefaultVisibility=true", {
       method: "POST",
       headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
@@ -385,13 +410,17 @@ Deno.serve(async request => {
       console.error("Google Drive upload returned inconsistent file metadata.");
       return json({ ok: false, error: "O Google Drive devolveu dados inconsistentes do documento." }, 502);
     }
+    await requireAdmin();
     return json({
       ok: true,
       fileId: file.id,
       fileName: file.name,
       mimeType: file.mimeType
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof UploadAuthorizationError) {
+      return json({ ok: false, error: error.message }, error.status);
+    }
     // Avoid logging upstream exceptions that could contain private document metadata.
     console.error("Drive upload failed unexpectedly.");
     return json({ ok: false, error: "Erro interno ao carregar o documento." }, 500);

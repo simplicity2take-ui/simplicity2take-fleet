@@ -47,7 +47,7 @@ begin
   if nullif(btrim(p_plate), '') is null then
     raise exception 'Indique a matrícula' using errcode = '22023';
   end if;
-  if p_status not in ('Ativo', 'Manutenção', 'Inativo') then
+  if p_status is null or p_status not in ('Ativo', 'Manutenção', 'Inativo') then
     raise exception 'Estado da viatura inválido' using errcode = '22023';
   end if;
   if cardinality(v_driver_ids) <> (
@@ -99,6 +99,20 @@ begin
     where va.vehicle_id = v_vehicle_id
       and (va.active_from is null or va.active_from <= current_date)
       and (va.active_until is null or va.active_until >= current_date);
+
+    -- An open-ended interval starting today must not overlap a scheduled
+    -- interval for the same vehicle and driver. Leave the schedule untouched.
+    if p_status = 'Ativo' and exists (
+      select 1
+      from public.vehicle_assignments va
+      where va.vehicle_id = v_vehicle_id
+        and va.active_from > current_date
+        and va.driver_id = any(v_driver_ids)
+        and not (va.driver_id = any(v_current_driver_ids))
+    ) then
+      raise exception 'Existe uma associação futura. Reveja o agendamento antes de continuar.'
+        using errcode = '22023';
+    end if;
 
     if p_status <> 'Ativo'
        and (select coalesce(array_agg(x.driver_id order by x.driver_id), '{}'::uuid[])
@@ -180,7 +194,7 @@ begin
   if nullif(btrim(p_full_name), '') is null then
     raise exception 'Indique o nome do motorista' using errcode = '22023';
   end if;
-  if p_status not in ('Ativo', 'Inativo') then
+  if p_status is null or p_status not in ('Ativo', 'Inativo') then
     raise exception 'Estado do motorista inválido' using errcode = '22023';
   end if;
   lock table public.vehicle_assignments in share row exclusive mode;

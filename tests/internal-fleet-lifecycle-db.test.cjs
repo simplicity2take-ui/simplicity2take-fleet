@@ -43,6 +43,27 @@ test('internal fleet lifecycle preserves assignments and blocks hard deletion', 
     const save = drivers => db.query(`select public.s2t_save_internal_vehicle(
       $1,$2,$3,$4,$5,$6,$7,$8::uuid[]) as result`,
       [id(20),'AA-00-AA','Marca','Modelo revisto',2024,'VIN-TESTE','Ativo',drivers]);
+    // A future interval must not be silently overlapped by today's open-ended assignment.
+    await db.exec('reset role');
+    await db.query('insert into vehicle_assignments(vehicle_id,driver_id,active_from) values($1,$2,current_date+1)',[id(20),id(11)]);
+    await db.exec('set role authenticated');
+    const beforeFuture = (await db.query('select * from vehicle_assignments order by id')).rows;
+    await assert.rejects(save([id(11)]), /associação futura/);
+    assert.deepEqual((await db.query('select * from vehicle_assignments order by id')).rows, beforeFuture);
+    assert.equal((await db.query('select model from vehicles where id=$1',[id(20)])).rows[0].model, 'Modelo');
+    await db.exec('reset role');
+    await db.exec('delete from vehicle_assignments where active_from > current_date');
+    await db.exec('set role authenticated');
+
+    // Explicit null must not bypass the allowed-status validation.
+    await assert.rejects(db.query(`select s2t_save_internal_vehicle($1,'AA-00-AA','Marca','Alterado',2024,'VIN-TESTE',null,$2::uuid[])`,
+      [id(20),[id(10)]]), /Estado da viatura inválido/);
+    await assert.rejects(db.query(`select s2t_update_internal_driver($1,'Alterado','','',null)`,
+      [id(10)]), /Estado do motorista inválido/);
+    assert.equal((await db.query('select status from vehicles where id=$1',[id(20)])).rows[0].status,'Ativo');
+    assert.deepEqual((await db.query('select full_name,status from drivers where id=$1',[id(10)])).rows[0],
+      {full_name:'Motorista A',status:'Ativo'});
+
     await save([id(11)]);
     let rows = (await db.query(`select driver_id,active_from,active_until
       from vehicle_assignments order by active_from,driver_id`)).rows;

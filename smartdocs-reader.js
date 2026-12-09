@@ -16,11 +16,29 @@
     }));
     return scripts.get(url);
   }
-  async function ensurePdfReader() {
-    await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js", () => root.pdfjsLib);
-    root.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    return root.pdfjsLib;
+  // Keep the module and worker on the same pinned, patched release. Load only on demand.
+  const pdfVersion = "4.10.38";
+  const pdfBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@" + pdfVersion + "/legacy/build/";
+  function createPdfLoader(target, loadModule = url => import(url)) {
+    let pending;
+    const valid = reader => reader?.version === pdfVersion &&
+      typeof reader.getDocument === "function" && reader.GlobalWorkerOptions;
+    return function ensurePdfReader() {
+      if (valid(target.pdfjsLib)) {
+        target.pdfjsLib.GlobalWorkerOptions.workerSrc = pdfBase + "pdf.worker.min.mjs";
+        return Promise.resolve(target.pdfjsLib);
+      }
+      if (!pending) pending = Promise.resolve().then(() => loadModule(pdfBase + "pdf.min.mjs"))
+        .then(reader => {
+          if (!valid(reader)) throw new Error("Versão do leitor PDF incompatível.");
+          reader.GlobalWorkerOptions.workerSrc = pdfBase + "pdf.worker.min.mjs";
+          target.pdfjsLib = reader;
+          return reader;
+        }).finally(() => { pending = undefined; });
+      return pending;
+    };
   }
+  const ensurePdfReader = createPdfLoader(root);
   function validDate(day, month, year) {
     const date = new Date(Date.UTC(+year, +month - 1, +day));
     if (date.getUTCFullYear() !== +year || date.getUTCMonth() !== +month - 1 || date.getUTCDate() !== +day) return "";
@@ -199,4 +217,5 @@
     }
   }
   root.FleetDocumentReader = { extract, read, assessExpiry, ensurePdfReader };
+  if (typeof module !== "undefined" && module.exports) module.exports = { createPdfLoader };
 })(typeof window === "undefined" ? globalThis : window);

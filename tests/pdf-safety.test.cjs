@@ -18,6 +18,7 @@ test('SmartDocs passes the mitigation while extracting text from a fictitious PD
   const bytes = new ArrayBuffer(8);
   let options, destroyed = false;
   const reader = {
+    version: "4.10.38",
     GlobalWorkerOptions: {},
     getDocument(value) {
       options = value;

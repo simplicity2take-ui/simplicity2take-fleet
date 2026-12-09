@@ -4,13 +4,16 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { chromium } = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
-const pdfBuild = process.env.FLEET_PDFJS_BUILD || path.dirname(require.resolve('pdfjs-dist/build/pdf.min.js'));
+const pdfBuild = process.env.FLEET_PDFJS_BUILD || path.dirname(require.resolve('pdfjs-dist/legacy/build/pdf.min.mjs'));
 
-function blankPdf() {
+function samplePdf() {
+  const content = 'BT /F1 12 Tf 10 350 Td (Carta Verde documento ficticio para ensaio integral da leitura PDF) Tj ET';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>',
-    ...Array(2).fill('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << >> >>'),
+    ...Array(2).fill('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>'),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream',
   ];
   let file = '%PDF-1.4\n';
   const offsets = objects.map((value, i) => {
@@ -19,8 +22,8 @@ function blankPdf() {
     return offset;
   });
   const start = file.length;
-  file += 'xref\n0 5\n0000000000 65535 f \n' + offsets.map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('');
-  return file + 'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n';
+  file += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n' + offsets.map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('');
+  return file + 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n';
 }
 
 function fixture({ role, pdf }) {
@@ -63,7 +66,7 @@ function fixture({ role, pdf }) {
 async function check(browser, entry, role) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
-    await context.addInitScript(fixture, { role, pdf: blankPdf() });
+    await context.addInitScript(fixture, { role, pdf: samplePdf() });
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin === 'https://fleet.invalid') {
@@ -79,7 +82,7 @@ async function check(browser, entry, role) {
           return route.fulfill({path:file});
         }
       }
-      if (url.origin === 'https://cdnjs.cloudflare.com' && ['/ajax/libs/pdf.js/3.11.174/pdf.min.js', '/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'].includes(url.pathname)) {
+      if (url.origin === 'https://cdn.jsdelivr.net' && ['/npm/pdfjs-dist@4.10.38/legacy/build/pdf.min.mjs', '/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.min.mjs'].includes(url.pathname)) {
         return route.fulfill({ path: path.join(pdfBuild, path.basename(url.pathname)), headers: { 'access-control-allow-origin': '*', 'content-type': 'text/javascript' } });
       }
       if (url.origin === 'https://cdn.jsdelivr.net') return route.fulfill({ body: '', contentType: 'text/javascript' });
@@ -102,6 +105,16 @@ async function check(browser, entry, role) {
       assert.equal(await result, 'cancelled');
       assert.equal(await page.evaluate(() => documentBlobCache.size), 0);
     } else {
+      const reading = await page.evaluate(async pdf => {
+        const file = new File([pdf], 'fixture.pdf', {type:'application/pdf'});
+        const result = await window.FleetDocumentReader.read(file, 'vehicle');
+        return {result, version:window.pdfjsLib.version, worker:window.pdfjsLib.GlobalWorkerOptions.workerSrc};
+      }, samplePdf());
+      assert.equal(reading.version, '4.10.38');
+      assert.match(reading.worker, /4\.10\.38\/legacy\/build\/pdf\.worker\.min\.mjs$/);
+      assert.equal(reading.result.type, 'Carta Verde');
+      assert.equal(reading.result.contentRead, true);
+      assert.equal(reading.result.pagesRead, 2);
       await page.locator('[data-open-doc="pdf"]').click();
       await page.locator('canvas[aria-label="Página 2 de 2"]').waitFor();
       await page.getByRole('button', { name: 'Fechar', exact: true }).click();

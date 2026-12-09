@@ -72,9 +72,9 @@ jobs:
           set -eu
           BROWSER="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           test -x "$BROWSER"
-          npm install --prefix "$RUNNER_TEMP/fleet-browser" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1 pdfjs-dist@3.11.174
+          npm install --prefix "$RUNNER_TEMP/fleet-browser" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1 pdfjs-dist@4.10.38
           export FLEET_PLAYWRIGHT_MODULE="$RUNNER_TEMP/fleet-browser/node_modules/playwright"
-          export FLEET_PDFJS_BUILD="$RUNNER_TEMP/fleet-browser/node_modules/pdfjs-dist/build"
+          export FLEET_PDFJS_BUILD="$RUNNER_TEMP/fleet-browser/node_modules/pdfjs-dist/legacy/build"
           export FLEET_CHROMIUM_PATH="$BROWSER"
           node tests/internal-bolt-recovery-browser.cjs
           node tests/account-switch-browser.cjs

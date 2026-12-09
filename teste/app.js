@@ -1854,9 +1854,25 @@ async function syncBolt() {
       showToast(totals + " Consulta concluída sem gravações.");
       return;
     }
-    const { data, error } = await supabaseClient.functions.invoke("bolt-sync", { body: { confirm_write: true } });
+    if (typeof result.sync_id !== "string" || typeof result.snapshot_digest !== "string") {
+      throw new Error("A pré-visualização Bolt não suporta ainda a sincronização segura.");
+    }
+    let data;
+    try {
+      const applied = await supabaseClient.functions.invoke("bolt-sync", { body: {
+        confirm_write: true, sync_id: result.sync_id, snapshot_digest: result.snapshot_digest
+      } });
+      if (applied.error || !applied.data?.ok) throw new Error("Não foi possível confirmar a gravação.");
+      data = applied.data;
+    } catch {
+      if (generation !== state.sessionGeneration) return;
+      const receipt = await supabaseClient.functions.invoke("bolt-sync", { body: { status_only: true, sync_id: result.sync_id } }).catch(() => null);
+      if (receipt?.error || receipt?.data?.state !== "committed") {
+        throw new Error("Resultado Bolt não confirmado. Não repita a gravação sem revisão. Referência: " + result.sync_id);
+      }
+      data = receipt.data;
+    }
     if (generation !== state.sessionGeneration) return;
-    if (error) throw error;
     if (!data?.ok) throw new Error(data?.error || "A sincronização Bolt falhou.");
     await loadBackendData();
     renderApp();

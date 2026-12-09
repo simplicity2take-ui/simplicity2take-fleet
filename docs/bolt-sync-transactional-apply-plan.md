@@ -78,3 +78,11 @@ Before the Bolt RPC can be implemented, the company foundation needs to be valid
 ## Operational safety
 
 The current dry-run still obtains a token and calls the live Bolt API; it only avoids Fleet-table reads/writes. Do not invoke it without explicit authorization to make live provider requests. Keep `BOLT_SYNC_ALLOW_WRITES` disabled until every release gate above is satisfied and the operation is explicitly approved.
+
+## Internal V1 implementation candidate (2026-12-09)
+
+The single-company launch decision supersedes the earlier multi-company dependency for this candidate only. The Edge handler now invokes the atomic RPC from migration `20261209120000_internal_bolt_atomic_apply.sql` once per confirmed snapshot. No direct mutation fallback remains. Preview supplies a UUID and SHA-256 of the normalized, deterministically ordered snapshot. Confirmation refetches and rejects changes before the RPC. The database independently digests the JSONB and records the committed outcome. The preview digest is a consistency check, not an authorization token; active-admin and server write gates still apply.
+
+An authenticated admin can query the receipt by UUID without requesting the provider, even when writes are disabled. The portal uses that lookup if the confirmation response fails. Unknown means potentially still in flight, not rollback; preserve the reference and investigate before issuing a new synchronization. Durable pending-operation recovery across reloads remains to be implemented.
+
+Synthetic handler tests cover disabled writes, missing confirmation metadata, changed snapshots, one atomic call and status recovery. Database rollback and idempotency tests remain in the existing suite. Release requires migration validation on disposable Supabase, deployed Edge/portal compatibility testing, and explicit authorization; do not activate the gate or contact the live provider.

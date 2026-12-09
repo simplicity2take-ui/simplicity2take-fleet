@@ -2,6 +2,9 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const {webcrypto:crypto} = require('node:crypto');
+const sync_id='12345678-1234-4123-8123-123456789abc';
+const snapshot_digest='a'.repeat(64);
 const {stripTypeScriptTypes} = require('node:module');
 const base = '../supabase/functions/bolt-sync/';
 const handlerCode = stripTypeScriptTypes(fs.readFileSync(require.resolve(base+'handler.ts'),'utf8').replace(/^import .*;$/gm,'').replace('export async function','async function'));
@@ -24,7 +27,7 @@ test('Bolt sync checks the active profile and internal company before reading dr
       return Response.json(responses[endpoint]);
     };
     const handle = vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'normalization.ts'),
-      Deno:{env:{get:key=>key==='BOLT_SYNC_ALLOW_WRITES'?'true':'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout,console});
+      Deno:{env:{get:key=>key==='BOLT_SYNC_ALLOW_WRITES'?'true':'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout,console,crypto,TextEncoder});
     const previewEntry = fs.readFileSync(require.resolve('../supabase/functions/bolt-fleet-preview/index.ts'),'utf8');
     vm.runInNewContext(stripTypeScriptTypes(previewEntry.replace(/^import .*;$/gm,'')), {
       handleFleetSync:handle, Deno:{serve:fn=>{handler=fn;}}
@@ -48,100 +51,81 @@ for (const portal of ['app.js','teste/app.js']) {
         supabaseClient:{functions:{async invoke(name,options){
           requests.push([name,JSON.stringify(options.body)]);
           return {data:name==='bolt-fleet-preview'?{ok:true,mode:'dry_run',writesPerformed:false,
-            writeConfirmationAvailable:enabled,driversReceived:2,vehiclesReceived:3}:{ok:true}};
+            writeConfirmationAvailable:enabled,driversReceived:2,vehiclesReceived:3,sync_id,snapshot_digest}:{ok:true}};
         }}}};
       await vm.runInNewContext(sync+'\nsyncBolt()',context);
       const expected = [['bolt-fleet-preview','{}']];
-      if(enabled && accepted) expected.push(['bolt-sync','{"confirm_write":true}']);
+      if(enabled && accepted) expected.push(['bolt-sync',JSON.stringify({confirm_write:true,sync_id,snapshot_digest})]);
       assert.deepEqual(requests,expected);
       if(expected.length===1) assert.match(notices[0],/2 motoristas e 3 viaturas.*sem gravações/);
     }
   });
 }
 
-test('Bolt assignment decisions are delegated to the database RPC without a direct insert fallback',async () => {
-  for (const outcome of ['created','unchanged','conflict','unexpected','error']) {
-    const calls=[];
-    const existing={id:'d',status:'Ativo',bolt_driver_uuid:'bolt-d'};
-    const admin={
-      from(table){
-        assert.equal(table,'drivers');
-        const chain={select(){return chain;},eq(){return chain;},update(){return chain;},
-          async maybeSingle(){return {data:existing};},async single(){return {data:existing};}};
-        return chain;
-      },
-      async rpc(name,args){
-        calls.push([name,JSON.stringify(args)]);
-        return outcome==='error'?{error:new Error('fixture RPC failure')}:{data:outcome};
-      }
-    };
-    const handle=vm.runInNewContext(handlerCode+'\nupsertDriver',{...require(base+'normalization.ts')});
-    const result=handle(admin,{driver_uuid:'bolt-d',status:'active',active_vehicle:{uuid:'bolt-v'}},
-      new Map([['bolt-v',{id:'v',status:'Ativo'}]]),new Map(),'2026-07-10T23:30:00Z');
-    if(outcome==='error'||outcome==='unexpected') await assert.rejects(result);
-    else assert.equal((await result).assignmentAction,outcome);
-    assert.deepEqual(calls,[['s2t_review_internal_bolt_assignment','{"p_driver_id":"d","p_vehicle_id":"v"}']]);
-  }
+
+test('normalized snapshot maps only expected fields and is independent of page order', async () => {
+  const normalize=vm.runInNewContext(handlerCode+'\nnormalizeSnapshot',{...require(base+'normalization.ts')});
+  const vehicles=[{uuid:'v2',plate:'BB-00-BB',year:2024,status:'active',ignored:'private'},{uuid:'v1'}];
+  const drivers=[{uuid:'d',first_name:'Teste',last_name:'Fictício',email:'test@example.test',active_vehicle:{uuid:'v2'},status:'active'}];
+  const snapshot=JSON.parse(JSON.stringify(normalize(vehicles,drivers)));
+  assert.deepEqual(snapshot,JSON.parse(JSON.stringify(normalize([...vehicles].reverse(),drivers))));
+  assert.deepEqual(snapshot.vehicles[1],{bolt_vehicle_uuid:'v2',plate:'BB-00-BB',model:null,vehicle_year:2024,vin:null,status:'Ativo'});
+  assert.deepEqual(snapshot.drivers[0],{bolt_driver_uuid:'d',full_name:'Teste Fictício',email:'test@example.test',phone:null,status:'Ativo',bolt_partner_uuid:null,vehicle_bolt_id:'v2',vehicle_plate:null});
 });
 
-test('Bolt updates cannot restore an administrative status or a stale missing-source value',async () => {
-  for (const table of ['drivers','vehicles']) {
-    const initial=table==='drivers'
-      ? {id:'d',status:'Ativo',bolt_driver_uuid:'bolt-d',full_name:'Antes',email:'old@example.test',phone:'910000001'}
-      : {id:'v',status:'Ativo',bolt_vehicle_uuid:'bolt-v',plate:'AA-00-AA',model:'Antes',vehicle_year:2024,vin:'VIN-ANTIGO'};
-    const actual={...initial};
-    let sent;
-    const admin={from(name){
-      assert.equal(name,table);
-      const chain={select(){return chain;},eq(){return chain;},ilike(){return chain;},
-        async maybeSingle(){return {data:{...initial}};},
-        update(payload){
-          // Simulate the manager's committed edit after the provider lookup.
-          Object.assign(actual,table==='drivers'
-            ? {status:'Inativo',full_name:'Revisto',email:'new@example.test',phone:'910000002'}
-            : {status:'Manutenção',plate:'BB-00-BB',model:'Revisto',vehicle_year:2025,vin:'VIN-NOVO'});
-          sent={...payload};
-          Object.assign(actual,payload);
-          return chain;
-        },async single(){return {data:actual};}};
-      return chain;
-    }};
-    const handle=vm.runInNewContext(handlerCode+'\n'+(table==='drivers'?'upsertDriver':'upsertVehicle'),{...require(base+'normalization.ts')});
-    if(table==='drivers') {
-      await handle(admin,{driver_uuid:'bolt-d',status:'active'},new Map(),new Map(),'2026-07-10T23:30:00Z');
-      assert.deepEqual(actual,{...initial,status:'Inativo',full_name:'Revisto',email:'new@example.test',phone:'910000002',bolt_last_synced_at:'2026-07-10T23:30:00Z'});
-    } else {
-      await handle(admin,{uuid:'bolt-v',status:'active'},'2026-07-10T23:30:00Z');
-      assert.deepEqual(actual,{...initial,status:'Manutenção',plate:'BB-00-BB',model:'Revisto',vehicle_year:2025,vin:'VIN-NOVO',bolt_last_synced_at:'2026-07-10T23:30:00Z'});
-    }
-    assert.equal(Object.hasOwn(sent,'status'),false);
-  }
+test('confirmation applies exactly one atomic RPC, rejects changed snapshot and recovers receipt without provider',async () => {
+  let enabled=true, changed=false, outcome=null;
+  const calls=[], rpcs=[];
+  const createClient=()=>({
+    auth:{getUser:async()=>({data:{user:{id:'fixture'}}})},
+    from(table){
+      assert.ok(['profiles','s2t_internal_bolt_apply_receipts'].includes(table));
+      return {select(){return this;},eq(){return this;},async maybeSingle(){return {data:table==='profiles'?{role:'admin',status:'Ativo'}:outcome?{outcome}:null};}};
+    },
+    async rpc(name,args){rpcs.push([name,args]);outcome={drivers:{received:1,created:1,updated:0},vehicles:{received:1,created:1,updated:0},assignments:{created:1,conflictsRequiringReview:0}};return {data:outcome};}
+  });
+  const fetch=async url=>{
+    const endpoint=new URL(url).pathname.split('/').pop();calls.push(endpoint);
+    return Response.json({token:{access_token:'fixture'},getCompanies:{code:0,data:{companies:[{company_id:9360}]}},
+      getDrivers:{code:0,data:{drivers:[{uuid:'d',active_vehicle:{uuid:'v'}}]}},getVehicles:{code:0,data:{vehicles:[{uuid:'v',model:changed?'new':'old'}]}}}[endpoint]);
+  };
+  const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'normalization.ts'),Deno:{env:{get:k=>k==='BOLT_SYNC_ALLOW_WRITES'?String(enabled):'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console,crypto,TextEncoder});
+  const request=async (body)=>{const res=await handle(new Request('https://fleet.invalid',{method:'POST',headers:{Authorization:'Bearer fixture'},body:JSON.stringify(body)}));return [res.status,await res.json()];};
+  const [status,preview]=await request({dry_run:true});
+  assert.equal(status,200);assert.equal(rpcs.length,0);
+  const confirm={confirm_write:true,sync_id:preview.sync_id,snapshot_digest:preview.snapshot_digest};
+  enabled=false; assert.equal((await request(confirm))[0],409);
+  enabled=true; assert.equal((await request({confirm_write:true}))[0],400);
+  changed=true; assert.equal((await request(confirm))[1].code,'BOLT_SNAPSHOT_CHANGED');assert.equal(rpcs.length,0);
+  changed=false; assert.equal((await request(confirm))[0],200);
+  assert.equal(rpcs.length,1);assert.equal(rpcs[0][0],'s2t_apply_internal_bolt_snapshot');
+  assert.equal(rpcs[0][1].p_sync_id,preview.sync_id);assert.equal(rpcs[0][1].p_snapshot.vehicles[0].model,'old');
+  const count=calls.length;
+  assert.equal((await request({status_only:true,sync_id:preview.sync_id}))[1].state,'committed');
+  assert.equal(calls.length,count);assert.equal(rpcs.length,1);
+  outcome=null;
+  assert.equal((await request({status_only:true,sync_id:preview.sync_id}))[1].state,'unknown');
 });
 
-test('Bolt retains initial status mapping only for new records and updates explicit provider values',async () => {
-  for(const table of ['drivers','vehicles']) {
-    for(const existing of [false,true]) {
-      let sent,method;
-      const row={id:'fixture',status:null};
-      const admin={from(name){
-        assert.equal(name,table);
-        const chain={select(){return chain;},eq(){return chain;},ilike(){return chain;},
-          async maybeSingle(){return {data:existing?row:null};},
-          update(payload){method='update';sent=payload;return chain;},
-          insert(payload){method='insert';sent=payload;return chain;},
-          async single(){return {data:{...row,...sent}};}};
-        return chain;
-      }};
-      const isDriver=table==='drivers';
-      const handle=vm.runInNewContext(handlerCode+'\n'+(isDriver?'upsertDriver':'upsertVehicle'),{...require(base+'normalization.ts')});
-      const result=isDriver
-        ? await handle(admin,{driver_uuid:'bolt-d',status:'active',first_name:'Nome',email:'new@example.test'},new Map(),new Map(),'2026-07-10T23:30:00Z')
-        : await handle(admin,{uuid:'bolt-v',status:'active',model:'Modelo',plate:'AA-00-AA'},'2026-07-10T23:30:00Z');
-      assert.equal(method,existing?'update':'insert');
-      assert.equal(result.row.status,existing?null:'Ativo');
-      assert.equal(Object.hasOwn(sent,'status'),!existing);
-      assert.equal(isDriver?sent.full_name:sent.model,isDriver?'Nome':'Modelo');
-      assert.equal(isDriver?sent.email:sent.plate,isDriver?'new@example.test':'AA-00-AA');
+for (const portal of ['app.js','teste/app.js']) {
+  test(portal+' recovers a committed receipt without repeating a failed confirmation',async () => {
+    const source=fs.readFileSync(require.resolve('../'+portal),'utf8');
+    const sync=source.slice(source.indexOf('async function syncBolt()'),source.indexOf('async function syncUber()'));
+    for (const committed of [true,false]) {
+      const requests=[],notices=[];
+      let loads=0;
+      const context={state:{sessionGeneration:1},document:{querySelector:()=>null},window:{confirm:()=>true},
+        showToast:text=>notices.push(text),loadBackendData:async()=>{loads++;},renderApp(){},console:{error(){}},
+        supabaseClient:{functions:{async invoke(name,{body}){
+          requests.push([name,JSON.parse(JSON.stringify(body))]);
+          if(name==='bolt-fleet-preview')return {data:{ok:true,mode:'dry_run',writesPerformed:false,writeConfirmationAvailable:true,driversReceived:1,vehiclesReceived:1,sync_id,snapshot_digest}};
+          if(body.confirm_write)return {error:new Error('fixture connection lost')};
+          return {data:{ok:true,state:committed?'committed':'unknown',drivers:{received:1},vehicles:{received:1},assignments:{created:1}}};
+        }}}};
+      await vm.runInNewContext(sync+'\nsyncBolt()',context);
+      assert.deepEqual(requests,[['bolt-fleet-preview',{}],['bolt-sync',{confirm_write:true,sync_id,snapshot_digest}],['bolt-sync',{status_only:true,sync_id}]]);
+      assert.equal(loads,committed?1:0);
+      assert.match(notices[0],committed?/Bolt sincronizada/:/Resultado Bolt não confirmado.*12345678/);
     }
-  }
-});
+  });
+}

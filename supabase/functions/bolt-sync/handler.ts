@@ -15,7 +15,7 @@ const BOLT_API_BASE = "https://node.bolt.eu/fleet-integration-gateway-v2";
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: corsHeaders });
 }
-import { assertCompatibleExternalId, assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
+import { assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
 import { extractBoltCompanies, fetchAllBoltPages } from "./bolt-v2.ts";
 
 async function getBoltToken() {
@@ -65,132 +65,47 @@ async function fetchBoltVehicles(token: string, companyId: number) {
     "vehicles",
   );
 }
-async function upsertVehicle(admin: any, vehicle: any, now: string) {
-  const boltId = normalizeVehicleId(vehicle);
-  const plate = normalizePlate(vehicle);
-  if (!boltId && !plate) {
-    throw new Error("A Bolt devolveu uma viatura sem UUID nem matrícula. Sincronização interrompida para evitar criar registos duplicados.");
-  }
-  const model = clean(first(vehicle, ["model", "vehicle_model"]));
-  const yearValue = first(vehicle, ["year", "vehicle_year"]);
-  const year = Number.isFinite(Number(yearValue)) && Number(yearValue) > 1900 ? Number(yearValue) : null;
-  const vin = clean(first(vehicle, ["vin", "VIN"]));
-  const state = first(vehicle, ["state", "status"]);
-  let existing: any = null;
-  if (boltId) {
-    const lookup = await admin.from("vehicles").select("*").eq("bolt_vehicle_uuid", boltId).maybeSingle();
-    if (lookup.error) throw new Error("Não foi possível validar a viatura pela referência Bolt; sincronização interrompida para evitar duplicados.");
-    existing = lookup.data;
-  }
-  if (!existing && plate) {
-    const lookup = await admin.from("vehicles").select("*").eq("plate", plate).maybeSingle();
-    if (lookup.error) throw new Error("Não foi possível validar a matrícula da viatura; sincronização interrompida para evitar duplicados.");
-    existing = lookup.data;
-  }
-  assertCompatibleExternalId(boltId, existing?.bolt_vehicle_uuid, "da viatura");
-  // Existing statuses belong to Fleet, not the provider. Do not copy values
-  // from a stale lookup into UPDATE when the provider supplied no value.
-  const payload: any = existing ? {
-    ...(plate ? { plate } : {}),
-    ...(model ? { model } : {}),
-    ...(year ? { vehicle_year: year } : {}),
-    ...(vin ? { vin } : {}),
-    ...(boltId ? { bolt_vehicle_uuid: boltId } : {}),
-    bolt_last_synced_at: now
-  } : {
-    plate: plate || "",
-    model: model || "",
-    vehicle_year: year || null,
-    vin: vin || null,
-    status: statusToPortal(state, "Inativo"),
-    bolt_vehicle_uuid: boltId || null,
-    bolt_last_synced_at: now
+function normalizeSnapshot(vehicles: any[], drivers: any[]) {
+  // Stable order makes retries independent of pagination order.
+  const sorted = (rows: any[]) => rows.sort((a,b) => {
+    const x = JSON.stringify(a), y = JSON.stringify(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  });
+  const value = (raw: unknown) => clean(raw).trim() || null;
+  return {
+    version: 1,
+    vehicles: sorted(vehicles.map(vehicle => {
+      const year = Number(first(vehicle, ["year", "vehicle_year"]));
+      return {
+        bolt_vehicle_uuid: value(normalizeVehicleId(vehicle)),
+        plate: value(normalizePlate(vehicle)),
+        model: value(first(vehicle, ["model", "vehicle_model"])),
+        vehicle_year: Number.isSafeInteger(year) && year > 1900 ? year : null,
+        vin: value(first(vehicle, ["vin", "VIN"])),
+        status: statusToPortal(first(vehicle, ["state", "status"]), "Inativo")
+      };
+    })),
+    drivers: sorted(drivers.map(driver => {
+      const active = normalizeActiveVehicle(driver);
+      return {
+        bolt_driver_uuid: value(normalizeDriverId(driver)),
+        full_name: [value(first(driver, ["first_name", "firstName"])), value(first(driver, ["last_name", "lastName"]))].filter(Boolean).join(" ") || null,
+        email: value(first(driver, ["email"])),
+        phone: value(first(driver, ["phone", "phone_number"])),
+        status: statusToPortal(first(driver, ["state", "status"]), "Inativo"),
+        bolt_partner_uuid: value(first(driver, ["partner_uuid", "partnerUuid"])),
+        vehicle_bolt_id: value(normalizeVehicleId(active)),
+        vehicle_plate: value(normalizePlate(active))
+      };
+    }))
   };
-  if (existing) {
-    const result = await admin.from("vehicles").update(payload).eq("id", existing.id).select("*").single();
-    if (result.error) throw result.error;
-    return { row: result.data, created: false };
-  }
-  const result = await admin.from("vehicles").insert(payload).select("*").single();
-  if (result.error) throw result.error;
-  return { row: result.data, created: true };
 }
-async function upsertDriver(admin: any, driver: any, vehicleByBoltId: Map<string, any>, vehicleByPlate: Map<string, any>, now: string) {
-  const boltId = normalizeDriverId(driver);
-  const partnerUuid = clean(first(driver, ["partner_uuid", "partnerUuid"]));
-  const firstName = clean(first(driver, ["first_name", "firstName"]));
-  const lastName = clean(first(driver, ["last_name", "lastName"]));
-  const fullName = [firstName, lastName].filter(Boolean).join(" ").trim();
-  const email = clean(first(driver, ["email"]));
-  const phone = clean(first(driver, ["phone", "phone_number"]));
-  if (!boltId && !email && !phone) {
-    throw new Error("A Bolt devolveu um motorista sem UUID, email nem telefone. Sincronização interrompida para evitar criar registos duplicados.");
-  }
-  const state = first(driver, ["state", "status"]);
-  const activeVehicle = normalizeActiveVehicle(driver);
-  const activeVehicleId = normalizeVehicleId(activeVehicle);
-  const activePlate = normalizePlate(activeVehicle);
-  let existing: any = null;
-  if (boltId) {
-    const lookup = await admin.from("drivers").select("*").eq("bolt_driver_uuid", boltId).maybeSingle();
-    if (lookup.error) throw new Error("Não foi possível validar o motorista pela referência Bolt; sincronização interrompida para evitar duplicados.");
-    existing = lookup.data;
-  }
-  if (!existing && email) {
-    const lookup = await admin.from("drivers").select("*").ilike("email", email).maybeSingle();
-    if (lookup.error) throw new Error("O email do motorista corresponde a registos ambíguos; sincronização interrompida para revisão manual.");
-    existing = lookup.data;
-  }
-  if (!existing && phone) {
-    const lookup = await admin.from("drivers").select("*").eq("phone", phone).maybeSingle();
-    if (lookup.error) throw new Error("O telefone do motorista corresponde a registos ambíguos; sincronização interrompida para revisão manual.");
-    existing = lookup.data;
-  }
-  assertCompatibleExternalId(boltId, existing?.bolt_driver_uuid, "do motorista");
-  const payload: any = existing ? {
-    ...(fullName ? { full_name: fullName } : {}),
-    ...(email ? { email } : {}),
-    ...(phone ? { phone } : {}),
-    ...(boltId ? { bolt_driver_uuid: boltId } : {}),
-    ...(partnerUuid ? { bolt_partner_uuid: partnerUuid } : {}),
-    bolt_last_synced_at: now
-  } : {
-    full_name: fullName || "Motorista Bolt",
-    email: email || null,
-    phone: phone || null,
-    status: statusToPortal(state, "Inativo"),
-    bolt_driver_uuid: boltId || null,
-    bolt_partner_uuid: partnerUuid || null,
-    bolt_last_synced_at: now
-  };
-  let row: any, created = false;
-  if (existing) {
-    const result = await admin.from("drivers").update(payload).eq("id", existing.id).select("*").single();
-    if (result.error) throw result.error;
-    row = result.data;
-  } else {
-    const result = await admin.from("drivers").insert(payload).select("*").single();
-    if (result.error) throw result.error;
-    row = result.data; created = true;
-  }
-  let assignedVehicle = activeVehicleId ? vehicleByBoltId.get(activeVehicleId) : null;
-  if (!assignedVehicle && activePlate) assignedVehicle = vehicleByPlate.get(activePlate) || null;
-  let assignmentAction: "none" | "unchanged" | "created" | "conflict" = "none";
-  if (assignedVehicle?.id) {
-    // The database rechecks both statuses and all intervals under the same
-    // transaction lock as manual lifecycle edits. Never fall back to an insert.
-    const assignment = await admin.rpc("s2t_review_internal_bolt_assignment", {
-      p_driver_id: row.id,
-      p_vehicle_id: assignedVehicle.id
-    });
-    if (assignment.error) throw assignment.error;
-    if (!["created", "unchanged", "conflict"].includes(assignment.data)) {
-      throw new Error("Resultado inesperado da revisão de associação Bolt.");
-    }
-    assignmentAction = assignment.data;
-  }
-  return { row, created, assignedVehicleId: assignedVehicle?.id || null, assignmentAction };
+async function snapshotDigest(snapshot: unknown) {
+  const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
+  if (bytes.length > 1000000) throw new Error("Snapshot exceeds safe limit");
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2,"0")).join("");
 }
+const validSyncId = (id: unknown) => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 
 export async function handleFleetSync(req: Request, previewOnly = false) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -213,6 +128,21 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
       return json({ ok: false, error: "Apenas um administrador ativo pode sincronizar a Bolt." }, 403);
     }
 
+    const requestBody = await req.clone().json().catch(() => ({}));
+    const isPreview = previewOnly || requestBody?.dry_run === true;
+    if (!isPreview && requestBody?.status_only === true) {
+      if (!validSyncId(requestBody.sync_id)) return json({ok:false, code:"INVALID_SYNC_ID"},400);
+      const receipt = await admin.from("s2t_internal_bolt_apply_receipts")
+        .select("outcome").eq("sync_id",requestBody.sync_id).maybeSingle();
+      if (receipt.error) throw receipt.error;
+      return json({ok:true, sync_id:requestBody.sync_id, state:receipt.data ? "committed" : "unknown", ...(receipt.data ? receipt.data.outcome : {})});
+    }
+    if (!isPreview && !isBoltWriteAllowed(Deno.env.get("BOLT_SYNC_ALLOW_WRITES"), requestBody?.confirm_write)) {
+      return json({ok:false,code:"BOLT_SYNC_WRITES_DISABLED",error:"A sincronização com gravações está bloqueada.",writesPerformed:false},409);
+    }
+    if (!isPreview && (!validSyncId(requestBody?.sync_id) || typeof requestBody?.snapshot_digest !== "string" || !/^[0-9a-f]{64}$/.test(requestBody.snapshot_digest))) {
+      return json({ok:false,code:"BOLT_PREVIEW_REQUIRED",error:"É necessária uma pré-visualização válida.",writesPerformed:false},400);
+    }
     const token = await getBoltToken();
     const companiesPayload = await boltPost("/fleetIntegration/v2/getCompanies", token);
     const companies = extractBoltCompanies(companiesPayload);
@@ -281,14 +211,17 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
 
     // Explicit preview mode: validate Bolt responses and identities, then return counts
     // without querying or writing Fleet tables. This is safe for first credential checks.
-    const requestBody = await req.clone().json().catch(() => ({}));
-    if (previewOnly || requestBody?.dry_run === true) {
+    const snapshot = normalizeSnapshot(boltVehicles, boltDrivers);
+    const digest = await snapshotDigest(snapshot);
+    if (isPreview) {
       return json({
         ok: true,
         mode: "dry_run",
         source: "bolt",
         companyId,
         preview: true,
+        sync_id: crypto.randomUUID(),
+        snapshot_digest: digest,
         driversReceived: boltDrivers.length,
         vehiclesReceived: boltVehicles.length,
         writesPerformed: false,
@@ -297,43 +230,16 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
       });
     }
 
-    // Fail closed: write mode requires both an explicit server-side opt-in and
-    // an explicit per-request confirmation. Neither is enabled by this change.
-    const writesEnabled = Deno.env.get("BOLT_SYNC_ALLOW_WRITES");
-    if (!isBoltWriteAllowed(writesEnabled, requestBody?.confirm_write)) {
-      return json({
-        ok: false,
-        code: "BOLT_SYNC_WRITES_DISABLED",
-        error: "A sincronização com gravações está bloqueada. Use dry_run para pré-visualizar; a ativação exige configuração e aprovação explícitas.",
-        writesPerformed: false
-      }, 409);
+    if (digest !== requestBody.snapshot_digest) {
+      return json({ok:false,code:"BOLT_SNAPSHOT_CHANGED",error:"Os dados Bolt mudaram. É necessária uma nova pré-visualização.",writesPerformed:false},409);
     }
-
-    const now = new Date().toISOString();
-    const vehicleByBoltId = new Map<string, any>();
-    const vehicleByPlate = new Map<string, any>();
-    let vehiclesCreated = 0;
-    for (const vehicle of boltVehicles) {
-      const result = await upsertVehicle(admin, vehicle, now);
-      if (result.created) vehiclesCreated++;
-      const boltId = normalizeVehicleId(vehicle);
-      const plate = normalizePlate(vehicle);
-      if (boltId) vehicleByBoltId.set(boltId, result.row);
-      if (plate) vehicleByPlate.set(plate, result.row);
-    }
-    let driversCreated = 0, assignmentsCreated = 0, assignmentsConflicts = 0;
-    for (const driver of boltDrivers) {
-      const result = await upsertDriver(admin, driver, vehicleByBoltId, vehicleByPlate, now);
-      if (result.created) driversCreated++;
-      if (result.assignmentAction === "created") assignmentsCreated++;
-      if (result.assignmentAction === "conflict") assignmentsConflicts++;
-    }
-    return json({
-      ok: true, source: "bolt", syncedAt: now,
-      drivers: { received: boltDrivers.length, created: driversCreated, updated: boltDrivers.length - driversCreated },
-      vehicles: { received: boltVehicles.length, created: vehiclesCreated, updated: boltVehicles.length - vehiclesCreated },
-      assignments: { created: assignmentsCreated, conflictsRequiringReview: assignmentsConflicts }
+    const result = await admin.rpc("s2t_apply_internal_bolt_snapshot", {
+      p_sync_id: requestBody.sync_id,
+      p_snapshot: snapshot
     });
+    if (result.error || !result.data) throw new Error("Atomic apply failed");
+    return json({ok:true,source:"bolt",sync_id:requestBody.sync_id,...result.data});
+
   } catch (error) {
     // Do not return or log raw provider/database exceptions; they may contain
     // internal schema details or sensitive request/response data.

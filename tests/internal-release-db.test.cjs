@@ -38,10 +38,37 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   await install('docs/review-proposals/documents-driver-read-policy.sql');
   for (const module of ['native-driver-shifts','native-shift-access','vehicle-acquisitions','vehicle-sales',
     'vehicle-transaction-check','vehicle-maintenance-rules','vehicle-manual-odometer']) await install('supabase/sql/'+module+'.sql');
+  await db.exec('alter table drivers add column email text, add column phone text; alter table vehicles add column vehicle_year integer, add column vin text');
+  await install('supabase/migrations/20261204170000_internal_fleet_lifecycle.sql');
   await db.query('insert into fleet_private.shift_access(driver_id) values($1)',[driverId]);
   await db.exec('set role authenticated');
   await identity(db, driver);
   const {rows:[{shift}]} = await db.query('select fleet_shift_start($1,$2) as shift',[qr,uuid(8)]);
+  await identity(db, admin);
+  const lifecycleRequests = [
+    ['select s2t_archive_internal_vehicle($1)', [car]],
+    ["select s2t_save_internal_vehicle($1,'AA-00-AA','Marca','Alterado',2024,null,'Manutenção',$2::uuid[])", [car,[driverId]]],
+    ['select s2t_deactivate_internal_driver($1)', [driverId]],
+    ["select s2t_update_internal_driver($1,'Alterado','','','Inativo')", [driverId]]
+  ];
+  const lifecycleSnapshot = async () => {
+    const result = {};
+    for (const table of ['drivers','vehicles','vehicle_assignments','driver_shift_sessions'])
+      result[table] = (await db.query('select * from '+table)).rows;
+    return result;
+  };
+  // Routine edits that keep both entities active are still possible.
+  await db.query("select s2t_save_internal_vehicle($1,'AA-00-AA','Marca','Modelo',2024,null,'Ativo',$2::uuid[])",[car,[driverId]]);
+  await db.query("select s2t_update_internal_driver($1,'Motorista de ensaio','','','Ativo')",[driverId]);
+  await assert.rejects(db.query('select s2t_require_no_open_internal_shift($1,null)',[driverId]), /permission denied/);
+  const openSnapshot = await lifecycleSnapshot();
+  await assert.rejects(db.query("select s2t_save_internal_vehicle($1,'AA-00-AA','Marca','Modelo',2024,null,'Inativo',$2::uuid[])",[car,[driverId]]), /Use a ação Arquivar/);
+  assert.deepEqual(await lifecycleSnapshot(),openSnapshot);
+  for (const [query,args] of lifecycleRequests) {
+    await assert.rejects(db.query(query,args), /turno aberto/);
+    assert.deepEqual(await lifecycleSnapshot(),openSnapshot);
+  }
+  await identity(db, driver);
   await db.query('select fleet_shift_end($1,$2)',[shift.id,uuid(9)]);
   await identity(db, admin);
   await db.query('insert into fleet_vehicle_acquisitions(vehicle_id, revision, purchase_km) values ($1,1,1000)',[car]);
@@ -70,4 +97,17 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   for (const table of protectedTables) assert.deepEqual(own[table],[],table);
   const other = await snapshot(restored,outsider);
   for (const table of tables) assert.deepEqual(other[table],[],table);
+
+  // The same actions are allowed once the shift is explicitly closed.
+  await identity(db,admin);
+  await db.query(...lifecycleRequests[1]);
+  assert.equal((await db.query('select status from vehicles where id=$1',[car])).rows[0].status,'Manutenção');
+  await db.query(...lifecycleRequests[0]);
+  assert.equal((await db.query('select status from vehicles where id=$1',[car])).rows[0].status,'Inativo');
+  await db.query(...lifecycleRequests[3]);
+  assert.equal((await db.query('select status from drivers where id=$1',[driverId])).rows[0].status,'Inativo');
+  await db.query("select s2t_update_internal_driver($1,'Motorista de ensaio','','','Ativo')",[driverId]);
+  await db.query(...lifecycleRequests[2]);
+  assert.equal((await db.query('select status from drivers where id=$1',[driverId])).rows[0].status,'Inativo');
+  assert.deepEqual((await db.query('select * from driver_shift_sessions')).rows,original.driver_shift_sessions);
 });

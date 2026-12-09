@@ -19,6 +19,31 @@ $function$;
 
 revoke all on function public.s2t_is_active_internal_admin() from public, anon, authenticated;
 
+-- Called only after locking the relevant driver or vehicle row. The native
+-- shift start RPC locks those same rows before inserting a session.
+-- Installations without the optional native shift module remain supported.
+create or replace function public.s2t_require_no_open_internal_shift(p_driver_id uuid, p_vehicle_id uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  if to_regclass('public.driver_shift_sessions') is null then
+    return;
+  end if;
+  if exists (
+    select 1 from public.driver_shift_sessions s
+    where s.ended_at is null
+      and (s.driver_id = p_driver_id or s.vehicle_id = p_vehicle_id)
+  ) then
+    raise exception 'Existe um turno aberto. Termine ou encerre o turno antes de continuar.'
+      using errcode = '22023';
+  end if;
+end;
+$function$;
+
+revoke all on function public.s2t_require_no_open_internal_shift(uuid, uuid) from public, anon, authenticated;
+
 create or replace function public.s2t_save_internal_vehicle(
   p_vehicle_id uuid,
   p_plate text,
@@ -91,6 +116,10 @@ begin
     end if;
     if p_status = 'Inativo' and v_existing_status is distinct from 'Inativo' then
       raise exception 'Use a ação Arquivar para preservar o histórico' using errcode = '23514';
+    end if;
+
+    if p_status <> 'Ativo' then
+      perform public.s2t_require_no_open_internal_shift(null, v_vehicle_id);
     end if;
 
     select coalesce(array_agg(va.driver_id order by va.driver_id), '{}'::uuid[])
@@ -203,6 +232,7 @@ begin
   if not found then raise exception 'Motorista não encontrado' using errcode = 'P0002'; end if;
 
   if p_status = 'Inativo' and v_existing_status is distinct from 'Inativo' then
+    perform public.s2t_require_no_open_internal_shift(p_driver_id, null);
     if exists (
       select 1 from public.vehicle_assignments
       where driver_id = p_driver_id and active_from > current_date
@@ -254,6 +284,7 @@ begin
   lock table public.vehicle_assignments in share row exclusive mode;
   perform 1 from public.vehicles where id = p_vehicle_id for update;
   if not found then raise exception 'Viatura não encontrada' using errcode = 'P0002'; end if;
+  perform public.s2t_require_no_open_internal_shift(null, p_vehicle_id);
   if exists (
     select 1 from public.vehicle_assignments
     where vehicle_id = p_vehicle_id and active_from > current_date
@@ -298,6 +329,7 @@ begin
   lock table public.vehicle_assignments in share row exclusive mode;
   perform 1 from public.drivers where id = p_driver_id for update;
   if not found then raise exception 'Motorista não encontrado' using errcode = 'P0002'; end if;
+  perform public.s2t_require_no_open_internal_shift(p_driver_id, null);
   if exists (
     select 1 from public.vehicle_assignments
     where driver_id = p_driver_id and active_from > current_date

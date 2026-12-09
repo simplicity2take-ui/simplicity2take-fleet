@@ -1,29 +1,20 @@
 const installFixture = require('./fixtures/maintenance.cjs');
 const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const root = path.resolve(__dirname,'..');
+const {origin, routePortal, launchArgs} = require('./fixtures/isolated-portal.cjs');
 
 (async () => {
-  const browser = await chromium.launch({executablePath:process.env.FLEET_CHROMIUM_PATH});
+  const browser = await chromium.launch({executablePath:process.env.FLEET_CHROMIUM_PATH,args:launchArgs});
   try {
-    const page = await browser.newPage({viewport:{width:390,height:844}});
+    const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:"block"});
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const integrated = process.env.FLEET_TEST_CARTRACK_MAINTENANCE === '1';
     await page.addInitScript(installFixture, integrated);
-    await page.route('**/*',async route=>{
-      const url = new URL(route.request().url());
-      if (url.origin!=='http://fleet.test') return route.abort();
-      const file = url.pathname==='/' ? 'index.html' : url.pathname.slice(1);
-      const contentType = {'.html':'text/html','.js':'application/javascript','.css':'text/css'}[path.extname(file)];
-      if (!contentType || path.basename(file)!==file) return route.abort();
-      return route.fulfill({contentType,body:await fs.readFile(path.join(root,file))});
-    });
+    await page.route('**/*',routePortal);
     page.setDefaultTimeout(10000);
     await page.clock.install({time:new Date('2026-07-14T22:55:00Z')});
-    await page.goto('http://fleet.test');
+    await page.goto(origin);
     await page.getByText('Sem avisos de manutenção.').waitFor();
     await page.locator('[data-view="vehicles"]').first().click();
     await page.locator('[data-edit-vehicle="car-test"]').click();

@@ -1,7 +1,7 @@
 // Synthetic browser test. Never sends credentials or writes to a real Supabase project.
 const assert=require('node:assert/strict');
 const {chromium}=require(process.env.FLEET_PLAYWRIGHT_MODULE||'playwright');
-const base=process.env.FLEET_TEST_URL||'http://127.0.0.1:8127';
+const {origin:base, routePortal, launchArgs} = require('./fixtures/isolated-portal.cjs');
 const stub=`(()=>{
  const user={id:'fixture-user',email:'driver@example.test'};
  const profile={id:user.id,role:'driver',status:'Ativo',full_name:'Motorista de teste',email:user.email};
@@ -28,18 +28,13 @@ const stub=`(()=>{
  window.supabase={createClient:()=>client};
 })();`;
 (async()=>{
- const browser=await chromium.launch({headless:true,...(process.env.FLEET_CHROMIUM_PATH?{executablePath:process.env.FLEET_CHROMIUM_PATH}:{})});
+ const browser=await chromium.launch({headless:true,args:launchArgs,...(process.env.FLEET_CHROMIUM_PATH?{executablePath:process.env.FLEET_CHROMIUM_PATH}:{})});
  try{
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.route('**/*',async route=>{
-   const url=route.request().url();
-   if(new URL(url).origin===new URL(base).origin)return route.continue();
-   if(url.includes('@supabase/supabase-js'))return route.fulfill({contentType:'application/javascript',body:stub});
-   if(route.request().resourceType()==='script')return route.fulfill({contentType:'application/javascript',body:''});
-   return route.abort();
-  });
-  await page.goto(base+'/');
+  await page.addInitScript({content:stub});
+  await page.route('**/*',routePortal);
+  await page.goto(base+'/teste/');
   await page.locator('#loginIdentifier').fill('driver@example.test');await page.locator('#loginPassword').fill('synthetic-password');
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
   await page.getByRole('heading',{name:'Pronto para começar'}).waitFor();

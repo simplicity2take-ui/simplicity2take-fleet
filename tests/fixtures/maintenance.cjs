@@ -77,7 +77,7 @@ module.exports = function installFixture(withCartrack) {
           if (withCartrack && table==='cartrack_vehicles') {
             const at = new Date().toISOString();
             const row = {registration:vehicle.plate,vehicle_id:'gps-test',odometer_km:3000.25,event_ts:at};
-            return resolve({data:[{...row,raw:{status:{...row,odometer:3000.25}}}]});
+            return resolve({data:[{...row,raw:{status:{...row,odometer:3000.25}}}],count:1});
           }
           if (table==='fleet_maintenance_services') {
             assertFixture(car===vehicle.id && componentKey && performedDate && odometer!==undefined && pageLimit===1);

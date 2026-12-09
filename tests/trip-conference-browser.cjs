@@ -1,6 +1,6 @@
 // Run with Playwright and Chromium. All portal assets and responses come from local fixtures.
 const assert = require('node:assert/strict');
-const path = require('node:path');
+const {origin, routePortal, launchArgs} = require('./fixtures/isolated-portal.cjs');
 const { chromium } = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
 
 const installFixture = require('./fixtures/conference.cjs');
@@ -10,17 +10,8 @@ async function checkMobile(browser) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const origin = 'http://fleet.test';
-  await context.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.origin === origin && /^\/(?:[\w.-]+)?$/.test(url.pathname)) {
-      return route.fulfill({ path: path.join(__dirname, '..', url.pathname.slice(1) || 'index.html') });
-    }
-    if (url.href === 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2') {
-      return route.fulfill({ contentType: 'application/javascript', body: '(' + installFixture.toString() + ')()' });
-    }
-    return route.abort();
-  });
+  await context.addInitScript(installFixture);
+  await context.route('**/*', routePortal);
   try {
     await page.clock.setFixedTime(new Date('2026-11-10T12:00:00Z'));
     await page.goto(origin);
@@ -105,7 +96,7 @@ async function checkMobile(browser) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: process.env.FLEET_CHROMIUM_PATH });
+  const browser = await chromium.launch({ executablePath: process.env.FLEET_CHROMIUM_PATH, args:launchArgs });
   try {
     await checkMobile(browser);
     console.log('PASS mobile conference: navigation, details, filtering, partial results and viewport');

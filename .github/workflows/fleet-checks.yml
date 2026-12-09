@@ -79,3 +79,9 @@ jobs:
           node tests/internal-bolt-recovery-browser.cjs
           node tests/account-switch-browser.cjs
           node tests/document-preview-browser.cjs
+          node tests/native-shifts-browser.cjs
+          node tests/trip-conference-browser.cjs
+          node tests/manual-odometer-history-browser.cjs
+          node tests/vehicle-acquisitions-browser.cjs
+          node tests/maintenance-rules-browser.cjs
+          FLEET_TEST_CARTRACK_MAINTENANCE=1 node tests/maintenance-rules-browser.cjs

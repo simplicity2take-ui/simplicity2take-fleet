@@ -131,6 +131,8 @@ try {
   assert.equal(query(`select count(*) from s2t_internal_bolt_apply_receipts where sync_id='${id(12)}'`),'1');
 
   query(readFileSync(new URL('../supabase/migrations/20261209150000_internal_bolt_unreserved_recovery.sql',import.meta.url),'utf8'));
+  query(readFileSync(new URL('../supabase/migrations/20261209160000_internal_bolt_private_apply.sql',import.meta.url),'utf8'));
+  assert.equal(query("select to_regprocedure('public.s2t_apply_internal_bolt_snapshot(uuid,jsonb)') is null"),'t');
   const beginCall=n=>`select public.s2t_begin_internal_bolt_operation('${id(n)}')->>'state';`;
   await recoveryRace('cancel-before-reservation',cancelCall(20),beginCall(20),/rejected/,/rejected/);
   assert.equal(query(`select count(*) from s2t_internal_bolt_apply_receipts where sync_id='${id(20)}'`),'0');

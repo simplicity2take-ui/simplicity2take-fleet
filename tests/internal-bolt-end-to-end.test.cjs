@@ -23,7 +23,7 @@ for(const portal of ['app.js','teste/app.js']) test(portal+' reconciles real tra
     GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO service_role;
   `);
   for(const name of ['20261209110000_internal_bolt_assignment_rpc.sql','20261209120000_internal_bolt_atomic_apply.sql',
-    '20261209130000_internal_bolt_operation_gate.sql','20261209140000_internal_bolt_operation_recovery.sql','20261209150000_internal_bolt_unreserved_recovery.sql'])
+    '20261209130000_internal_bolt_operation_gate.sql','20261209140000_internal_bolt_operation_recovery.sql','20261209150000_internal_bolt_unreserved_recovery.sql','20261209160000_internal_bolt_private_apply.sql'])
     await db.exec(fs.readFileSync(require.resolve('../supabase/migrations/'+name),'utf8'));
   const actor='12345678-1234-4123-8123-123456789def';
   let role='admin',status='Ativo',writes=false,recovery=false,failDriver=false,loseApply=false,loseCancel=false,dropBeforeReservation=false;

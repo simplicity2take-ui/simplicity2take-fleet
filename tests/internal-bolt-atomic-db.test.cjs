@@ -139,4 +139,22 @@ test('normalized Bolt snapshot is atomic, idempotent and restricted to the servi
   assert.equal((await cancel(15)).state,'rejected');
   assert.equal((await db.query('select count(*) from s2t_internal_bolt_operation_recovery_audit where sync_id=$1',[id(15)])).rows[0].count,1);
 
+  await db.exec('reset role');
+  const privateApply=await read('20261209160000_internal_bolt_private_apply.sql');
+  await db.exec(privateApply);await db.exec(privateApply);
+  const oldEntry=await db.query("select to_regprocedure('public.s2t_apply_internal_bolt_snapshot(uuid,jsonb)') as fn");
+  assert.equal(oldEntry.rows[0].fn,null);
+  for(const role of ['anon','authenticated']){
+    await db.exec('set role '+role);
+    await assert.rejects(db.query('select s2t_bolt_internal.s2t_apply_internal_bolt_snapshot($1,$2::jsonb)',[id(14),JSON.stringify(payload)]),/permission denied/);
+    await db.exec('reset role');
+  }
+  await db.exec('set role service_role');
+  const beforeLegacy=await snapshot();
+  await assert.rejects(apply(14),/does not exist/);
+  assert.deepEqual(await snapshot(),beforeLegacy);
+  await assert.rejects(reservedApply(50),/No pending/);
+  await reservedApply(14,{version:1,vehicles:[],drivers:[]});
+  assert.equal((await begin(14)).state,'committed');
+
 });

@@ -5,6 +5,8 @@ const vm = require('node:vm');
 const {webcrypto:crypto} = require('node:crypto');
 const sync_id='12345678-1234-4123-8123-123456789abc';
 const snapshot_digest='a'.repeat(64);
+const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};};
+const navigator={locks:{request:async (_name,_options,fn)=>fn({})}};
 const {stripTypeScriptTypes} = require('node:module');
 const base = '../supabase/functions/bolt-sync/';
 const handlerCode = stripTypeScriptTypes(fs.readFileSync(require.resolve(base+'handler.ts'),'utf8').replace(/^import .*;$/gm,'').replace('export async function','async function'));
@@ -46,12 +48,12 @@ for (const portal of ['app.js','teste/app.js']) {
     const sync = source.slice(source.indexOf('async function syncBolt()'),source.indexOf('async function syncUber()'));
     for (const [enabled,accepted] of [[false,false],[false,true],[true,false],[true,true]]) {
       const requests = [], notices = [];
-      const context = {state:{sessionGeneration:1},document:{querySelector:()=>null},window:{confirm:()=>accepted},
+      const context = {navigator,localStorage:storage(),state:{sessionGeneration:1},document:{querySelector:()=>null},window:{confirm:()=>accepted},
         showToast:text=>notices.push(text),loadBackendData:async()=>{},renderApp(){},console,
         supabaseClient:{functions:{async invoke(name,options){
           requests.push([name,JSON.stringify(options.body)]);
           return {data:name==='bolt-fleet-preview'?{ok:true,mode:'dry_run',writesPerformed:false,
-            writeConfirmationAvailable:enabled,driversReceived:2,vehiclesReceived:3,sync_id,snapshot_digest}:{ok:true}};
+            writeConfirmationAvailable:enabled,driversReceived:2,vehiclesReceived:3,sync_id,snapshot_digest}:{ok:true,sync_id}};
         }}}};
       await vm.runInNewContext(sync+'\nsyncBolt()',context);
       const expected = [['bolt-fleet-preview','{}']];
@@ -114,18 +116,74 @@ for (const portal of ['app.js','teste/app.js']) {
     for (const committed of [true,false]) {
       const requests=[],notices=[];
       let loads=0;
-      const context={state:{sessionGeneration:1},document:{querySelector:()=>null},window:{confirm:()=>true},
+      const context={navigator,localStorage:storage(),state:{sessionGeneration:1},document:{querySelector:()=>null},window:{confirm:()=>true},
         showToast:text=>notices.push(text),loadBackendData:async()=>{loads++;},renderApp(){},console:{error(){}},
         supabaseClient:{functions:{async invoke(name,{body}){
           requests.push([name,JSON.parse(JSON.stringify(body))]);
           if(name==='bolt-fleet-preview')return {data:{ok:true,mode:'dry_run',writesPerformed:false,writeConfirmationAvailable:true,driversReceived:1,vehiclesReceived:1,sync_id,snapshot_digest}};
           if(body.confirm_write)return {error:new Error('fixture connection lost')};
-          return {data:{ok:true,state:committed?'committed':'unknown',drivers:{received:1},vehicles:{received:1},assignments:{created:1}}};
+          return {data:{ok:true,sync_id,state:committed?'committed':'unknown',drivers:{received:1},vehicles:{received:1},assignments:{created:1}}};
         }}}};
       await vm.runInNewContext(sync+'\nsyncBolt()',context);
       assert.deepEqual(requests,[['bolt-fleet-preview',{}],['bolt-sync',{confirm_write:true,sync_id,snapshot_digest}],['bolt-sync',{status_only:true,sync_id}]]);
       assert.equal(loads,committed?1:0);
       assert.match(notices[0],committed?/Bolt sincronizada/:/Resultado Bolt não confirmado.*12345678/);
+    }
+  });
+}
+
+for (const portal of ['app.js','teste/app.js']) {
+  test(portal+' keeps only an opaque pending UUID across reload, and blocks new writes until receipt is confirmed',async()=>{
+    const source=fs.readFileSync(require.resolve('../'+portal),'utf8');
+    const sync=source.slice(source.indexOf('async function syncBolt()'),source.indexOf('async function syncUber()'));
+    const key='s2t-fleet-bolt-pending-v1', persistent=storage();
+    let phase='initial',requests=[],notices=[];
+    const launch=async(overrides={})=>{
+      const context={navigator,localStorage:persistent,state:{sessionGeneration:1},document:{querySelector:()=>null},window:{confirm:()=>true},
+        showToast:text=>notices.push(text),loadBackendData:async()=>{},renderApp(){},console:{error(){}},
+        supabaseClient:{functions:{async invoke(name,{body}){
+          requests.push([name,JSON.parse(JSON.stringify(body))]);
+          if(name==='bolt-fleet-preview')return {data:{ok:true,mode:'dry_run',writesPerformed:false,writeConfirmationAvailable:true,driversReceived:1,vehiclesReceived:1,sync_id,snapshot_digest}};
+          if(body.confirm_write){
+            assert.equal(persistent.getItem(key),sync_id);
+            return {error:new Error('fixture connection lost')};
+          }
+          return {data:{ok:true,sync_id:phase==='wrong'?'other':sync_id,state:phase==='committed'||phase==='wrong'?'committed':'unknown'}};
+        }}},...overrides};
+      await vm.runInNewContext(sync+'\nsyncBolt()',context);
+    };
+    await launch();
+    assert.equal(persistent.getItem(key),sync_id);
+    for(const next of ['unknown','wrong','committed']){
+      phase=next; requests=[];
+      await launch();
+      assert.deepEqual(requests,[['bolt-sync',{status_only:true,sync_id}]]);
+      assert.equal(persistent.getItem(key),next==='committed'?null:sync_id);
+    }
+    requests=[];await launch({navigator:{}});
+    assert.deepEqual(requests,[['bolt-fleet-preview',{}]]);
+    requests=[];await launch({navigator:{locks:{request:async(_a,_b,fn)=>fn(null)}}});
+    assert.deepEqual(requests,[]);
+    requests=[];await launch({localStorage:{...persistent,setItem(){throw Error('fixture storage disabled');}}});
+    assert.deepEqual(requests,[['bolt-fleet-preview',{}]]);
+    assert.equal(persistent.getItem(key),null);
+  });
+  test(portal+' clears pending UUID only for a matching explicit no-write refusal',async()=>{
+    const source=fs.readFileSync(require.resolve('../'+portal),'utf8');
+    const sync=source.slice(source.indexOf('async function syncBolt()'),source.indexOf('async function syncUber()'));
+    for(const matching of [true,false]){
+      const localStorage=storage(),requests=[];
+      const context={navigator,localStorage,state:{sessionGeneration:1},document:{querySelector:()=>null},window:{confirm:()=>true},
+        showToast(){},loadBackendData:async()=>{},renderApp(){},console:{error(){}},
+        supabaseClient:{functions:{async invoke(name,{body}){
+          requests.push(body);
+          if(name==='bolt-fleet-preview')return {data:{ok:true,mode:'dry_run',writesPerformed:false,writeConfirmationAvailable:true,driversReceived:1,vehiclesReceived:1,sync_id,snapshot_digest}};
+          if(body.confirm_write)return {error:{context:{json:async()=>({ok:false,code:'BOLT_SNAPSHOT_CHANGED',writesPerformed:false,sync_id:matching?sync_id:'other'})}}};
+          return {data:{ok:true,sync_id,state:'unknown'}};
+        }}}};
+      await vm.runInNewContext(sync+'\nsyncBolt()',context);
+      assert.equal(localStorage.getItem('s2t-fleet-bolt-pending-v1'),matching?null:sync_id);
+      assert.equal(requests.length,matching?2:3);
     }
   });
 }

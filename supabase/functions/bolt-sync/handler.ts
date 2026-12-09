@@ -138,10 +138,10 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
       return json({ok:true, sync_id:requestBody.sync_id, state:receipt.data ? "committed" : "unknown", ...(receipt.data ? receipt.data.outcome : {})});
     }
     if (!isPreview && !isBoltWriteAllowed(Deno.env.get("BOLT_SYNC_ALLOW_WRITES"), requestBody?.confirm_write)) {
-      return json({ok:false,code:"BOLT_SYNC_WRITES_DISABLED",error:"A sincronização com gravações está bloqueada.",writesPerformed:false},409);
+      return json({ok:false,code:"BOLT_SYNC_WRITES_DISABLED",sync_id:validSyncId(requestBody?.sync_id) ? requestBody.sync_id : null,error:"A sincronização com gravações está bloqueada.",writesPerformed:false},409);
     }
     if (!isPreview && (!validSyncId(requestBody?.sync_id) || typeof requestBody?.snapshot_digest !== "string" || !/^[0-9a-f]{64}$/.test(requestBody.snapshot_digest))) {
-      return json({ok:false,code:"BOLT_PREVIEW_REQUIRED",error:"É necessária uma pré-visualização válida.",writesPerformed:false},400);
+      return json({ok:false,code:"BOLT_PREVIEW_REQUIRED",sync_id:validSyncId(requestBody?.sync_id) ? requestBody.sync_id : null,error:"É necessária uma pré-visualização válida.",writesPerformed:false},400);
     }
     const token = await getBoltToken();
     const companiesPayload = await boltPost("/fleetIntegration/v2/getCompanies", token);
@@ -231,7 +231,7 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     }
 
     if (digest !== requestBody.snapshot_digest) {
-      return json({ok:false,code:"BOLT_SNAPSHOT_CHANGED",error:"Os dados Bolt mudaram. É necessária uma nova pré-visualização.",writesPerformed:false},409);
+      return json({ok:false,code:"BOLT_SNAPSHOT_CHANGED",sync_id:validSyncId(requestBody?.sync_id) ? requestBody.sync_id : null,error:"Os dados Bolt mudaram. É necessária uma nova pré-visualização.",writesPerformed:false},409);
     }
     const result = await admin.rpc("s2t_apply_internal_bolt_snapshot", {
       p_sync_id: requestBody.sync_id,

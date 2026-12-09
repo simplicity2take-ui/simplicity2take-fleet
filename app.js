@@ -1945,44 +1945,93 @@ async function syncBoltActivity() {
 
 async function syncBolt() {
   const generation = state.sessionGeneration;
+  // Serialize confirmations across tabs of this origin. Browsers without
+  // Web Locks may consult a receipt or preview, but must not write.
+  if (typeof navigator !== "undefined" && navigator.locks?.request) {
+    return navigator.locks.request("s2t-fleet-bolt-sync-v1", { ifAvailable: true }, lock => {
+      if (!lock) return showToast("Já existe uma consulta Bolt em curso neste navegador.");
+      if (generation === state.sessionGeneration) return runBoltSync(true);
+    });
+  }
+  return runBoltSync(false);
+}
+
+async function runBoltSync(canWrite) {
+  const generation = state.sessionGeneration;
   const button = document.querySelector("[data-bolt-sync]");
   if (button) { button.disabled = true; button.textContent = "A consultar a frota Bolt…"; }
   try {
-    const preview = await supabaseClient.functions.invoke("bolt-fleet-preview", { body: {} });
-    if (generation !== state.sessionGeneration) return;
-    if (preview.error) throw preview.error;
-    const result = preview.data;
-    if (!result?.ok || result.mode !== "dry_run" || result.writesPerformed !== false ||
-        !Number.isSafeInteger(result.driversReceived) || result.driversReceived < 0 ||
-        !Number.isSafeInteger(result.vehiclesReceived) || result.vehiclesReceived < 0) {
-      throw new Error("Não foi possível confirmar a pré-visualização Bolt.");
-    }
-    const totals = `Frota Bolt: ${result.driversReceived} motoristas e ${result.vehiclesReceived} viaturas.`;
-    if (result.writeConfirmationAvailable !== true || !window.confirm(totals + " Confirmar a sincronização com o Fleet?")) {
-      showToast(totals + " Consulta concluída sem gravações.");
-      return;
-    }
-    if (typeof result.sync_id !== "string" || typeof result.snapshot_digest !== "string") {
-      throw new Error("A pré-visualização Bolt não suporta ainda a sincronização segura.");
-    }
-    let data;
-    try {
-      const applied = await supabaseClient.functions.invoke("bolt-sync", { body: {
-        confirm_write: true, sync_id: result.sync_id, snapshot_digest: result.snapshot_digest
-      } });
-      if (applied.error || !applied.data?.ok) throw new Error("Não foi possível confirmar a gravação.");
-      data = applied.data;
-    } catch {
+    const key = "s2t-fleet-bolt-pending-v1";
+    const validId = id => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
+    // Store only the opaque operation UUID, never provider data or credentials.
+    // The marker survives logout/reload and is shared by the internal portals.
+    let pending = null;
+    try { pending = localStorage.getItem(key); } catch { canWrite = false; }
+    const unknown = id => new Error("Resultado Bolt não confirmado. Não repita a gravação sem revisão. Referência: " + id);
+    const readReceipt = async id => {
+      const receipt = await supabaseClient.functions.invoke("bolt-sync", { body: { status_only: true, sync_id: id } }).catch(() => null);
+      if (receipt?.error || receipt?.data?.ok !== true || receipt.data.sync_id !== id || receipt.data.state !== "committed") throw unknown(id);
+      return receipt.data;
+    };
+    const clearPending = id => {
+      if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+    };
+    let data, operationId;
+    if (pending !== null) {
+      if (!validId(pending)) throw new Error("Referência de sincronização Bolt inválida. Solicite revisão técnica antes de gravar.");
+      operationId = pending;
+      data = await readReceipt(pending);
+    } else {
+      const preview = await supabaseClient.functions.invoke("bolt-fleet-preview", { body: {} });
       if (generation !== state.sessionGeneration) return;
-      const receipt = await supabaseClient.functions.invoke("bolt-sync", { body: { status_only: true, sync_id: result.sync_id } }).catch(() => null);
-      if (receipt?.error || receipt?.data?.state !== "committed") {
-        throw new Error("Resultado Bolt não confirmado. Não repita a gravação sem revisão. Referência: " + result.sync_id);
+      if (preview.error) throw preview.error;
+      const result = preview.data;
+      if (!result?.ok || result.mode !== "dry_run" || result.writesPerformed !== false ||
+          !Number.isSafeInteger(result.driversReceived) || result.driversReceived < 0 ||
+          !Number.isSafeInteger(result.vehiclesReceived) || result.vehiclesReceived < 0) {
+        throw new Error("Não foi possível confirmar a pré-visualização Bolt.");
       }
-      data = receipt.data;
+      const totals = `Frota Bolt: ${result.driversReceived} motoristas e ${result.vehiclesReceived} viaturas.`;
+      if (result.writeConfirmationAvailable !== true || !canWrite || !window.confirm(totals + " Confirmar a sincronização com o Fleet?")) {
+        showToast(totals + " Consulta concluída sem gravações." + (result.writeConfirmationAvailable === true && !canWrite ? " Este navegador não permite a proteção necessária para gravar." : ""));
+        return;
+      }
+      if (!validId(result.sync_id) || typeof result.snapshot_digest !== "string" || !/^[0-9a-f]{64}$/.test(result.snapshot_digest)) {
+        throw new Error("A pré-visualização Bolt não suporta ainda a sincronização segura.");
+      }
+      if (generation !== state.sessionGeneration) return;
+      if (localStorage.getItem(key) !== null) throw new Error("Existe uma sincronização Bolt pendente. Consulte o resultado primeiro.");
+      operationId = result.sync_id;
+      localStorage.setItem(key, operationId);
+      if (localStorage.getItem(key) !== operationId) throw new Error("Não foi possível guardar a referência Bolt. Gravação bloqueada.");
+      let rejected;
+      try {
+        const applied = await supabaseClient.functions.invoke("bolt-sync", { body: {
+          confirm_write: true, sync_id: operationId, snapshot_digest: result.snapshot_digest
+        } });
+        if (applied.error || applied.data?.ok !== true || applied.data.sync_id !== operationId) {
+          const refusal = applied.data || await applied.error?.context?.json?.().catch(() => null);
+          if (refusal?.sync_id === operationId && refusal.writesPerformed === false &&
+              ["BOLT_SNAPSHOT_CHANGED","BOLT_SYNC_WRITES_DISABLED","BOLT_PREVIEW_REQUIRED"].includes(refusal.code)) {
+            rejected = refusal.code;
+          }
+          throw new Error("Não foi possível confirmar a gravação.");
+        }
+        data = applied.data;
+      } catch {
+        if (generation !== state.sessionGeneration) return;
+        if (rejected) {
+          clearPending(operationId);
+          throw new Error("Gravação Bolt recusada sem alterações. Faça uma nova pré-visualização.");
+        }
+        data = await readReceipt(operationId);
+      }
     }
     if (generation !== state.sessionGeneration) return;
+    clearPending(operationId);
     if (!data?.ok) throw new Error(data?.error || "A sincronização Bolt falhou.");
     await loadBackendData();
+    if (generation !== state.sessionGeneration) return;
     renderApp();
     const drivers = data.drivers || {};
     const vehicles = data.vehicles || {};

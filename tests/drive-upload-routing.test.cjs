@@ -10,7 +10,7 @@ assert(source.includes('name.replace(/\\\\/g, "\\\\\\\\").replace(/\'/g, "\\\\\'
 assert(source.includes('vehicles: "Veículos"'), 'Vehicle uploads must use Veículos');
 assert(source.includes('documents: "Empresa"'), 'Company uploads must use Empresa');
 assert(source.includes('files?fields=id,name,mimeType,parents&ignoreDefaultVisibility=true'), 'New Drive folders must ignore domain default visibility');
-assert(source.includes('uploadType=multipart&fields=id,name,mimeType,parents,size,appProperties&ignoreDefaultVisibility=true'), 'Uploaded files must ignore domain default visibility');
+assert(source.includes('uploadType=multipart&fields=id,name,mimeType,parents,size,appProperties,sha256Checksum&ignoreDefaultVisibility=true'), 'Uploaded files must ignore domain default visibility');
 assert(!source.includes('permissions.create'), 'Upload code must not create sharing grants');
 
 assert(source.includes('if (!topFolderName)'), 'Unknown folder types must be rejected');
@@ -36,6 +36,7 @@ assert(source.includes('verifiedUploadedFile(file, fileName, mimeType, targetFol
 assert(source.includes('item.name === name && item.mimeType === mimeType'), 'Upload must reject inconsistent returned file metadata');
 assert(source.includes('item.parents[0] === parentId'), 'Upload must confirm the exact Drive destination folder');
 assert(source.includes('item.size === String(byteLength)'), 'Upload must confirm the decoded content size');
+assert(source.includes('item.sha256Checksum.toLowerCase() === checksum'), 'Upload and recovery must verify the provider checksum');
 assert(!source.includes('webViewLink'), 'Upload service must not request or expose direct Google Drive links');
 assert(source.includes('O Google Drive não confirmou o identificador do documento.'), 'Missing file identifier must be treated as failure');
 assert(source.includes('appProperties has { key=\'s2tUploadId\''), 'Recovery searches Drive private app property');

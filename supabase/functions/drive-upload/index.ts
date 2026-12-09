@@ -138,19 +138,64 @@ async function ensureFolder(token: string, name: string, parentId: string) {
   return created.id;
 }
 
-function verifiedUploadedFile(file: unknown, name: string, mimeType: string,
-  parentId: string, byteLength: number, uploadId: string) {
+async function sha256(bytes: Uint8Array) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function verifyStoredBytes(token: string, fileId: string, byteLength: number, checksum: string) {
+  // Drive does not guarantee a checksum in every response. If absent, read
+  // only this already-verified file, bounded by the validated upload length.
+  try {
+    const response = await fetch("https://www.googleapis.com/drive/v3/files/" +
+      encodeURIComponent(fileId) + "?alt=media", {
+      headers: { Authorization: "Bearer " + token }, redirect: "error",
+      signal: AbortSignal.timeout(15_000)
+    });
+    if (response.status !== 200 || response.headers.has("content-range") || !response.body) {
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(byteLength);
+    let offset = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.byteLength > byteLength - offset) {
+          await reader.cancel().catch(() => {});
+          return false;
+        }
+        bytes.set(value, offset);
+        offset += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return offset === byteLength && await sha256(bytes) === checksum;
+  } catch {
+    return false;
+  }
+}
+
+async function verifiedUploadedFile(file: unknown, name: string, mimeType: string,
+  parentId: string, byteLength: number, uploadId: string, checksum: string, token: string) {
   if (!file || typeof file !== "object") return false;
   const item = file as Record<string, unknown>;
-  return typeof item.id === "string" && /^[A-Za-z0-9_-]{10,}$/.test(item.id) &&
+  if (!(typeof item.id === "string" && /^[A-Za-z0-9_-]{10,}$/.test(item.id) &&
     item.name === name && item.mimeType === mimeType &&
     Array.isArray(item.parents) && item.parents.length === 1 &&
     item.parents[0] === parentId && item.size === String(byteLength) &&
-    (!uploadId || (item.appProperties as Record<string, unknown> | undefined)?.s2tUploadId === uploadId);
+    (!uploadId || (item.appProperties as Record<string, unknown> | undefined)?.s2tUploadId === uploadId))) return false;
+  if (item.sha256Checksum !== undefined && item.sha256Checksum !== null) {
+    return typeof item.sha256Checksum === "string" && item.sha256Checksum.toLowerCase() === checksum;
+  }
+  return verifyStoredBytes(token, item.id as string, byteLength, checksum);
 }
 
 async function findUploadedFile(token: string, parentId: string, uploadId: string,
-  fileName: string, mimeType: string, byteLength: number) {
+  fileName: string, mimeType: string, byteLength: number, checksum: string) {
   // Private appProperties allow the same service account to locate a prior
   // upload without exposing tokens, document contents or an external view URL.
   const safeParent = parentId.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
@@ -161,15 +206,15 @@ async function findUploadedFile(token: string, parentId: string, uploadId: strin
   ].join(" and ");
   const url = "https://www.googleapis.com/drive/v3/files?" + new URLSearchParams({
     q,
-    fields: "nextPageToken,incompleteSearch,files(id,name,mimeType,parents,size,appProperties)",
+    fields: "nextPageToken,incompleteSearch,files(id,name,mimeType,parents,size,appProperties,sha256Checksum)",
     pageSize: "2"
   });
   const response = await driveRequest(token, url);
   const result = await response.json();
   if (!result || !Array.isArray(result.files) || result.incompleteSearch ||
       result.nextPageToken || result.files.length > 1 ||
-      (result.files.length === 1 && !verifiedUploadedFile(
-        result.files[0], fileName, mimeType, parentId, byteLength, uploadId
+      (result.files.length === 1 && !await verifiedUploadedFile(
+        result.files[0], fileName, mimeType, parentId, byteLength, uploadId, checksum, token
       ))) {
     throw new Error("Google Drive upload recovery is ambiguous or invalid.");
   }
@@ -268,6 +313,8 @@ Deno.serve(async request => {
       return json({ ok: false, error: "O conteúdo não corresponde ao formato declarado." }, 400);
     }
 
+    // Check the actual bytes, not just the filename, MIME, length or upload UUID.
+    const checksum = await sha256(binary);
     const rootFolderId = Deno.env.get("GOOGLE_DRIVE_ROOT_FOLDER_ID");
     const serviceAccountJson = Deno.env.get("GOOGLE_SERVICE_ACCOUNT_JSON");
     if (!rootFolderId || !serviceAccountJson) {
@@ -294,7 +341,7 @@ Deno.serve(async request => {
     }
     if (uploadId) {
       const recovered = await findUploadedFile(token, targetFolderId, uploadId,
-        fileName, mimeType, binary.byteLength);
+        fileName, mimeType, binary.byteLength, checksum);
       if (recovered) {
         return json({ ok: true, fileId: recovered.id, fileName, mimeType });
       }
@@ -320,7 +367,7 @@ Deno.serve(async request => {
     payload.set(binary, metadataPart.length);
     payload.set(endPart, metadataPart.length + binary.length);
 
-    const upload = await driveRequest(token, "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,parents,size,appProperties&ignoreDefaultVisibility=true", {
+    const upload = await driveRequest(token, "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,parents,size,appProperties,sha256Checksum&ignoreDefaultVisibility=true", {
       method: "POST",
       headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
       body: payload
@@ -332,9 +379,9 @@ Deno.serve(async request => {
     }
 
     // A successful HTTP upload is not sufficient: only register the file when
-    // Google confirms its exact destination and decoded byte length.
-    if (!verifiedUploadedFile(file, fileName, mimeType, targetFolderId,
-      binary.byteLength, uploadId)) {
+    // Google confirms its exact destination, decoded byte length and SHA-256.
+    if (!await verifiedUploadedFile(file, fileName, mimeType, targetFolderId,
+      binary.byteLength, uploadId, checksum, token)) {
       console.error("Google Drive upload returned inconsistent file metadata.");
       return json({ ok: false, error: "O Google Drive devolveu dados inconsistentes do documento." }, 502);
     }

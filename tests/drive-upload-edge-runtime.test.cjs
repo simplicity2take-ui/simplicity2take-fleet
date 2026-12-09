@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { stripTypeScriptTypes } = require('node:module');
 const { pathToFileURL } = require('node:url');
-const { webcrypto } = require('node:crypto');
+const { webcrypto, createHash } = require('node:crypto');
 
 const uploadPath = path.join(__dirname, '..', 'supabase/functions/drive-upload/index.ts');
 const input = fs.readFileSync(uploadPath, 'utf8').replace(/^import .*;\r?\n/gm, '');
@@ -28,10 +28,12 @@ const goodFolder = (id, n, parent) => ({
 const defaultTop = goodFolder(top, 'Motoristas', root);
 const defaultTarget = goodFolder(target, name, top);
 const pdf = Buffer.from('%PDF-1.7\nfixture content').toString('base64');
+const checksum = createHash('sha256').update(Buffer.from(pdf, 'base64')).digest('hex');
 const uploadId = 'a6f2fd31-d9ad-477a-9b90-3275be44fc34';
 const recoveredFile = () => ({
   id: 'UploadedFile1234567890', name: 'seguro.pdf', mimeType: 'application/pdf',
   parents: [target], size: String(Buffer.from(pdf, 'base64').byteLength),
+  sha256Checksum: checksum,
   appProperties: { s2tUploadId: uploadId }
 });
 
@@ -39,7 +41,7 @@ async function run(options = {}) {
   const { readBoundedUploadJson, UploadRequestTooLargeError } = await import(
     pathToFileURL(path.join(__dirname, '..', 'supabase/functions/drive-upload/read-bounded-upload.mjs')).href
   );
-  const events = { list: [], uploadLookups: [], folderCreates: [], fileUploads: [], logs: [] };
+  const events = { list: [], uploadLookups: [], folderCreates: [], fileUploads: [], mediaReads: [], logs: [] };
   const createClient = () => ({
     auth: { async getUser() { return { data: { user: { id: 'admin-user' } }, error: null }; } },
     from(table) {
@@ -56,6 +58,14 @@ async function run(options = {}) {
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     assert(u.hostname === 'www.googleapis.com', 'No real service requests are permitted');
+    if (u.pathname === '/drive/v3/files/UploadedFile1234567890' && u.searchParams.get('alt') === 'media') {
+      events.mediaReads.push(String(url));
+      assert.equal(init.redirect, 'error');
+      assert.ok(init.signal instanceof AbortSignal);
+      assert.equal(init.headers.Authorization, 'Bearer test-only-token');
+      if (!options.media) return new Response(null, {status:503});
+      return options.media();
+    }
     const isUpload = u.pathname.startsWith('/upload/drive/v3/files');
     const isFolder = u.pathname === '/drive/v3/files';
     if (isUpload && init.method === 'POST') {
@@ -66,6 +76,7 @@ async function run(options = {}) {
       const data = options.uploadReturn || {
         id: 'UploadedFile1234567890', name: 'seguro.pdf', mimeType: 'application/pdf',
         parents: [target], size: String(Buffer.from(pdf, 'base64').byteLength),
+        sha256Checksum: checksum,
         ...(options.uploadId ? { appProperties: { s2tUploadId: options.uploadId } } : {})
       };
       return new Response(JSON.stringify(data), { status: options.uploadStatus || 200 });
@@ -105,7 +116,7 @@ async function run(options = {}) {
   let handler;
   const sandbox = {
     createClient, readBoundedUploadJson, UploadRequestTooLargeError,
-    fetch, Request, Response, Headers, URLSearchParams, URL,
+    fetch, Request, Response, Headers, URLSearchParams, URL, AbortSignal,
     TextEncoder, TextDecoder, Uint8Array, crypto: webcrypto, atob, btoa,
     Deno: {
       env: { get(key) {
@@ -125,7 +136,7 @@ async function run(options = {}) {
     headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
     body: JSON.stringify({
       fileName: 'seguro.pdf', mimeType: 'application/pdf',
-      folderType: 'drivers', folderName: name, base64: pdf,
+      folderType: 'drivers', folderName: name, base64: options.base64 ?? pdf,
       ...(options.uploadId !== undefined ? { uploadId: options.uploadId } : {}),
       ...(options.recoverOnly !== undefined ? { recoverOnly: options.recoverOnly } : {})
     })
@@ -355,4 +366,60 @@ test('full Edge Function: inactive admin stops before any Google request', async
   assert.equal(result.events.list.length, 0);
   assert.equal(result.events.fileUploads.length, 0);
   assert.equal(result.events.folderCreates.length, 0);
+});
+
+test('full Edge Function: same-length different content cannot recover a prior upload', async () => {
+  const alternate = Buffer.from('%PDF-1.7\nfixture contenX').toString('base64');
+  assert.equal(Buffer.from(alternate, 'base64').length, Buffer.from(pdf, 'base64').length);
+  for (const recoverOnly of [true, false]) {
+    const result = await run({ uploadId, recoverOnly, base64: alternate, recoveredList: { files: [recoveredFile()] } });
+    assert.equal(result.data.ok, false);
+    assert.equal(result.events.fileUploads.length, 0);
+    assert.equal(result.events.folderCreates.length, 0);
+  }
+});
+
+test('full Edge Function: receipt with different or absent checksum does not confirm upload or recovery', async () => {
+  for (const sha256Checksum of ['0'.repeat(64), undefined, 'invalid']) {
+    const receipt = { ...recoveredFile(), sha256Checksum };
+    const uploaded = await run({ uploadId, uploadReturn: receipt });
+    assert.equal(uploaded.response.status, 502);
+    assert.equal(uploaded.data.ok, false);
+    assert.equal(uploaded.events.fileUploads.length, 1);
+    const recovered = await run({ uploadId, recoverOnly: true, recoveredList: { files: [receipt] } });
+    assert.equal(recovered.data.ok, false);
+    assert.equal(recovered.events.fileUploads.length, 0);
+    assert.equal(recovered.events.folderCreates.length, 0);
+  }
+});
+
+test('full Edge Function: absent checksum can be confirmed only by identical bounded media', async () => {
+  const receipt = {...recoveredFile(), sha256Checksum:undefined};
+  const media = () => new Response(Buffer.from(pdf, 'base64'));
+  for (const recoverOnly of [false,true]) {
+    const result = await run({uploadId, recoverOnly, media, ...(recoverOnly ? {recoveredList:{files:[receipt]}} : {uploadReturn:receipt})});
+    assert.equal(result.response.status,200);
+    assert.equal(result.events.mediaReads.length,1);
+    assert.equal(result.events.fileUploads.length,recoverOnly ? 0 : 1);
+  }
+  for (const media of [
+    () => new Response(Buffer.from('%PDF-1.7\nfixture contenX')),
+    () => new Response(Buffer.from(pdf,'base64').subarray(0,5)),
+    () => new Response(Buffer.concat([Buffer.from(pdf,'base64'),Buffer.from('x')])),
+    () => new Response(Buffer.from(pdf,'base64'),{status:206}),
+    () => new Response(Buffer.from(pdf,'base64'),{headers:{'content-range':'bytes 0-22/23'}})
+  ]) {
+    const result = await run({uploadId,recoverOnly:true,recoveredList:{files:[receipt]},media});
+    assert.equal(result.data.ok,false);
+    assert.equal(result.events.fileUploads.length,0);
+    assert.equal(result.events.mediaReads.length,1);
+  }
+});
+
+test('full Edge Function: mismatched checksum cannot trigger media fallback', async () => {
+  const result = await run({ uploadId, recoverOnly:true, recoveredList:{files:[{...recoveredFile(),sha256Checksum:'0'.repeat(64)}]},
+    media:()=>new Response(Buffer.from(pdf,'base64')) });
+  assert.equal(result.data.ok,false);
+  assert.equal(result.events.mediaReads.length,0);
+  assert.equal(result.events.fileUploads.length,0);
 });

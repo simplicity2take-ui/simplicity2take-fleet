@@ -2,6 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const manifest = require('../tools/internal-release-sql.cjs');
 const {PGlite} = require('../tools/driver-lifecycle-tests/node_modules/@electric-sql/pglite');
 
 test('internal release recovers a single vehicle, its documents, shift and restricted administrative history together', async t => {
@@ -12,7 +13,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const qr = '7'.repeat(32);
   const identity = (database, id) => database.query("select set_config('request.jwt.claim.sub',$1,false)",[id]);
   await db.exec(`
-    create role anon; create role authenticated; create role service_role;
+    create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth;
     create function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
@@ -24,6 +25,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     create table documents(id uuid primary key, driver_id uuid, vehicle_id uuid, expiry_date date);
     create table document_viewers(document_id uuid, driver_id uuid, can_view boolean);
     grant select on all tables in schema public to authenticated;
+    grant select,insert,update,delete on all tables in schema public to service_role;
     insert into profiles values ('${admin}','admin','Ativo'),('${driver}','driver','Ativo'),('${outsider}','driver','Ativo');
     insert into drivers values ('${driverId}','${driver}','Motorista de ensaio','Ativo'),
       ('${otherDriverId}','${outsider}','Outro motorista','Ativo');
@@ -32,20 +34,50 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     insert into documents values ('${documentId}',null,'${car}',null);
   `);
   const install = async file => db.exec(await fs.readFile(path.join(__dirname,'..',file),'utf8'));
-  await install('supabase/migrations/20260928174000_s2t_access_control.sql');
+  const available=(await fs.readdir(path.join(__dirname,'../supabase/migrations'))).filter(name=>/^\d{14}_internal_.*\.sql$/.test(name)).sort();
+  assert.deepEqual([...manifest.candidateMigrations],available,'every internal migration must be reviewed in the manifest');
+  for(const name of manifest.baseMigrations) await install('supabase/migrations/'+name);
   // Existing dependency of the shift SQL in the Fleet schema.
   await db.exec('create function public.is_admin() returns boolean language sql stable as $$ select public.s2t_is_admin() $$');
-  await install('docs/review-proposals/documents-driver-read-policy.sql');
-  for (const module of ['native-driver-shifts','native-shift-access','vehicle-acquisitions','vehicle-sales',
-    'vehicle-transaction-check','vehicle-maintenance-rules','vehicle-manual-odometer']) await install('supabase/sql/'+module+'.sql');
-  await db.exec('alter table drivers add column email text, add column phone text; alter table vehicles add column vehicle_year integer, add column vin text');
-  await install('supabase/migrations/20261204170000_internal_fleet_lifecycle.sql');
-  await install('supabase/migrations/20261209100000_internal_vehicle_read_boundary.sql');
+  await db.exec('alter table drivers add column email text, add column phone text; alter table vehicles add column vehicle_year integer, add column vin text; alter table vehicle_assignments add column source text');
+  await db.exec('grant select,insert,update on platform_trip_records,platform_activity_events to service_role');
+  for(const file of manifest.reviewedSql) await install(file);
+  for(const name of manifest.candidateMigrations) {
+    if(name==='20261210170000_internal_active_admin_boundary.sql'){
+      // Reproduce the legacy NULL-as-active authorization before applying the fix.
+      await db.query('update profiles set status=null where id=$1',[admin]);
+      await identity(db,admin);
+      assert.equal((await db.query('select public.s2t_is_admin() as allowed')).rows[0].allowed,true);
+      assert.equal((await db.query('select public.s2t_is_active_internal_admin() as allowed')).rows[0].allowed,true);
+      await db.query("update profiles set status='Ativo' where id=$1",[admin]);
+    }
+    await install('supabase/migrations/'+name);
+  }
+  assert.equal((await db.query("select to_regprocedure('public.s2t_apply_internal_bolt_snapshot(uuid,jsonb)') is null as removed")).rows[0].removed,true);
+  // All candidate migrations coexist in the same fixture.
+  await db.exec('set role service_role');
+  const trip={source_trip_id:'synthetic-uber-trip',driver_id:driverId,vehicle_id:car,observed_at:'2026-12-01T10:00:00Z'};
+  const importTrip=async database=>(await database.query('select public.s2t_import_uber_trips($1::jsonb) n',[JSON.stringify([trip])])).rows[0].n;
+  assert.equal(await importTrip(db),1);
+  const syncId=uuid(99);
+  const reserve=async database=>(await database.query('select public.s2t_begin_internal_bolt_operation($1)->>\'state\' state',[syncId])).rows[0].state;
+  assert.equal(await reserve(db),'reserved');
+  await db.query('select public.s2t_apply_reserved_internal_bolt_snapshot($1,$2::jsonb)',[syncId,JSON.stringify({version:1,vehicles:[],drivers:[]})]);
+  assert.equal(await reserve(db),'committed');
+  await db.exec('reset role');
   await db.query('insert into fleet_private.shift_access(driver_id) values($1)',[driverId]);
   await db.exec('set role authenticated');
   await identity(db, driver);
   const {rows:[{shift}]} = await db.query('select fleet_shift_start($1,$2) as shift',[qr,uuid(8)]);
   await identity(db, admin);
+  await db.exec('reset role');
+  await db.query('update profiles set status=null where id=$1',[admin]);
+  await db.exec('set role authenticated');
+  assert.equal((await db.query('select public.s2t_is_admin() as allowed')).rows[0].allowed,false);
+  await assert.rejects(db.query("select s2t_update_internal_driver($1,'Alterado','','','Ativo')",[driverId]),/Sem permissão/);
+  await db.exec('reset role');
+  await db.query("update profiles set status='Ativo' where id=$1",[admin]);
+  await db.exec('set role authenticated');
   const lifecycleRequests = [
     ['select s2t_archive_internal_vehicle($1)', [car]],
     ["select s2t_save_internal_vehicle($1,'AA-00-AA','Marca','Alterado',2024,null,'Manutenção',$2::uuid[])", [car,[driverId]]],
@@ -78,7 +110,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   await db.query('select fleet_record_manual_odometer($1,$2,1100)',[car,uuid(10)]);
 
   const protectedTables = ['fleet_vehicle_acquisitions','fleet_vehicle_sales','fleet_vehicle_maintenance_rules','fleet_manual_odometer'];
-  const tables = ['vehicles','documents','driver_shift_sessions',...protectedTables];
+  const tables = ['vehicles','documents','driver_shift_sessions','platform_trip_records',...protectedTables];
   async function snapshot(database, user) {
     await identity(database,user);
     const result = {};
@@ -94,10 +126,15 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   await restored.exec('set role authenticated');
   assert.deepEqual(await snapshot(restored,admin),original);
   const own = await snapshot(restored,driver);
-  for (const table of ['vehicles','documents','driver_shift_sessions']) assert.deepEqual(own[table],original[table],table);
+  for (const table of ['vehicles','documents','driver_shift_sessions','platform_trip_records']) assert.deepEqual(own[table],original[table],table);
   for (const table of protectedTables) assert.deepEqual(own[table],[],table);
   const other = await snapshot(restored,outsider);
   for (const table of tables) assert.deepEqual(other[table],[],table);
+
+  await restored.exec('reset role; set role service_role');
+  assert.equal(await reserve(restored),'committed');
+  assert.equal(await importTrip(restored),1);
+  await restored.exec('reset role');
 
   // The same actions are allowed once the shift is explicitly closed.
   await identity(db,admin);

@@ -140,6 +140,31 @@ try {
   assert.equal(query("select count(*) from s2t_internal_bolt_operations where state='pending'"),'0');
   assert.equal(query(`select count(*) from s2t_internal_bolt_operation_recovery_audit where sync_id in ('${id(20)}','${id(21)}')`),'2');
 
+
+  // Uber imports share a unique trip key but must never choose the last writer.
+  const schema=readFileSync(new URL('../supabase/migrations/20261007193000_add_platform_activity.sql',import.meta.url),'utf8');
+  query('create table public.platform_trip_records ('+schema.split('create table if not exists public.platform_trip_records (')[1].split('create index')[0]);
+  query('grant select,insert,update on platform_trip_records to service_role');
+  query(readFileSync(new URL('../supabase/migrations/20261210143000_internal_uber_trip_identity_guard.sql',import.meta.url),'utf8'));
+  const uberRow=(ref,driver,vehicle)=>({source_trip_id:ref,driver_id:driver,vehicle_id:vehicle,observed_at:'2026-12-01T10:00:00Z'});
+  const uberCall=rows=>"select public.s2t_import_uber_trips('"+JSON.stringify(rows)+"'::jsonb);";
+  for(const [name,first,second] of [
+    ['uber-new-driver',uberRow('new',d1,v1),uberRow('new',d2,v1)],
+    ['uber-existing-vehicle',uberRow('existing',d1,v1),uberRow('existing',d1,v2)]
+  ]){
+    query('delete from platform_trip_records');
+    if(name.includes('existing'))query("set role service_role; "+uberCall([uberRow(first.source_trip_id,null,null)]));
+    await recoveryRace(name,uberCall([first]),uberCall([uberRow('unrelated',d2,v2),second]),/^1$/m,/UBER_TRIP_IDENTITY_CONFLICT/,true);
+    assert.equal(query('select count(*) from platform_trip_records'),'1');
+    assert.equal(query('select driver_id from platform_trip_records'),d1);
+    assert.equal(query('select vehicle_id from platform_trip_records'),v1);
+  }
+  // An incomplete concurrent report may succeed, but cannot erase identities.
+  query('delete from platform_trip_records');
+  await recoveryRace('uber-incomplete',uberCall([uberRow('same',d1,v1)]),uberCall([uberRow('same',null,null)]),/^1$/m,/^1$/m);
+  assert.equal(query('select driver_id from platform_trip_records'),d1);
+  assert.equal(query('select vehicle_id from platform_trip_records'),v1);
+
 } finally {
   for(const child of sessions) child.kill();
   if(existsSync(join(data,'postmaster.pid'))) {

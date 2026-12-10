@@ -279,8 +279,26 @@ Deno.serve(async (req) => {
       const existingRows: any[] = [];
       for (let i = 0; i < validUuidTripIds.length; i += 50) {
         const batch = validUuidTripIds.slice(i, i + 50);
-        const batchRows = await getRestRows("platform_trip_records?select=source_trip_id&platform=eq.uber&source_trip_id=in.(" + batch.join(",") + ")&limit=1000");
+        const batchRows = await getRestRows("platform_trip_records?select=source_trip_id,driver_id,vehicle_id,platform_driver_uuid,platform_vehicle_uuid,vehicle_plate&platform=eq.uber&source_trip_id=in.(" + batch.join(",") + ")&limit=1000");
         existingRows.push(...batchRows);
+      }
+      // The write RPC remains authoritative: the preview can only detect
+      // conflicts in the snapshot read here, not later concurrent changes.
+      const existingById = new Map(existingRows.map(row => [String(row.source_trip_id), row]));
+      const identity = (value: unknown) => value == null ? "" : String(value).trim();
+      const plateIdentity = (value: unknown) => identity(value).toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const contradicts = (left: string, right: string) => !!left && !!right && left !== right;
+      const historicalConflicts = uniqueTrips.filter(row => {
+        const existing = existingById.get(row.source_trip_id);
+        if (!existing) return false;
+        return ["driver_id", "vehicle_id", "platform_driver_uuid", "platform_vehicle_uuid"].some(
+          field => contradicts(identity(existing[field]), identity(row[field as keyof typeof row]))
+        ) || contradicts(plateIdentity(existing.vehicle_plate), plateIdentity(row.vehicle_plate));
+      }).length;
+      if (historicalConflicts) {
+        await reauthorize();
+        throw new Error("Importação bloqueada: " + historicalConflicts +
+          " referência(s) Uber com atribuição histórica contraditória. Reveja o relatório; nenhum dado foi guardado.");
       }
       const existingIds = new Set(existingRows.map(row => String(row.source_trip_id)));
       const alreadyImported = uniqueTrips.filter((row: any) => existingIds.has(String(row.source_trip_id))).length;

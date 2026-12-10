@@ -1,10 +1,10 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {stripTypeScriptTypes}=require('node:module'),{webcrypto}=require('node:crypto');
 const code=stripTypeScriptTypes(fs.readFileSync('supabase/functions/uber-report-import/index.ts','utf8').replace(/^import .*;\n/gm,''));
-let handler,calls,logs,bodyReads,profile,authValid,profileFailure,writeFailure,lateFailure,authChecks,profileChecks;
+let handler,calls,logs,bodyReads,profile,authValid,profileFailure,writeFailure,lateFailure,authChecks,profileChecks,existingTrips;
 const fixtureUser='00000000-0000-4000-8000-000000000001';
 const sourceCsv='UUID do motorista,Nome do motorista,Estado,E-mail do motorista\ndriver-uuid,Private Person,ACTIVE,private@example.test';
-function reset(){calls=[];logs=[];bodyReads=0;profile={role:'admin',status:'Ativo'};authValid=true;profileFailure=false;writeFailure=false;lateFailure=null;authChecks=0;profileChecks=0;}
+function reset(){calls=[];logs=[];bodyReads=0;profile={role:'admin',status:'Ativo'};authValid=true;profileFailure=false;writeFailure=false;lateFailure=null;authChecks=0;profileChecks=0;existingTrips=[];}
 const fetch=async(url,options={})=>{
  calls.push({url,method:options.method||'GET',body:options.body});
  if(url.endsWith('/auth/v1/user')){
@@ -20,7 +20,7 @@ const fetch=async(url,options={})=>{
   return new Response(JSON.stringify(current?[current]:[]),{status:profileFailure||late&&lateFailure==='profile-error'?500:200});
  }
  if(url.includes('/drivers?')||url.includes('/vehicles?'))return new Response('[]');
- if(url.includes('/platform_trip_records?'))return new Response(options.method==='POST'?'':'[]');
+ if(url.includes('/platform_trip_records?'))return new Response(JSON.stringify(existingTrips));
  if(url.endsWith('/rpc/s2t_import_uber_trips'))return new Response(writeFailure?'UBER_TRIP_IDENTITY_CONFLICT':String(JSON.parse(options.body).p_trips.length),{status:writeFailure?400:200});
  if(url.includes('/rpc/'))return new Response(writeFailure?'failure':'{}',{status:writeFailure?500:200});
  throw Error('Unexpected network access: '+url);
@@ -80,6 +80,20 @@ const writes=()=>calls.filter(c=>c.method==='POST');
  const anotherTrip=['22222222-2222-4222-8222-222222222222',...baseTrip.slice(1)];
  const csvTrips=rows=>[tripHeader,...rows.map(row=>row.join(','))].join('\n');
  const queryTrip='type=trip_activity';
+ for(const dry of [true,false]){
+  for(const conflict of [{platform_driver_uuid:'different-driver'},{platform_vehicle_uuid:'different-vehicle'},{vehicle_plate:'BB-11-BB'}]){
+   reset();existingTrips=[{source_trip_id:tripId,...conflict}];
+   const response=await handler(request(queryTrip+(dry?'&dry_run=true':''),'POST',true,csvTrips([baseTrip,anotherTrip])));
+   assert.equal(response.status,400);
+   const payload=await response.json();assert.match(payload.error,/1 referência.*atribuição histórica contraditória/);
+   assert.ok(!payload.error.includes(tripId));assert.equal(writes().length,0);
+  }
+  reset();existingTrips=[{source_trip_id:tripId,platform_driver_uuid:'driver-a',vehicle_plate:'aa00aa'}];
+  const response=await handler(request(queryTrip+(dry?'&dry_run=true':''),'POST',true,csvTrips([baseTrip])));
+  assert.equal(response.status,200);assert.equal(writes().length,dry?0:1);
+  assert.equal((await response.json()).result.alreadyImported,1);
+ }
+
  reset();writeFailure=true;
  const historicalConflict=await handler(request(queryTrip,'POST',true,csvTrips([baseTrip,anotherTrip])));
  assert.equal(historicalConflict.status,400);

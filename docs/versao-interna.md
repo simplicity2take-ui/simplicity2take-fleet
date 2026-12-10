@@ -220,3 +220,7 @@ O importador escolhia a última linha para uma referência repetida, podendo gra
 ### Proteção da atribuição histórica Uber (10 de dezembro)
 
 A gravação de viagens pelo importador passa a usar RPC exclusiva do servidor, com condição de conflito verificada no UPSERT sobre a chave única. Atribuições contraditórias rejeitam todo o lote; campos de identidade vazios não eliminam associações conhecidas. A proposta mantém regras de atualização dos restantes campos, o fluxo Bolt e as chaves estrangeiras. A pré-visualização não garante ausência de conflito histórico; este é confirmado na gravação. Antes de homologar, aplicar a nova migração no ambiente isolado e depois atualizar a função. Não foi aplicada em produção.
+
+### Pré-visualização e concorrência de importações Uber (10 de dezembro)
+
+A pré-visualização identifica atribuições históricas incompatíveis para referências com formato UUID e bloqueia antes de confirmar. A gravação mantém a proteção atómica, incluindo referências textuais não consultadas na pré-visualização e alterações entre pré-visualização e gravação. Foram acrescentados três cenários de concorrência ao ensaio PostgreSQL descartável: viagem nova com motoristas contraditórios, viagem existente com viaturas contraditórias e relatório incompleto que não apaga associações. O ensaio verifica bloqueio real de sessões e rollback do lote; depende do PostgreSQL local disponível no CI, sem ligação externa.

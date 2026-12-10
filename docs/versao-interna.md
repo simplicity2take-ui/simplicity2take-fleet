@@ -6,7 +6,7 @@ Candidata de integração para a SIMPLICITY2TAKE, preparada em 4 de dezembro de 
 
 ## Ensaio do gestor
 
-O gerador produz três ficheiros HTML que abrem diretamente em Chrome ou Edge. Utiliza os ficheiros JavaScript do portal e os adaptadores em memória usados nos ensaios de navegador. As páginas bloqueiam ligações de rede. Cada cenário tem dados próprios e recomeça ao recarregar.
+O gerador produz quatro ficheiros HTML que abrem diretamente em Chrome ou Edge. Utiliza os ficheiros JavaScript do portal e os adaptadores em memória usados nos ensaios de navegador. As páginas bloqueiam ligações de rede. Cada cenário tem dados próprios e recomeça ao recarregar.
 
 ```sh
 node tools/build-internal-preview.cjs /tmp/fleet-validacao
@@ -15,6 +15,7 @@ node tools/build-internal-preview.cjs /tmp/fleet-validacao
 | Ficheiro | Operação | Resultado esperado |
 |---|---|---|
 | conference.html | Abrir Atividade → Conferência, selecionar 10/11/2026, procurar AA-00-AA e abrir o detalhe | No dia 10 há um serviço Bolt dentro do turno das 09h00 às 11h00. No conjunto dos dias 9 a 15 há cinco serviços Bolt e cinco Uber. Sábado tem apenas um Uber e domingo tem apenas uma ficha de turno. Uma matrícula diferente produz zero resultados. |
+| mileage.html | Abrir Atividade, escolher 10/11/2026 nos registos de turno e consultar quilómetros. Consultar a ignição no mesmo dia. | AA-00-AA: 120 km CarTrack apesar de a ficha declarar 100 km; BB-11-BB: 50 km da ficha, sem associação CarTrack. Ignição AA-00-AA: 02:00:00. Se o cadastro ficar desconhecido, não se presume ausência de CarTrack. |
 | transactions.html | Abrir Viaturas → editar AA-00-AA → Dados de aquisição. Guardar um preço fictício, corrigir e abrir o histórico. Abrir Dados de venda e guardar uma data passada. | A revisão aumenta e os valores anteriores continuam consultáveis. A aquisição e a venda têm históricos próprios. |
 | maintenance.html | Editar a mesma matrícula → Manutenção preventiva. Criar «Filtro sintético», intervalo de 2 000 km e antecedência de 200 km. | A regra aparece na ficha com a primeira versão. A avaliação pede uma intervenção de referência. Os intervalos são exemplos de teste. |
 
@@ -184,3 +185,7 @@ A primeira execução de CI desta alteração detetou a cópia do módulo de qui
 ### Revogação da chave do serviço de revisão automática de turnos
 
 O ensaio reproduziu a escrita do estado de revisão após revogação da chave do agendamento, inclusive após falhas de consulta que acionavam a atualização de nova tentativa. A função candidata revalida a mesma chave antes de tratar cada turno, depois da leitura de viagens e antes de cada gravação (turno aberto, turno fechado e reagendamento por erro). Uma autorização rejeitada ou consulta de autorização indisponível termina o pedido sem novas gravações. Cinco cenários sintéticos cobrem revogação na fila, nas viagens e no histórico CarTrack, com e sem falha do serviço. As revisões já gravadas anteriormente no mesmo pedido não são revertidas; o RPC em curso não é cancelado. A verificação Deno do worker passa a integrar o CI. Nenhum agendamento ou dado real foi alterado.
+
+### Ensaio offline de quilometragem e ignição (10 de dezembro)
+
+O quarto cenário combina duas viaturas fictícias, uma com CarTrack e outra sem associação. O teste de navegador verifica a autoridade das leituras do carro, a alternativa manual e a recusa dessa alternativa quando o cadastro não está confirmado. Verifica também as duas horas de ignição e a ausência de pedidos HTTP. A execução integrada passa a fazer parte do CI junto dos restantes cenários de validação. Não utiliza a API real.

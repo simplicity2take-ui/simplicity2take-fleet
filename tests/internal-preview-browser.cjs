@@ -11,12 +11,12 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
   const browser = await chromium.launch({executablePath:process.env.FLEET_CHROMIUM_PATH});
   try {
     execFileSync(process.execPath,[path.join(__dirname,'../tools/build-internal-preview.cjs'),folder]);
-    for (const scenario of ['conference','transactions','maintenance']) {
+    for (const scenario of ['conference','mileage','transactions','maintenance']) {
       const page = await browser.newPage();
       const outbound = [], errors = [];
       await page.route(/^https?:/i, route => {outbound.push(route.request().url()); return route.abort();});
       page.on('pageerror', error => errors.push(error.message));
-      if (scenario === 'conference') await page.clock.setFixedTime(new Date('2026-11-16T12:00:00Z'));
+      if (['conference','mileage'].includes(scenario)) await page.clock.setFixedTime(new Date('2026-11-16T12:00:00Z'));
       await page.goto(pathToFileURL(path.join(folder, scenario+'.html')).href);
       if (scenario === 'conference') {
         await page.locator('[data-view="activity"]').first().click();
@@ -46,6 +46,28 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
           assert.equal(services.length,uber+bolt);
           for (const service of services) assert.match(service,/Entrada declarada/);
         }
+      } else if (scenario === 'mileage') {
+        await page.locator('[data-view="activity"]').first().click();
+        await page.locator('#shiftRegisterDay').fill('2026-11-10');
+        const calculate = page.getByRole('button',{name:'Consultar quilómetros dos turnos'});
+        const panel = calculate.locator('xpath=ancestor::article');
+        await calculate.click();
+        const tracked = panel.locator('tbody tr').filter({hasText:'AA-00-AA'});
+        const manual = panel.locator('tbody tr').filter({hasText:'BB-11-BB'});
+        await tracked.getByText('120.00 km · CarTrack',{exact:true}).waitFor();
+        await manual.getByText('50.00 km · Ficha de turno',{exact:true}).waitFor();
+        assert.equal(await panel.locator('tbody tr').count(),2);
+        await page.locator('#cartrackIgnitionDay').fill('2026-11-10');
+        const ignition = page.getByRole('button',{name:'Consultar ignição'});
+        await ignition.click();
+        const ignitionPanel = ignition.locator('xpath=ancestor::article');
+        await ignitionPanel.getByText('02:00:00',{exact:true}).first().waitFor();
+        assert.match(await ignitionPanel.innerText(),/Baseado nos intervalos completos/);
+        await page.evaluate(()=>{window.fixture.roster=null;});
+        await calculate.click();
+        await manual.getByText('Falta leitura CarTrack próxima',{exact:true}).waitFor();
+        assert.doesNotMatch(await manual.innerText(),/km · Ficha de turno/);
+        await tracked.getByText('120.00 km · CarTrack',{exact:true}).waitFor();
       } else {
         await page.locator('[data-view="vehicles"]').first().click();
         await page.locator('[data-edit-vehicle="car-test"]').click();

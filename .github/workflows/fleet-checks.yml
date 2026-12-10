@@ -85,3 +85,4 @@ jobs:
           node tests/vehicle-acquisitions-browser.cjs
           node tests/maintenance-rules-browser.cjs
           FLEET_TEST_CARTRACK_MAINTENANCE=1 node tests/maintenance-rules-browser.cjs
+          node tests/internal-preview-browser.cjs

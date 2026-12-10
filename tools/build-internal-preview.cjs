@@ -5,6 +5,7 @@ const root = path.resolve(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const scenarios = {
   conference: ['Conferência de viagens', 'Em Atividade, abra Conferência e consulte 9 a 15/11/2026, um dia de cada vez. Procure AA-00-AA. Na terça-feira há apenas um serviço Bolt, no sábado apenas um Uber e no domingo só há ficha de turno.'],
+  mileage: ['Quilómetros e ignição', 'Em Atividade, nos registos de turno selecione 10/11/2026 e consulte os quilómetros dos turnos. AA-00-AA tem CarTrack (120 km, apesar de declarar 100 km); BB-11-BB não tem CarTrack (50 km declarados). Consulte também a ignição no mesmo dia.'],
   transactions: ['Aquisição e venda', 'Em Viaturas, edite AA-00-AA. Abra Dados de aquisição ou Dados de venda, guarde uma versão e consulte o histórico.'],
   maintenance: ['Manutenção preventiva', 'Em Viaturas, edite AA-00-AA e abra Manutenção preventiva. Crie uma regra para Filtro sintético, com intervalo de 2 000 km e aviso de 200 km.']
 };
@@ -15,14 +16,14 @@ const logo = 'data:image/jpeg;base64,' + fs.readFileSync(path.join(root,'simplic
 const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 const script = js => '<script>' + js.replace(/<\/script/gi, '<\\/script') + '</script>';
 for (const [id, [title, guide]] of Object.entries(scenarios)) {
-  const fixture = require('../tests/fixtures/' + id + '.cjs');
+  const fixture = require('../tests/fixtures/' + (id === 'mileage' ? 'conference' : id) + '.cjs');
   const html = read('index.html')
     .replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="' + policy + '">')
     .replace(/<link[^>]+rel="(?:manifest|apple-touch-icon)"[^>]*>/g, '')
     .replace(/<link[^>]+rel="stylesheet"[^>]*>/, () => '<style>' + read('styles.css') + '</style>')
     .replaceAll('./simplicity2take-logo.jpeg', logo)
     .replace(/<script src="([^"]+)"><\/script>/g, (_, src) => {
-      if (src.includes('@supabase/supabase-js')) return script('(' + fixture.toString() + ')(' + (id === 'maintenance' || id === 'conference') + ');');
+      if (src.includes('@supabase/supabase-js')) return script('(' + fixture.toString() + ')(' + (id === 'mileage' ? 'false,true' : String(id === 'maintenance' || id === 'conference')) + ');');
       if (src.startsWith('https://')) return '';
       const asset = /^\.\/([\w-]+\.js)(?:\?.*)?$/.exec(src);
       if (!asset) throw Error('Recurso desconhecido: ' + src);

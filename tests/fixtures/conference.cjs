@@ -1,4 +1,4 @@
-module.exports = function installFixture(fullWeek = false) {
+module.exports = function installFixture(fullWeek = false, cartrackDemo = false) {
   const profile = { id: 'admin', role: 'admin', status: 'Ativo', full_name: 'Administrador de teste' };
   const vehicle = { id: 'vehicle', plate: 'AA-00-AA' };
   const driver = { id: 'driver', full_name: 'Motorista de teste' };
@@ -31,20 +31,37 @@ module.exports = function installFixture(fullWeek = false) {
       }
     }
   }
+  if (cartrackDemo) {
+    tables.vehicles.push({id:'manual-vehicle',plate:'BB-11-BB'});
+    tables.drivers.push({id:'manual-driver',full_name:'Motorista manual de teste'});
+    for (const [index, original] of tables.vehicle_shift_events.slice(0,2).entries()) {
+      tables.vehicle_shift_events.push({...original,id:'manual-'+original.id,source_row:4+index,
+        driver_id:'manual-driver',driver_name:'Motorista manual de teste',vehicle_id:'manual-vehicle',
+        vehicle_plate:'BB-11-BB',declared_odometer_km:2000+index*50});
+    }
+  }
   window.fixture = { partial: false, reads: 0, events: tables.vehicle_shift_events };
+  if (cartrackDemo) {
+    window.fixture.roster = ['AA00AA'];
+    window.fixture.historyTrips = [{id:'synthetic-cartrack',registration:'AA00AA',
+      start:'2026-11-10T09:00:00Z',end:'2026-11-10T11:00:00Z',
+      startOdometerKm:1000,endOdometerKm:1120}];
+  }
   window.supabase = { createClient: () => ({
     auth: {
       onAuthStateChange() {},
       async getSession() { return { data: { session: { user: { id: profile.id } } } }; }
     },
     functions:{async invoke(name,{body}) {
-      if (name!=='cartrack-history' || body.includeVehicleRoster !== (body.page === 1)) throw Error('Unexpected request');
+      if (name!=='cartrack-history' || (body.includeVehicleRoster !== (body.page === 1) && !(cartrackDemo && body.includeVehicleRoster === undefined))) throw Error('Unexpected request');
       if (window.fixture.historyFailure === 'offline') throw Error('Network unavailable');
       if (window.fixture.historyFailure === 'second-page') {
         if (body.page === 2) return {error:{message:'Service unavailable'}};
         return {data:{success:true,meta:{last_page:2,total:2},registeredPlates:[],trips:[{id:'first',registration:'BB11BB'}]}};
       }
-      return {data:{success:true,meta:{last_page:1,total:0},trips:[],registeredPlates:window.fixture.roster}};
+      const trips = (window.fixture.historyTrips || []).filter(trip =>
+        Date.parse(trip.start) < Date.parse(body.end) && Date.parse(trip.end) > Date.parse(body.start));
+      return {data:{success:true,meta:{last_page:1,total:trips.length},trips,registeredPlates:body.includeVehicleRoster ? window.fixture.roster : undefined}};
     }},
     from(table) {
       let rows = tables[table] || [];

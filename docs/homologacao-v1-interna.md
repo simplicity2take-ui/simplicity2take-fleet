@@ -33,3 +33,7 @@ Guardar resultados por teste: commit, data, ambiente, papel, esperado, observado
 
 ## 4. Decisão
 Só considerar a V1 apta para piloto após todas as verificações e a revisão humana das lacunas. Não publicar, migrar produção, ativar integrações nem enviar pedidos externos sem autorização separada.
+
+### Regressão do login por telemóvel
+
+O handler candidato exige ficha e perfil de motorista explicitamente ativos, identidade Auth igual ao profile_id da ficha, e revalida o mesmo vínculo e unicidade do telemóvel depois da autenticação. Respostas sem cache e sem tokens quando negadas. Casos sintéticos: desativação, papel alterado, perfil ausente, identidade diferente, alteração da ficha e duplicação durante autenticação. Não cancela tokens já emitidos pelo fornecedor nem elimina a janela entre a última leitura e a resposta; as políticas e funções protegidas continuam indispensáveis. A homologação com Auth alojado e a revisão de fichas antigas sem profile_id continuam pendentes. Sem chamadas reais.

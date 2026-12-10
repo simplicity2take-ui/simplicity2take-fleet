@@ -56,7 +56,7 @@ test('loaded CarTrack readings distinguish a real zero, an import default and co
   const current = {registration:'AA00AA',vehicle_id:42,odometer_km:0,event_ts:observed,raw:{status:{odometer:' ',event_ts:observed}}};
   const snapshot = {registration:'aa-00-aa',vehicle_id:'42',odometer_km:110,observed_at:observed,raw:{event_ts:observed,odometer:110}};
   const tables = {cartrack_vehicles:[current],cartrack_vehicle_snapshots:[]};
-  const client = {from(table) {
+  const client = {async rpc(name){assert.equal(name,'s2t_list_internal_documents');return {data:[],error:null};},from(table) {
     const query = {select(){return this;},eq(){return this;},order(){return this;},limit(){return this;},
       then(resolve){return resolve({data:tables[table] || [],count:0});}};
     return query;

@@ -38,7 +38,14 @@ function portal(file) {
   const ctx = vm.createContext({
     Date: Clock, Intl, state, vehicleOdometer: () => "Sem leitura",
     loadPlatformTripRecords: async () => ({ data: [] }),
-    supabaseClient: { from(table) {
+    supabaseClient: {
+    async rpc(name) {
+      assert.equal(name,'s2t_list_internal_documents');
+      return {data: records.documents.map(doc=>({...doc,edit_revision:1,
+        viewer_driver_ids:records.document_viewers.filter(grant=>grant.document_id===doc.id&&grant.can_view===true).map(grant=>grant.driver_id)})),error:null};
+    },
+    from(table) {
+      assert.ok(!['documents','document_viewers'].includes(table),'split document read');
       const query = {
         select: () => query, eq: () => query, order: () => query, limit: () => query,
         then(resolve) { resolve({ data: records[table] || [], error: null }); },
@@ -70,6 +77,16 @@ for (const file of ['app.js', 'teste/app.js']) {
     state.documents = nextDocuments;
     await assert.rejects(refresh, /sessão/i);
     assert.strictEqual(state.documents, nextDocuments);
+  });
+  test(file + ' rejects incomplete document snapshots before replacing cached data', async () => {
+    const {ctx,state} = portal(file);
+    await ctx.loadBackendData();
+    const previous=state.documents;
+    for(const invalid of [{id:'unsafe',edit_revision:1},{id:'unsafe',viewer_driver_ids:[]}]){
+      ctx.supabaseClient.rpc=async()=>({data:[invalid],error:null});
+      await assert.rejects(ctx.loadBackendData(),/permissões na mesma versão/);
+      assert.strictEqual(state.documents,previous);
+    }
   });
   test(file + ' filters document ownership and rechecks cached assignments at Lisbon midnight', async () => {
     const { ctx, state, ids, advance } = portal(file);

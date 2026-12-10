@@ -30,27 +30,18 @@ function harness(portalPath) {
         fileName: file.name, mimeType: file.type, webViewLink: ''
       }, error: null };
     } },
-    from(table) {
-      if (table === 'documents') return {
-        insert(payload) {
-          saves.push(payload);
-          return { select: () => ({ single: async () => ({
-            data: { id: 'document-' + saves.length }, error: null
-          }) }) };
-        }
-      };
-      if (table === 'document_viewers') return {
-        select() {
-          return { eq: async () => ({ data: [], error: null }) };
-        }
-      };
-      throw new Error('Unexpected table: ' + table);
+    async rpc(name,args) {
+      assert.equal(name,'s2t_save_internal_document');
+      assert.equal(args.p_document_id,null);
+      assert.equal(args.p_viewer_ids.length,0);
+      saves.push(args.p_payload);
+      return {data:args.p_payload.id,error:null};
     }
   };
   const env = {
     state, supabaseClient, documentBlobCache: new Map(), showToast() {},
     // New uploads create a stable operation ID before contacting Drive.
-    TextEncoder, crypto: { subtle: require('node:crypto').webcrypto.subtle, randomUUID: () => '00000000-0000-4000-8000-000000000001' },
+    TextEncoder, crypto: { subtle: require('node:crypto').webcrypto.subtle, randomUUID: require('node:crypto').randomUUID },
     validateDocumentFile() {}, fileToBase64: async () => 'JVBERi0=',
     selectors: { modalFields: { querySelector: () => ({ files: [file] }) } }
   };

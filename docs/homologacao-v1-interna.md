@@ -1,0 +1,35 @@
+# Homologação V1 interna — ambiente isolado
+
+## Estado e âmbito
+Candidata PR #117. Uma empresa, sem onboarding multiempresa, sem EV Parts. O ensaio integrado existente usa PGlite e dados fictícios; não prova Auth/PostgREST ou recuperação de bytes alojados. Este roteiro complementa, e não usa, o roteiro anterior de migrações multiempresa.
+
+## 1. Gate antes de qualquer escrita
+- Confirmar projeto/ramo isolado, sem dados ou segredos reais; anotar identificador, região, commit e responsável. O projeto de produção e os projetos inativos existentes não são destinos de ensaio.
+- Confirmar custo zero ou autorização explícita de custo; não criar projeto/ramo com encargos sem aprovação.
+- Alternativa: stack Supabase local descartável, com CLI e runtime suportado, rede de fornecedores bloqueada e credenciais de teste. Não ligar o CLI à produção.
+- Manter agendamentos, envios e gates de escrita Bolt/recuperação desligados. Não copiar chaves Bolt, Cartrack ou Drive de produção.
+- A ausência de ambiente confirmado bloqueia a homologação alojada; não bloqueia testes sintéticos.
+
+## 2. Baseline e instalação controlada
+- Identificar esquema inicial compatível e dependências reais (tabelas, colunas, funções, grants). Criar dados fictícios exclusivamente. Confirmar quais objetos já existem antes de instalar; não reaplicar SQL não idempotente.
+- Rever a ordem de referência em `tools/internal-release-sql.cjs`; utilizar apenas as migrações base, SQL revistos e migrações internas identificadas. O manifesto é inerte, não é uma ordem de deployment universal.
+- Excluir migrações de ativação de cron, propostas multiempresa e qualquer integração real.
+- Executar o ensaio integrado `node --test tests/internal-release-db.test.cjs` após instalar a dependência lockada em tools/driver-lifecycle-tests.
+- No ambiente isolado, após instalação revista, executar `docs/internal-v1-postflight.sql` numa sessão de leitura. As 13 verificações têm de devolver true. Qualquer false bloqueia a passagem; investigar, não conceder privilégios indiscriminadamente.
+- Verificar também, na configuração da Data API, que s2t_bolt_internal e fleet_private não estão expostos. O catálogo não demonstra a configuração efetiva de PostgREST.
+
+## 3. Evidência de comportamento (ainda pendente em infraestrutura alojada)
+| Ensaio | Critério de aprovação |
+|---|---|
+| Auth | Admin ativo, admin inativo, motorista atribuído e motorista alheio; autenticação real com contas fictícias e tokens distintos. Inativo ou sessão inválida é recusado. |
+| Data API | Com cada JWT, listar fichas, documentos, viagens e turnos; perfil alheio não vê registos; anon não invoca RPC de serviço; confirmar também acesso direto por ID. |
+| Turnos | Iniciar e terminar um turno com QR fictício; impedir arquivo/desativação enquanto aberto; testar encerramento pelo administrador com motivo. |
+| Bolt/Uber | Testar RPC com snapshot/CSV fictícios, conflitos e rollback; não contactar fornecedores, não ativar gravações reais. |
+| Documentos | Usar conta/pasta Drive de teste explicitamente autorizada; PDF e imagem fictícios. Upload, hash SHA-256, leitura, expiração, revogação, recuperação da resposta perdida e ausência de acesso a outra viatura. Não confiar apenas em metadados. |
+| Recuperação | Restaurar cópia de base e ficheiros fictícios num segundo ambiente isolado; verificar registos, autorizações e SHA-256 dos bytes originais/restaurados. |
+| Navegador | Ensaiar portal administrativo e motorista em desktop e móvel; mudança de sessão e consulta por QR fictício. |
+
+Guardar resultados por teste: commit, data, ambiente, papel, esperado, observado e aprovação. Nunca guardar tokens, passwords, dados pessoais ou conteúdo de documentos reais nos artefactos.
+
+## 4. Decisão
+Só considerar a V1 apta para piloto após todas as verificações e a revisão humana das lacunas. Não publicar, migrar produção, ativar integrações nem enviar pedidos externos sem autorização separada.

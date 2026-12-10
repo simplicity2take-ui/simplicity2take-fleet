@@ -55,6 +55,17 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     await install('supabase/migrations/'+name);
   }
   assert.equal((await db.query("select to_regprocedure('public.s2t_apply_internal_bolt_snapshot(uuid,jsonb)') is null as removed")).rows[0].removed,true);
+  const postflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-postflight.sql'),'utf8');
+  const postflight=async()=> (await db.query(postflightSql)).rows;
+  const baselineChecks=await postflight();
+  assert.equal(baselineChecks.length,13);
+  assert.ok(baselineChecks.every(row=>row.ok===true),JSON.stringify(baselineChecks));
+  await db.exec('begin; grant execute on function public.s2t_import_uber_trips(jsonb) to authenticated; drop policy "s2t internal vehicle read boundary" on public.vehicles');
+  const failedChecks=(await postflight()).filter(row=>!row.ok).map(row=>row.check_name);
+  assert.deepEqual(failedChecks,['restrictive_read:vehicles','service_only:public.s2t_import_uber_trips(jsonb)']);
+  await db.exec('rollback');
+  assert.deepEqual(await postflight(),baselineChecks);
+
   // All candidate migrations coexist in the same fixture.
   await db.exec('set role service_role');
   const trip={source_trip_id:'synthetic-uber-trip',driver_id:driverId,vehicle_id:car,observed_at:'2026-12-01T10:00:00Z'};

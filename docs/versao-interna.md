@@ -6,7 +6,7 @@ Candidata de integração para a SIMPLICITY2TAKE, preparada em 4 de dezembro de 
 
 ## Ensaio do gestor
 
-O gerador produz cinco ficheiros HTML que abrem diretamente em Chrome ou Edge. Utiliza os ficheiros JavaScript do portal e os adaptadores em memória usados nos ensaios de navegador. As páginas bloqueiam ligações de rede. Cada cenário tem dados próprios. Os cenários administrativos recomeçam ao recarregar; o do motorista conserva a sessão e os turnos fictícios no armazenamento local do navegador.
+O gerador produz seis ficheiros HTML que abrem diretamente em Chrome ou Edge. Utiliza os ficheiros JavaScript do portal e os adaptadores em memória usados nos ensaios de navegador. As páginas bloqueiam ligações de rede. Cada cenário tem dados próprios. Os cenários administrativos recomeçam ao recarregar; o do motorista conserva a sessão e os turnos fictícios no armazenamento local do navegador.
 
 ```sh
 node tools/build-internal-preview.cjs /tmp/fleet-validacao
@@ -17,6 +17,7 @@ node tools/build-internal-preview.cjs /tmp/fleet-validacao
 | conference.html | Abrir Atividade → Conferência, selecionar 10/11/2026, procurar AA-00-AA e abrir o detalhe | No dia 10 há um serviço Bolt dentro do turno das 09h00 às 11h00. No conjunto dos dias 9 a 15 há cinco serviços Bolt e cinco Uber. Sábado tem apenas um Uber e domingo tem apenas uma ficha de turno. Uma matrícula diferente produz zero resultados. |
 | mileage.html | Abrir Atividade, escolher 10/11/2026 nos registos de turno e consultar quilómetros. Consultar a ignição no mesmo dia. | AA-00-AA: 120 km CarTrack apesar de a ficha declarar 100 km; BB-11-BB: 50 km da ficha, sem associação CarTrack. Ignição AA-00-AA: 02:00:00. Se o cadastro ficar desconhecido, não se presume ausência de CarTrack. |
 | transactions.html | Abrir Viaturas → editar AA-00-AA → Dados de aquisição. Guardar um preço fictício, corrigir e abrir o histórico. Abrir Dados de venda e guardar uma data passada. | A revisão aumenta e os valores anteriores continuam consultáveis. A aquisição e a venda têm históricos próprios. |
+| documents.html | Abrir Meus Documentos e visualizar Carta Verde fictícia. | Imagem sintética autorizada; documentos de outra viatura e expirados omitidos. Não há ações administrativas. |
 | driver.html | Abrir o portal do motorista; entrar com driver@example.test e synthetic-password; reconhecer o código de ensaio aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, iniciar o turno, recarregar e terminar. | AA-00-AA reconhecida; um único turno, recuperado após recarga; saída registada. Os quilómetros ficam por confirmar; QR desconhecido e credenciais inválidas são rejeitados pelo adaptador de ensaio. |
 | maintenance.html | Editar a mesma matrícula → Manutenção preventiva. Criar «Filtro sintético», intervalo de 2 000 km e antecedência de 200 km. | A regra aparece na ficha com a primeira versão. A avaliação pede uma intervenção de referência. Os intervalos são exemplos de teste. |
 
@@ -194,3 +195,7 @@ O quarto cenário combina duas viaturas fictícias, uma com CarTrack e outra sem
 ### Ensaio offline do portal do motorista (10 de dezembro)
 
 O quinto cenário utiliza o portal piloto real e o mesmo adaptador fictício do ensaio de turnos em navegador. Aceita apenas as credenciais de teste indicadas, os dois códigos sintéticos conhecidos e não consulta as APIs. A sessão e as fichas guardadas localmente permitem ensaiar a recuperação de um turno aberto após recarga; não constituem autenticação real nem uma base de dados de homologação. O cenário não ativa turnos reais, não reconhece os QR das viaturas da empresa e não simula a câmara. O CI verifica o circuito em formato móvel, com rede bloqueada.
+
+### Ensaio offline dos documentos da viatura (10 de dezembro)
+
+O sexto cenário utiliza um motorista fictício com uma viatura atribuída. A imagem é gerada localmente, identificada como documento sem validade legal. O adaptador devolve intencionalmente metadados desatualizados de documentos expirados e de outra viatura para verificar a proteção do portal; não representa uma política de base de dados. O CI confirma a visualização permitida, ausência de ações administrativas, rejeição de metadados desautorizados e nova consulta após revogação simulada, sem recuperar ficheiros de cache. O ensaio PDF real continua na bateria separada do navegador, não incluído no ficheiro portátil. Não substitui a homologação do armazenamento e das permissões no servidor.

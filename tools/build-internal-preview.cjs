@@ -7,6 +7,7 @@ const scenarios = {
   conference: ['Conferência de viagens', 'Em Atividade, abra Conferência e consulte 9 a 15/11/2026, um dia de cada vez. Procure AA-00-AA. Na terça-feira há apenas um serviço Bolt, no sábado apenas um Uber e no domingo só há ficha de turno.'],
   mileage: ['Quilómetros e ignição', 'Em Atividade, nos registos de turno selecione 10/11/2026 e consulte os quilómetros dos turnos. AA-00-AA tem CarTrack (120 km, apesar de declarar 100 km); BB-11-BB não tem CarTrack (50 km declarados). Consulte também a ignição no mesmo dia.'],
   transactions: ['Aquisição e venda', 'Em Viaturas, edite AA-00-AA. Abra Dados de aquisição ou Dados de venda, guarde uma versão e consulte o histórico.'],
+  documents: ['Documentos da viatura', 'Na área Meus Documentos, abra Carta Verde fictícia. O ficheiro é uma imagem de ensaio sem validade legal. A inspeção expirada e os documentos da outra viatura não estão disponíveis ao motorista.'],
   driver: ['Portal do motorista · QR', 'Utilize APENAS driver@example.test e synthetic-password. Em Turnos, cole o código fictício aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa e reconheça AA-00-AA. Inicie o turno, recarregue a página e termine o turno. A sessão e os turnos fictícios ficam neste navegador.'],
   maintenance: ['Manutenção preventiva', 'Em Viaturas, edite AA-00-AA e abra Manutenção preventiva. Crie uma regra para Filtro sintético, com intervalo de 2 000 km e aviso de 200 km.']
 };

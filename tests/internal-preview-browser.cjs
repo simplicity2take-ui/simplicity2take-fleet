@@ -11,7 +11,7 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
   const browser = await chromium.launch({executablePath:process.env.FLEET_CHROMIUM_PATH});
   try {
     execFileSync(process.execPath,[path.join(__dirname,'../tools/build-internal-preview.cjs'),folder]);
-    for (const scenario of ['conference','mileage','transactions','maintenance','driver']) {
+    for (const scenario of ['conference','mileage','transactions','maintenance','driver','documents']) {
       const page = await browser.newPage(scenario==='driver'?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}:{});
       const outbound = [], errors = [];
       await page.route(/^https?:/i, route => {outbound.push(route.request().url()); return route.abort();});
@@ -68,6 +68,29 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
         await manual.getByText('Falta leitura CarTrack próxima',{exact:true}).waitFor();
         assert.doesNotMatch(await manual.innerText(),/km · Ficha de turno/);
         await tracked.getByText('120.00 km · CarTrack',{exact:true}).waitFor();
+      } else if (scenario === 'documents') {
+        await page.locator('[data-view="documents"]').click();
+        const allowed = page.locator('[data-open-doc="current"]');
+        await allowed.waitFor();
+        assert.equal(await page.locator('[data-open-doc="expired"],[data-open-doc="other"]').count(),0);
+        assert.equal(await page.locator('[data-download-doc],[data-delete-document]').count(),0);
+        await allowed.click();
+        await page.waitForFunction(()=>document.querySelector('#documentViewerContent img')?.naturalWidth===700);
+        await page.getByRole('button',{name:'Fechar',exact:true}).click();
+        await page.waitForFunction(()=>!document.querySelector('#documentViewerContent').childElementCount);
+        assert.equal(await page.evaluate(()=>window.documentFixture.requests),1);
+        await page.evaluate(()=>{window.documentFixture.revoked=true;});
+        await allowed.click();
+        await page.getByText('Documento sem autorização (ensaio).',{exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>window.documentFixture.requests),2);
+        assert.equal(await page.locator('#documentViewerModal').evaluate(modal=>modal.open),false);
+        assert.equal(await page.locator('#documentViewerContent img').count(),0);
+        // Even direct calls cannot open expired or unrelated stale metadata.
+        for(const id of ['expired','other']) {
+          const denied=await page.evaluate(async id=>{try{await openDocument(id);return false;}catch{return true;}},id);
+          assert.equal(denied,true);
+        }
+        assert.equal(await page.evaluate(()=>window.documentFixture.requests),2);
       } else if (scenario === 'driver') {
         await page.locator('#loginIdentifier').fill('driver@example.test');
         await page.locator('#loginPassword').fill('incorrect-test-password');

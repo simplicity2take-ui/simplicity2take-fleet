@@ -181,6 +181,7 @@ async function main(){
   assert.deepEqual(rows[0].viewer_driver_ids,[o]);
   assert.ok((await rpc('s2t_save_internal_document',admin.token,change)).status>=400,'stale save was accepted');
   assert.deepEqual(ids(await list(other.token)),[companyId]);
+  await require('./internal-drive-roundtrip.cjs')({request,rpc,admin,inactive,driver,other,d,o,api,anonKey:config.ANON_KEY});
   // The actual Data API must enforce the same lifecycle and shift rules as SQL.
   function rejected(r,label,reason){
     assert.ok(r.status>=400&&r.status<500,label+' unexpected HTTP '+r.status);

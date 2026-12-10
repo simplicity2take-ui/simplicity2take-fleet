@@ -82,7 +82,7 @@ async function exerciseRecovery(actors,companyId,doc){
     assert.equal(sha256(fs.readFileSync(backup)),digest);
     sql('create database '+targetName+' template template0');created=true;
     // Only the synthetic IDs are recreated, not provider Auth internals or tokens.
-    targetSql("create schema auth; create table auth.users(id uuid primary key); grant usage on schema auth to authenticated; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;");
+    targetSql("drop schema public; create schema auth; create table auth.users(id uuid primary key); grant usage on schema auth to authenticated; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;");
     targetSql('insert into auth.users(id) values '+actors.map(a=>'('+uuid(a.id)+')').join(','));
     docker(['pg_restore','-h','127.0.0.1','-U','postgres','-d',targetName,'--exit-on-error','--no-owner'],fs.readFileSync(backup));
     for(const table of tables)assert.equal(snapshot(targetSql,table),original[table],'restore mismatch '+table);

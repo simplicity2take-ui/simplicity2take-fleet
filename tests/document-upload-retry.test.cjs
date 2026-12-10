@@ -33,7 +33,7 @@ function harness(portalPath, failurePoint) {
     },
     async rpc(name,{p_document_id,p_payload,p_viewer_ids}) {
       assert.equal(name,'s2t_save_internal_document');
-      if(p_document_id){events.updates++;events.updatedPayload=p_payload;}
+      if(p_document_id){assert.equal(p_payload.edit_revision,1);events.updates++;events.updatedPayload=p_payload;}
       else {events.inserts++;events.insertedPayload=p_payload;assert.match(p_payload.id,/^[0-9a-f-]{36}$/i);}
       if(p_viewer_ids.length)events.viewerInserts++;
       const seen=events.inserts+events.updates;
@@ -230,10 +230,11 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
   test(portalPath + ': replacing a document clears the legacy direct URL', async () => {
     const h = harness(portalPath);
     h.state.documents.push({
-      id: 'existing-document-1', name: 'Seguro', driveFileId: 'existingDriveFile12345',
+      id: 'existing-document-1', editRevision: 1, name: 'Seguro', driveFileId: 'existingDriveFile12345',
       driveUrl: 'https://drive.google.com/file/d/legacy/view',
       fileName: 'legacy.pdf', fileType: 'application/pdf'
     });
+    h.state.editing = {id:'existing-document-1',documentRevision:1};
     h.setFile({ name: 'replacement.pdf', type: 'application/pdf', size: 140 });
     // A replacement must never persist the previous external view link.
     await h.saveDocument(h.values, [], 'existing-document-1');
@@ -245,7 +246,8 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
     test(portalPath + ': clearing a pending replacement after ' + failure + ' cannot write the old Drive reference', async () => {
       const h = harness(portalPath, failure);
       const id = 'existing-document';
-      h.state.documents.push({ id, driveFileId: 'originalDriveFile' });
+      h.state.editing = {id,documentRevision:1};
+      h.state.documents.push({ id, editRevision:1, driveFileId: 'originalDriveFile' });
       await assert.rejects(h.saveDocument(h.values, ['driver-1'], id),
         failure === 'viewer' ? /viewer insert failed/ : /Prima Guardar novamente/);
       const updates = h.events.updates;
@@ -261,11 +263,12 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
   test(portalPath + ': metadata-only edit retains legacy URL without creating a new Drive file', async () => {
     const h = harness(portalPath);
     const existing = {
-      id: 'existing-document-1', name: 'Seguro', driveFileId: 'existingDriveFile12345',
+      id: 'existing-document-1', editRevision: 1, name: 'Seguro', driveFileId: 'existingDriveFile12345',
       driveUrl: 'https://drive.google.com/file/d/legacy/view',
       fileName: 'legacy.pdf', fileType: 'application/pdf'
     };
     h.state.documents.push(existing);
+    h.state.editing = {id:existing.id,documentRevision:1};
     h.setFile(null);
     await h.saveDocument(h.values, [], existing.id);
     assert.equal(h.events.uploads, 0);
@@ -369,5 +372,17 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
     assert.equal(h.matchesPendingDocumentUpload(pending, h.file, 'vehicle', null, null, '', ''), false);
     assert.equal(h.matchesPendingDocumentUpload(pending, h.file, 'company', null, null, 'other', ''), false);
     assert.equal(h.matchesPendingDocumentUpload(pending, h.file, 'company', null, null, '', 'renamed'), false);
+  });
+}
+
+for (const portalPath of ['app.js', 'teste/app.js']) {
+  test(portalPath + ': refreshed state cannot silently upgrade an open editing form', async () => {
+    const h = harness(portalPath);
+    const id = 'existing-document';
+    h.state.editing = {id,documentRevision:1};
+    h.state.documents.push({id,editRevision:2,driveFileId:'originalDriveFile'});
+    await assert.rejects(h.saveDocument(h.values, [], id), /alterado entretanto/);
+    assert.equal(h.events.uploads,0);
+    assert.equal(h.events.updates,0);
   });
 }

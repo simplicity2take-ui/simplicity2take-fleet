@@ -1,5 +1,18 @@
 -- V1 candidate: atomic metadata and permission write. No Drive calls.
 -- SECURITY INVOKER preserves the caller's table grants and RLS.
+alter table public.documents add column if not exists edit_revision bigint not null default 1;
+create or replace function public.s2t_bump_document_edit_revision()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  new.edit_revision := old.edit_revision + 1;
+  return new;
+end;
+$$;
+drop trigger if exists s2t_document_edit_revision on public.documents;
+create trigger s2t_document_edit_revision before update on public.documents
+for each row execute function public.s2t_bump_document_edit_revision();
+revoke all on function public.s2t_bump_document_edit_revision() from public,anon,authenticated,service_role;
+
 create or replace function public.s2t_save_internal_document(
   p_document_id uuid, p_payload jsonb, p_viewer_ids uuid[]
 ) returns uuid
@@ -8,6 +21,7 @@ as $$
 declare
   incoming public.documents%rowtype;
   saved_id uuid;
+  locked_revision bigint;
 begin
   if not exists (
     select 1 from public.profiles p
@@ -49,8 +63,11 @@ begin
   else
     -- Lock before changing the document or any grants. No other caller of
     -- this RPC can interleave permission reconciliation for the same row.
-    perform 1 from public.documents d where d.id=p_document_id for update;
+    select d.edit_revision into locked_revision from public.documents d where d.id=p_document_id for update;
     if not found then raise exception 'Documento inexistente ou sem acesso.' using errcode='22023'; end if;
+    if incoming.edit_revision is distinct from locked_revision then
+      raise exception 'O documento foi alterado entretanto. Reabra o formulário e reveja as alterações.' using errcode='40001';
+    end if;
     update public.documents d set
       name=incoming.name,document_type=incoming.document_type,document_number=incoming.document_number,
       policy_number=incoming.policy_number,issue_date=incoming.issue_date,expiry_date=incoming.expiry_date,

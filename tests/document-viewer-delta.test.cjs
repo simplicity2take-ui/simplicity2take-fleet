@@ -12,11 +12,11 @@ function makeHarness(portal, initialViewers, options = {}) {
   const saved = new Map(initialViewers.map(item => [item.driver_id, item.can_view]));
   const events = { reads: 0, revoked: [], granted: [], documentUpdates: 0 };
   const doc = {
-    id: 'document-1', name: 'Seguro', type: 'Carta Verde',
+    id: 'document-1', editRevision: 1, name: 'Seguro', type: 'Carta Verde',
     driveFileId: 'drivefile12345', fileName: 'seguro.pdf', fileType: 'application/pdf'
   };
   const state = {
-    documents: [doc], documentContext: options.context || 'company',
+    editing: {id:doc.id,documentRevision:1}, documents: [doc], documentContext: options.context || 'company',
     vehicles: [], drivers: options.context === 'driver' ? [{ id: 'driver-owner' }] : [], sessionUserId: 'administrator', activeView: 'documents'
   };
   const db = {

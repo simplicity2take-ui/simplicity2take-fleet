@@ -225,6 +225,7 @@ async function loadBackendData() {
     observations: valueOf(row, "observations", "notes"),
     fileName: valueOf(row, "original_file_name", "file_name", "name"),
     fileType: valueOf(row, "mime_type", "file_type"),
+    editRevision: row.edit_revision,
     driveFileId: valueOf(row, "drive_file_id", "google_drive_file_id"),
     driveUrl: valueOf(row, "drive_web_view_link", "drive_url", "web_view_link", "file_url"),
     vehicleId: valueOf(row, "vehicle_id"),
@@ -2611,6 +2612,7 @@ function openModal(type, id = "", options = {}) {
   state.pendingDriveUploadRequest = null; // An ambiguous upload is confined to its original form.
   if (type === "document") {
     const existing = state.documents.find(item => item.id === id);
+    state.editing.documentRevision = existing?.editRevision;
     state.documentContext = options.scope || (existing?.vehicleId ? "vehicle" : existing?.driverId ? "driver" : "company");
   }
   const title = { driver: "motorista", vehicle: "veículo", document: "documento", "admin-password": "palavra-passe do motorista" }[type];
@@ -3082,6 +3084,11 @@ async function saveDocument(values, viewerDriverIds, id) {
   };
   const existing = state.documents.find(item => item.id === id);
   const context = state.documentContext || "company";
+  const expectedRevision = state.editing?.id === id ? state.editing.documentRevision : null;
+  if (id && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 ||
+      !existing || existing.editRevision !== expectedRevision)) {
+    throw new Error("O documento foi alterado entretanto ou não tem uma versão confirmada. Reabra o formulário.");
+  }
 
   if (!file && (state.pendingDriveUploadRequest || state.pendingDocumentUpload)) {
     throw new Error("Existe um carregamento anterior por confirmar. A edição sem ficheiro está bloqueada enquanto essa tentativa estiver pendente.");
@@ -3241,6 +3248,7 @@ async function saveDocument(values, viewerDriverIds, id) {
     pendingSave.insertAttempted = true;
     payload.id = pendingSave.creationId;
   }
+  if (targetDocumentId) payload.edit_revision = id ? expectedRevision : 1;
   checkSession();
   const { data: savedId, error } = await supabaseClient.rpc("s2t_save_internal_document", {
     p_document_id: targetDocumentId || null,

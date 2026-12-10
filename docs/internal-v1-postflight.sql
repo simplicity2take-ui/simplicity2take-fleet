@@ -62,4 +62,14 @@ select 'document_atomic_save_invoker', exists (
     and not has_function_privilege('anon',p.oid,'EXECUTE')
     and not has_function_privilege('service_role',p.oid,'EXECUTE')
 )
+union all
+select 'document_edit_revision_trigger', exists (
+  select 1 from pg_catalog.pg_trigger t
+  join pg_catalog.pg_attribute a on a.attrelid=t.tgrelid
+  where t.tgrelid=to_regclass('public.documents')
+    and t.tgname='s2t_document_edit_revision' and t.tgenabled in ('O','A')
+    and t.tgfoid=to_regprocedure('public.s2t_bump_document_edit_revision()')
+    and not t.tgisinternal and t.tgtype=19
+    and a.attname='edit_revision' and a.attnotnull and a.atttypid='bigint'::regtype
+)
 order by 1;

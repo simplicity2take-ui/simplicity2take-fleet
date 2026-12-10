@@ -72,4 +72,13 @@ select 'document_edit_revision_trigger', exists (
     and not t.tgisinternal and t.tgtype=19
     and a.attname='edit_revision' and a.attnotnull and a.atttypid='bigint'::regtype
 )
+union all
+select 'document_snapshot_invoker', exists (
+  select 1 from pg_catalog.pg_proc p
+  where p.oid=to_regprocedure('public.s2t_list_internal_documents()')
+    and not p.prosecdef and p.provolatile='s'
+    and has_function_privilege('authenticated',p.oid,'EXECUTE')
+    and not has_function_privilege('anon',p.oid,'EXECUTE')
+    and not has_function_privilege('service_role',p.oid,'EXECUTE')
+)
 order by 1;

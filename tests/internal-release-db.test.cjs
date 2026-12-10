@@ -60,7 +60,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const postflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-postflight.sql'),'utf8');
   const postflight=async()=> (await db.query(postflightSql)).rows;
   const baselineChecks=await postflight();
-  assert.equal(baselineChecks.length,16);
+  assert.equal(baselineChecks.length,17);
   assert.ok(baselineChecks.every(row=>row.ok===true),JSON.stringify(baselineChecks));
   await db.exec('begin; grant execute on function public.s2t_import_uber_trips(jsonb) to authenticated; drop policy "s2t internal vehicle read boundary" on public.vehicles');
   const failedChecks=(await postflight()).filter(row=>!row.ok).map(row=>row.check_name);
@@ -78,7 +78,31 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const created=(await db.query('select public.s2t_save_internal_document(null,$1::jsonb,$2::uuid[]) as id',[JSON.stringify(createdPayload),[driverId]])).rows[0].id;
   assert.equal(created,createdId);
   assert.equal((await db.query('select count(*)::int n from document_viewers where document_id=$1',[createdId])).rows[0].n,1);
+  const listDocuments=async()=> (await db.query('select public.s2t_list_internal_documents() as doc')).rows.map(row=>row.doc);
+  const adminDocs=await listDocuments();
+  assert.equal(adminDocs.length,2);
+  assert.deepEqual(adminDocs.find(doc=>doc.id===createdId).viewer_driver_ids,[driverId]);
+  assert.equal(adminDocs.find(doc=>doc.id===createdId).edit_revision,1);
+  await identity(db,driver);
+  assert.equal((await listDocuments()).length,2);
+  assert.deepEqual((await listDocuments()).find(doc=>doc.id===createdId).viewer_driver_ids,[driverId]);
+  await identity(db,outsider);
+  assert.deepEqual(await listDocuments(),[]);
+  await identity(db,admin);
+  await db.query('select public.s2t_save_internal_document($1,$2::jsonb,$3::uuid[])',[createdId,JSON.stringify({...createdPayload,edit_revision:1}),[otherDriverId]]);
+  const updated=(await listDocuments()).find(doc=>doc.id===createdId);
+  assert.equal(updated.edit_revision,2);
+  assert.deepEqual(updated.viewer_driver_ids,[otherDriverId]);
+  await identity(db,driver);
+  assert.ok(!(await listDocuments()).some(doc=>doc.id===createdId));
+  await identity(db,outsider);
+  assert.deepEqual((await listDocuments()).map(doc=>doc.id),[createdId]);
   await db.exec('rollback');
+  for(const role of ['anon','service_role']){
+    await db.exec('set role '+role);
+    await assert.rejects(listDocuments(),/permission denied/);
+    await db.exec('reset role');
+  }
 
   // All candidate migrations coexist in the same fixture.
   await db.exec('set role service_role');

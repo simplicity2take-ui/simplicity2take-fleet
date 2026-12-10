@@ -152,12 +152,11 @@ async function loadPlatformTripRecords(maxRows = 5000) {
 
 async function loadBackendData() {
   const generation = state.sessionGeneration;
-  const [driversResult, vehiclesResult, assignmentsResult, documentsResult, viewersResult, applicationsResult, applicationDocumentsResult, applicationMessagesResult, activityResult, tripsResult, cartrackVehiclesResult, cartrackSnapshotsResult, uberTripCountResult] = await Promise.all([
+  const [driversResult, vehiclesResult, assignmentsResult, documentsResult, applicationsResult, applicationDocumentsResult, applicationMessagesResult, activityResult, tripsResult, cartrackVehiclesResult, cartrackSnapshotsResult, uberTripCountResult] = await Promise.all([
     supabaseClient.from("drivers").select("*"),
     supabaseClient.from("vehicles").select("*"),
     supabaseClient.from("vehicle_assignments").select("*"),
-    supabaseClient.from("documents").select("*"),
-    supabaseClient.from("document_viewers").select("*"),
+    supabaseClient.rpc("s2t_list_internal_documents"),
     supabaseClient.from("applications").select("*").order("created_at", { ascending: false }),
     supabaseClient.from("application_documents").select("*"),
     supabaseClient.from("application_messages").select("*").order("created_at", { ascending: true }),
@@ -169,12 +168,15 @@ async function loadBackendData() {
   ]);
 
   if (generation !== state.sessionGeneration) throw new Error("A sessão mudou durante a atualização dos dados.");
-  const firstError = [driversResult, vehiclesResult, assignmentsResult, documentsResult, viewersResult, applicationsResult, applicationDocumentsResult, applicationMessagesResult, activityResult, tripsResult, cartrackVehiclesResult, cartrackSnapshotsResult, uberTripCountResult].find(result => result.error)?.error;
+  const firstError = [driversResult, vehiclesResult, assignmentsResult, documentsResult, applicationsResult, applicationDocumentsResult, applicationMessagesResult, activityResult, tripsResult, cartrackVehiclesResult, cartrackSnapshotsResult, uberTripCountResult].find(result => result.error)?.error;
   if (firstError) throw firstError;
+  if (!Array.isArray(documentsResult.data) || documentsResult.data.some(row =>
+      !row || !Array.isArray(row.viewer_driver_ids) || !Number.isSafeInteger(row.edit_revision) || row.edit_revision < 1)) {
+    throw new Error("Não foi possível confirmar os documentos e as permissões na mesma versão.");
+  }
 
   state.uberTripCount = uberTripCountResult.count ?? 0;
   const assignments = assignmentsResult.data || [];
-  const viewers = viewersResult.data || [];
   state.drivers = (driversResult.data || []).map(row => ({
     id: row.id,
     profileId: valueOf(row, "profile_id", "user_id"),
@@ -230,7 +232,7 @@ async function loadBackendData() {
     driveUrl: valueOf(row, "drive_web_view_link", "drive_url", "web_view_link", "file_url"),
     vehicleId: valueOf(row, "vehicle_id"),
     driverId: valueOf(row, "driver_id"),
-    viewerDriverIds: viewers.filter(item => item.document_id === row.id && item.can_view === true).map(item => item.driver_id),
+    viewerDriverIds: row.viewer_driver_ids,
     raw: row
   }));
   state.activityEvents = (activityResult.data || []).map(row => ({

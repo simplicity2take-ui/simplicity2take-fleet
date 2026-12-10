@@ -93,3 +93,19 @@ end;
 $$;
 revoke all on function public.s2t_save_internal_document(uuid,jsonb,uuid[]) from public,anon,authenticated,service_role;
 grant execute on function public.s2t_save_internal_document(uuid,jsonb,uuid[]) to authenticated;
+
+-- Read metadata and the visible explicit grants from the same statement snapshot.
+-- INVOKER deliberately retains both tables' existing RLS boundaries.
+create or replace function public.s2t_list_internal_documents()
+returns setof jsonb
+language sql stable security invoker set search_path = ''
+as $$
+  select to_jsonb(d) || jsonb_build_object('viewer_driver_ids', coalesce(
+    (select jsonb_agg(dv.driver_id order by dv.driver_id)
+     from public.document_viewers dv
+     where dv.document_id=d.id and dv.can_view is true), '[]'::jsonb))
+  from public.documents d
+  order by d.id
+$$;
+revoke all on function public.s2t_list_internal_documents() from public,anon,authenticated,service_role;
+grant execute on function public.s2t_list_internal_documents() to authenticated;

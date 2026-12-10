@@ -1,8 +1,9 @@
 // Real Auth and PostgREST on a disposable Supabase CLI stack, never a remote URL.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {execFileSync}=require('node:child_process');
-const {randomUUID}=require('node:crypto');
+const {execFileSync,spawnSync}=require('node:child_process');
+const {randomUUID,createHash}=require('node:crypto');
+const os=require('node:os');
 const path=require('node:path');
 const manifest=require('../tools/internal-release-sql.cjs');
 const root=path.resolve(__dirname,'..');
@@ -14,8 +15,8 @@ assert.ok(['127.0.0.1','localhost'].includes(api.hostname)&&api.protocol==='http
 assert.ok(['127.0.0.1','localhost'].includes(db.hostname)&&db.protocol==='postgresql:'&&db.port==='54322'&&db.pathname==='/postgres','Not a local database');
 assert.ok(config.ANON_KEY&&config.SERVICE_ROLE_KEY,'Missing synthetic stack keys');
 const safeEnv=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('PG')));
-function psql(args){
-  const result=execFileSync('psql',['-X','-q','-A','-t','-F','\t','-v','ON_ERROR_STOP=1',db.href,...args],{env:safeEnv,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']});
+function psql(args,connection=db.href){
+  const result=execFileSync('psql',['-X','-q','-A','-t','-F','\t','-v','ON_ERROR_STOP=1',connection,...args],{env:safeEnv,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']});
   return result.trim();
 }
 const file=p=>psql(['-f',path.join(root,p)]);
@@ -42,6 +43,87 @@ async function newUser(role,status){
   return {id,token:auth.access_token};
 }
 function checks(p,n){const rows=file(p).split('\n').map(line=>line.split('\t'));assert.equal(rows.length,n,p);assert.ok(rows.every(row=>row[1]==='t'),'Catalogue check failed: '+rows.filter(row=>row[1]!=='t').map(row=>row[0]).join(','));}
+const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+async function exerciseRecovery(actors,companyId,doc){
+  // The target is a separate, empty database in the already-disposable local
+  // cluster. No hosted database, Auth password or provider credentials are copied.
+  const targetName='fleet_restore_'+randomUUID().replaceAll('-','');
+  const target=new URL(db);target.pathname='/'+targetName;
+  const targetSql=q=>psql(['-c',q],target.href);
+  const targetFile=p=>psql(['-f',path.join(root,p)],target.href);
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-recovery-'));
+  const container='supabase_db_s2t-local-stack';
+  const docker=(args,input)=>{
+    const password=decodeURIComponent(db.password);
+    const r=spawnSync('docker',['exec','-i','-e','PGPASSWORD',container,...args],{
+      env:{...safeEnv,PGPASSWORD:password},input,timeout:120000,maxBuffer:16*1024*1024,stdio:['pipe','pipe','pipe']
+    });
+    if(r.error||r.status!==0)throw new Error(args[0]+' failed: '+String(r.stderr||r.error).replaceAll(password,'[redacted]'));
+    return r.stdout;
+  };
+  const tables=['public.profiles','public.drivers','public.vehicles','public.vehicle_assignments',
+    'public.documents','public.document_viewers','public.driver_shift_sessions','public.platform_trip_records',
+    'public.platform_activity_events','public.vehicle_shift_events','public.fleet_vehicle_acquisitions',
+    'public.fleet_vehicle_sales','public.fleet_vehicle_maintenance_rules','public.fleet_maintenance_services',
+    'public.fleet_manual_odometer','public.s2t_internal_bolt_operations','public.s2t_internal_bolt_apply_receipts',
+    'public.s2t_internal_bolt_operation_recovery_audit','fleet_private.shift_access'];
+  const snapshot=(q,table)=>q(`select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb)::text from ${table} t`);
+  let created=false;
+  try{
+    // Use the PostgreSQL tools inside the exact local DB container, matching
+    // the source server version and avoiding an external database connection.
+    const names=execFileSync('docker',['ps','--format','{{.Names}}'],{encoding:'utf8'}).trim().split('\n');
+    assert.ok(names.includes(container),'expected disposable database container missing');
+    const original=Object.fromEntries(tables.map(t=>[t,snapshot(sql,t)]));
+    const dump=docker(['pg_dump','-h','127.0.0.1','-U','postgres','-d','postgres','-Fc','--schema=public','--schema=fleet_private','--schema=s2t_bolt_internal']);
+    assert.ok(dump.length>0,'empty logical backup');
+    const backup=path.join(tmp,'fleet.dump');fs.writeFileSync(backup,dump,{mode:0o600});
+    const digest=sha256(dump);
+    assert.equal(sha256(fs.readFileSync(backup)),digest);
+    sql('create database '+targetName+' template template0');created=true;
+    // Only the synthetic IDs are recreated, not provider Auth internals or tokens.
+    targetSql("create schema auth; create table auth.users(id uuid primary key); grant usage on schema auth to authenticated; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;");
+    targetSql('insert into auth.users(id) values '+actors.map(a=>'('+uuid(a.id)+')').join(','));
+    docker(['pg_restore','-h','127.0.0.1','-U','postgres','-d',targetName,'--exit-on-error','--no-owner'],fs.readFileSync(backup));
+    for(const table of tables)assert.equal(snapshot(targetSql,table),original[table],'restore mismatch '+table);
+    const post=targetFile('docs/internal-v1-postflight.sql').split('\n').map(line=>line.split('\t'));
+    assert.equal(post.length,18);assert.ok(post.every(r=>r[1]==='t'),'restored catalogue check failed');
+    const visible=(actor)=>JSON.parse(targetSql("set role authenticated; select set_config('request.jwt.claim.sub',"+uuid(actor.id)+"::text,false); select coalesce(jsonb_agg(doc order by doc->>'id'),'[]'::jsonb) from public.s2t_list_internal_documents() as d(doc)").split('\n').at(-1));
+    assert.deepEqual(visible(actors[0]).map(r=>r.id).sort(),[companyId,doc].sort());
+    assert.deepEqual(visible(actors[1]),[]);
+    assert.deepEqual(visible(actors[2]),[]);
+    assert.deepEqual(visible(actors[3]).map(r=>r.id),[companyId]);
+    assert.equal(visible(actors[3])[0].edit_revision,5);
+
+    // Independent file-byte recovery from local synthetic files. This is not
+    // a Google Drive backup; it validates the checksum/reconciliation contract.
+    const source=path.join(tmp,'source'),archive=path.join(tmp,'archive'),restored=path.join(tmp,'restored');
+    for(const dir of [source,archive,restored])fs.mkdirSync(dir,{mode:0o700});
+    const files=[{id:doc,name:'fixture-car-file',bytes:Buffer.from('%PDF-1.4\n% synthetic vehicle document\n%%EOF\n')},
+      {id:companyId,name:'fixture-company-file',bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64')}];
+    const index=files.map(f=>{
+      fs.writeFileSync(path.join(source,f.name),f.bytes,{mode:0o600});
+      fs.copyFileSync(path.join(source,f.name),path.join(archive,f.name));
+      return {id:f.id,name:f.name,sha256:sha256(f.bytes)};
+    });
+    fs.writeFileSync(path.join(archive,'manifest.json'),JSON.stringify(index),{mode:0o600});
+    fs.rmSync(source,{recursive:true});
+    const restoreOne=entry=>{
+      const bytes=fs.readFileSync(path.join(archive,entry.name));
+      assert.equal(sha256(bytes),entry.sha256,'file checksum mismatch');
+      assert.equal(targetSql(`select count(*) from public.documents where id=${uuid(entry.id)} and drive_file_id='${entry.name}'`),'1','document metadata mismatch');
+      fs.writeFileSync(path.join(restored,entry.name),bytes,{mode:0o600});
+    };
+    for(const entry of JSON.parse(fs.readFileSync(path.join(archive,'manifest.json'),'utf8')))restoreOne(entry);
+    for(const entry of index)assert.equal(sha256(fs.readFileSync(path.join(restored,entry.name))),entry.sha256);
+    fs.appendFileSync(path.join(archive,index[0].name),'corrupted');
+    assert.throws(()=>restoreOne(index[0]),/file checksum mismatch/);
+    console.log('PASS disposable PostgreSQL logical backup: 19 application tables, 18 catalogue checks, restored permissions/revisions, synthetic file SHA-256 integrity and corruption rejection.');
+  }finally{
+    try{if(created)sql('drop database '+targetName);}
+    finally{fs.rmSync(tmp,{recursive:true,force:true});}
+  }
+}
 async function main(){
   // Fresh, empty local stack only. Never run against a persisted project.
   assert.equal(sql("select to_regclass('public.profiles') is null"),'t','not an empty synthetic baseline');
@@ -204,6 +286,7 @@ async function main(){
   ok(await apply(inactiveSync,{version:1,vehicles:[],drivers:[{bolt_driver_uuid:'fixture-inactive-driver',status:'Ativo'}]}),'Bolt inactive sync');
   assert.equal(sql(`select status from public.drivers where id=${uuid(d)}`),'Inativo');
   assert.equal(sql("select count(*) from public.vehicles where bolt_vehicle_uuid='fixture-bolt-car'"),'1');
+  await exerciseRecovery([admin,inactive,driver,other],companyId,doc);
   console.log('PASS real Data API: Bolt service-only reservation/apply, busy state, receipt recovery, rollback, cancellation and inactive driver preservation.');
   console.log('PASS real Data API: shift allowlist, QR recognition, idempotent start/end, exclusivity, isolation, administrative closure, lifecycle restrictions, archive/history and new vehicle.');
   console.log('PASS disposable local Supabase: 55 catalogue, 19 data and 18 postflight checks; real Auth tokens, RLS, direct ID isolation, grant reassignment and stale-save rejection.');

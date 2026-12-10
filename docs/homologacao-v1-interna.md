@@ -88,3 +88,7 @@ A revisão inclui `.github/workflows/internal-local-supabase.yml`: runner Ubuntu
 ### Expansão da homologação Auth/Data API: turnos e ciclo de vida
 
 O ensaio local gratuito passa a abranger, com JWT reais e dados fictícios, autorização explícita de turnos, QR, exclusividade da viatura, acesso direto a turnos, repetição idempotente, encerramento administrativo auditado, fim pelo motorista, edição de fichas, bloqueio de manutenção/arquivo/desativação enquanto existe turno aberto e preservação do histórico após o encerramento. Verifica também a criação de uma viatura. Não ativa turnos nem altera registos da empresa. A aprovação depende da execução do novo commit no runner descartável.
+
+### Expansão da homologação: Bolt e Uber sem chamadas aos fornecedores
+
+O ensaio local verifica através da Data API real a execução exclusiva pelas credenciais de serviço de teste, preflight Uber, importação repetida, colisões de identidade, rollback integral e isolamento do histórico. Para Bolt verifica reserva obrigatória, rejeição de operação concorrente, aplicação transacional, recuperação de comprovativo, cancelamento e preservação do estado inativo. Os snapshots e referências são fictícios. Não usa tokens ou endpoints dos fornecedores e não prova a compatibilidade das APIs externas.

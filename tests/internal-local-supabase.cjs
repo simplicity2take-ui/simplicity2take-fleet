@@ -98,6 +98,29 @@ async function main(){
     assert.ok(r.status>=400&&r.status<500,label+' unexpected HTTP '+r.status);
     if(reason)assert.match(r.data?.message||'',reason,label);
   }
+  const serviceRpc=(name,body)=>request('/rest/v1/rpc/'+name,{key:config.SERVICE_ROLE_KEY,body});
+  // Uber: exact identities, repeated import, conflict preflight and full rollback.
+  const trip={source_trip_id:'fixture-uber-1',driver_id:d,vehicle_id:car,vehicle_plate:'AA-00-AA',observed_at:new Date().toISOString()};
+  const importBody={p_trips:[trip]};
+  for(const token of [undefined,admin.token,driver.token,inactive.token]){
+    denied(await rpc('s2t_import_uber_trips',token,importBody),'Uber write not server role');
+    denied(await rpc('s2t_preflight_uber_trips',token,importBody),'Uber preflight not server role');
+  }
+  assert.deepEqual(ok(await serviceRpc('s2t_preflight_uber_trips',importBody),'Uber first preflight'),{alreadyImported:0,historicalConflicts:0});
+  assert.equal(ok(await serviceRpc('s2t_import_uber_trips',importBody),'Uber import'),1);
+  assert.equal(ok(await serviceRpc('s2t_import_uber_trips',importBody),'Uber retry'),1);
+  const conflict={...trip,driver_id:o};
+  assert.deepEqual(ok(await serviceRpc('s2t_preflight_uber_trips',{p_trips:[conflict]}),'Uber conflict preflight'),{alreadyImported:1,historicalConflicts:1});
+  rejected(await serviceRpc('s2t_import_uber_trips',{p_trips:[{...trip,source_trip_id:'fixture-uber-rollback'},conflict]}),'Uber atomic conflict',/UBER_TRIP_IDENTITY_CONFLICT/);
+  const incomplete={...trip,driver_id:null,vehicle_id:null,vehicle_plate:null};
+  assert.equal(ok(await serviceRpc('s2t_import_uber_trips',{p_trips:[incomplete]}),'Uber incomplete retry'),1);
+  const readTrips=token=>request('/rest/v1/platform_trip_records?platform=eq.uber&select=source_trip_id,driver_id,vehicle_id',{token});
+  const expectedTrip=[{source_trip_id:trip.source_trip_id,driver_id:d,vehicle_id:car}];
+  assert.deepEqual(ok(await readTrips(admin.token),'admin Uber history'),expectedTrip);
+  assert.deepEqual(ok(await readTrips(driver.token),'driver Uber history'),expectedTrip);
+  assert.deepEqual(ok(await readTrips(other.token),'other Uber history'),[]);
+  assert.deepEqual(ok(await readTrips(inactive.token),'inactive admin Uber history'),[]);
+  console.log('PASS real Data API: Uber service-only import/preflight, repeated identity, atomic conflict rollback and history isolation.');
   const access=token=>rpc('fleet_shift_access',token);
   assert.equal(ok(await access(driver.token),'driver shift access before enable').can_start,false);
   rejected(await rpc('fleet_shift_start',driver.token,{p_token:qr,p_request_id:randomUUID()}),'allowlist gate',/SHIFT_ACCESS_REQUIRED/);
@@ -145,6 +168,43 @@ async function main(){
   assert.equal(sql(`select count(*) from public.driver_shift_sessions where vehicle_id=${uuid(car)} and ended_at is not null`),'2');
   const newVehicle=ok(await rpc('s2t_save_internal_vehicle',admin.token,{...edit,p_vehicle_id:null,p_plate:'BB-11-BB',p_driver_ids:[]}), 'create vehicle');
   assert.equal(newVehicle.created,true);uuid(newVehicle.vehicle_id);
+  // Bolt: reserve before apply, busy rejection, recover committed receipt,
+  // cancel a failed import without partial rows, and never reactivate a driver.
+  const syncId=randomUUID(),busyId=randomUUID(),failedId=randomUUID(),beforeId=randomUUID();
+  const reserve=id=>serviceRpc('s2t_begin_internal_bolt_operation',{p_sync_id:id});
+  const apply=(id,snapshot)=>serviceRpc('s2t_apply_reserved_internal_bolt_snapshot',{p_sync_id:id,p_snapshot:snapshot});
+  const cancel=id=>serviceRpc('s2t_cancel_pending_internal_bolt_operation',{p_sync_id:id,p_actor_id:admin.id,p_reason:'confirmed_rollback'});
+  const snapshot={version:1,vehicles:[{bolt_vehicle_uuid:'fixture-bolt-car',plate:'CC-22-CC',status:'Ativo'}],
+    drivers:[{bolt_driver_uuid:'fixture-bolt-driver',full_name:'Bolt fixture',status:'Ativo',vehicle_bolt_id:'fixture-bolt-car'}]};
+  for(const token of [undefined,admin.token,driver.token,inactive.token]){
+    denied(await rpc('s2t_begin_internal_bolt_operation',token,{p_sync_id:syncId}),'Bolt reserve not server role');
+    denied(await rpc('s2t_apply_reserved_internal_bolt_snapshot',token,{p_sync_id:syncId,p_snapshot:snapshot}),'Bolt apply not server role');
+    denied(await rpc('s2t_cancel_pending_internal_bolt_operation',token,{p_sync_id:syncId,p_actor_id:admin.id,p_reason:'confirmed_rollback'}),'Bolt cancel not server role');
+  }
+  denied(await serviceRpc('s2t_apply_internal_bolt_snapshot',{p_sync_id:syncId,p_snapshot:snapshot}),'legacy public Bolt apply removed');
+  rejected(await apply(syncId,snapshot),'Bolt unreserved write',/No pending Bolt operation/);
+  assert.equal(ok(await reserve(syncId),'Bolt reserve').state,'reserved');
+  assert.equal(ok(await reserve(busyId),'Bolt concurrent reserve').state,'busy');
+  const outcome=ok(await apply(syncId,snapshot),'Bolt apply');
+  assert.equal(outcome.vehicles.created,1);assert.equal(outcome.drivers.created,1);assert.equal(outcome.assignments.created,1);
+  assert.deepEqual(ok(await reserve(syncId),'Bolt recover committed receipt'),{state:'committed',outcome});
+  assert.equal(ok(await cancel(syncId),'Bolt late cancellation').state,'committed');
+  rejected(await apply(syncId,snapshot),'Bolt repeated apply blocked',/No pending Bolt operation/);
+  assert.equal(ok(await reserve(busyId),'Bolt rejected second operation').state,'rejected');
+  assert.equal(ok(await reserve(failedId),'Bolt reserve failure case').state,'reserved');
+  const invalid={version:1,vehicles:[{bolt_vehicle_uuid:'fixture-rollback-car',plate:'DD-33-DD',status:'Ativo'}],drivers:[{status:'Ativo'}]};
+  rejected(await apply(failedId,invalid),'Bolt rollback',/Invalid driver identity/);
+  assert.equal(sql("select count(*) from public.vehicles where bolt_vehicle_uuid='fixture-rollback-car'"),'0');
+  assert.equal(ok(await cancel(failedId),'Bolt failed operation recovery').state,'rejected');
+  assert.equal(ok(await cancel(beforeId),'Bolt cancel before reservation').state,'rejected');
+  assert.equal(ok(await reserve(beforeId),'Bolt delayed reserve after cancel').state,'rejected');
+  sql(`update public.drivers set bolt_driver_uuid='fixture-inactive-driver' where id=${uuid(d)}`);
+  const inactiveSync=randomUUID();
+  assert.equal(ok(await reserve(inactiveSync),'Bolt inactive reserve').state,'reserved');
+  ok(await apply(inactiveSync,{version:1,vehicles:[],drivers:[{bolt_driver_uuid:'fixture-inactive-driver',status:'Ativo'}]}),'Bolt inactive sync');
+  assert.equal(sql(`select status from public.drivers where id=${uuid(d)}`),'Inativo');
+  assert.equal(sql("select count(*) from public.vehicles where bolt_vehicle_uuid='fixture-bolt-car'"),'1');
+  console.log('PASS real Data API: Bolt service-only reservation/apply, busy state, receipt recovery, rollback, cancellation and inactive driver preservation.');
   console.log('PASS real Data API: shift allowlist, QR recognition, idempotent start/end, exclusivity, isolation, administrative closure, lifecycle restrictions, archive/history and new vehicle.');
   console.log('PASS disposable local Supabase: 55 catalogue, 19 data and 18 postflight checks; real Auth tokens, RLS, direct ID isolation, grant reassignment and stale-save rejection.');
 }

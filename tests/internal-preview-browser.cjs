@@ -11,12 +11,12 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
   const browser = await chromium.launch({executablePath:process.env.FLEET_CHROMIUM_PATH});
   try {
     execFileSync(process.execPath,[path.join(__dirname,'../tools/build-internal-preview.cjs'),folder]);
-    for (const scenario of ['conference','mileage','transactions','maintenance','driver','documents']) {
+    for (const scenario of ['conference','mileage','transactions','maintenance','driver','documents','lifecycle']) {
       const page = await browser.newPage(scenario==='driver'?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}:{});
       const outbound = [], errors = [];
       await page.route(/^https?:/i, route => {outbound.push(route.request().url()); return route.abort();});
       page.on('pageerror', error => errors.push(error.message));
-      if (['conference','mileage'].includes(scenario)) await page.clock.setFixedTime(new Date('2026-11-16T12:00:00Z'));
+      if (['conference','mileage','lifecycle'].includes(scenario)) await page.clock.setFixedTime(new Date('2026-11-16T12:00:00Z'));
       await page.goto(pathToFileURL(path.join(folder, scenario+'.html')).href);
       if (scenario === 'conference') {
         await page.locator('[data-view="activity"]').first().click();
@@ -68,6 +68,34 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
         await manual.getByText('Falta leitura CarTrack próxima',{exact:true}).waitFor();
         assert.doesNotMatch(await manual.innerText(),/km · Ficha de turno/);
         await tracked.getByText('120.00 km · CarTrack',{exact:true}).waitFor();
+      } else if (scenario === 'lifecycle') {
+        await page.locator('[data-view="vehicles"]').first().click();
+        const car = page.locator('tbody tr').filter({hasText:'AA-00-AA'});
+        await car.getByText('Ativo',{exact:true}).waitFor();
+        await car.getByRole('button',{name:'Editar'}).click();
+        const modal = page.getByRole('dialog',{name:'Editar veículo'});
+        await modal.getByLabel('Modelo',{exact:true}).fill('Modelo de ensaio');
+        assert.equal(await modal.getByLabel('Motorista de ensaio',{exact:true}).isChecked(),true);
+        await modal.getByRole('button',{name:'Guardar',exact:true}).click();
+        await car.getByText('Marca Modelo de ensaio',{exact:true}).waitFor();
+        for (const [view,action] of [['vehicles','Arquivar'],['drivers','Desativar']]) {
+          await page.locator('[data-view="'+view+'"]').first().click();
+          page.once('dialog',d=>d.accept());
+          await page.getByRole('button',{name:action,exact:true}).click();
+          await page.getByText('Existe um turno aberto. Termine ou encerre o turno antes de continuar.',{exact:true}).waitFor();
+        }
+        assert.deepEqual(await page.evaluate(()=>[window.lifecycleFixture.car.status,window.lifecycleFixture.driver.status,window.lifecycleFixture.assignment.active_until]),['Ativo','Ativo',null]);
+        await page.getByRole('button',{name:'Simular encerramento do turno'}).click();
+        await page.locator('[data-view="vehicles"]').first().click();
+        page.once('dialog',d=>d.accept());
+        await car.getByRole('button',{name:'Arquivar',exact:true}).click();
+        await car.getByText('Inativo',{exact:true}).waitFor();
+        await car.getByText('Sem motorista',{exact:true}).waitFor();
+        await page.locator('[data-view="drivers"]').first().click();
+        page.once('dialog',d=>d.accept());
+        await page.getByRole('button',{name:'Desativar',exact:true}).click();
+        await page.locator('tbody tr').filter({hasText:'Motorista de ensaio'}).getByText('Inativo',{exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>window.lifecycleFixture.assignment.active_until),'2026-11-15');
       } else if (scenario === 'documents') {
         await page.locator('[data-view="documents"]').click();
         const allowed = page.locator('[data-open-doc="current"]');

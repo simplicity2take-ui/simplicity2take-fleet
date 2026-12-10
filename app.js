@@ -1008,12 +1008,12 @@ function renderVehicles() {
   }
 
   selectors.content.innerHTML = `
-    ${heading("Gestão de veículos", "Criar, editar e eliminar veículos.", `<button class="primary-button" type="button" data-open="vehicle">Criar veículo</button>`)}
+    ${heading("Gestão de veículos", "Criar, editar e arquivar veículos, preservando o histórico.", `<button class="primary-button" type="button" data-open="vehicle">Criar veículo</button>`)}
     ${requested ? vehicleAccessPanel(requested, admin) : ""}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Matrícula</th><th>Marca / Modelo</th><th>Ano</th><th>VIN</th><th>Motoristas</th><th>Documentos</th><th>Ações</th></tr></thead>
-        <tbody>${vehicles.map(vehicle => vehicleRow(vehicle, admin)).join("") || '<tr><td colspan="7">Sem veículos para apresentar.</td></tr>'}</tbody>
+        <thead><tr><th>Matrícula</th><th>Marca / Modelo</th><th>Ano</th><th>VIN</th><th>Estado</th><th>Motoristas</th><th>Documentos</th><th>Ações</th></tr></thead>
+        <tbody>${vehicles.map(vehicle => vehicleRow(vehicle, admin)).join("") || '<tr><td colspan="8">Sem veículos para apresentar.</td></tr>'}</tbody>
       </table>
     </div>
   `;
@@ -1101,6 +1101,7 @@ function vehicleRow(vehicle, admin) {
       <td>${escapeHtml(vehicle.brand)} ${escapeHtml(vehicle.model)}</td>
       <td>${escapeHtml(vehicle.year)}</td>
       <td>${escapeHtml(vehicle.vin)}</td>
+      <td><span class="tag ${vehicle.status === "Ativo" ? "active" : vehicle.status === "Inativo" ? "inactive" : "expiring"}">${escapeHtml(vehicle.status)}</span></td>
       <td>${escapeHtml(vehicle.driverIds.map(driverName).join(", ") || "Sem motorista")}</td>
       <td><button class="mini-button" type="button" data-view-vehicle-docs="${escapeHtml(vehicle.id)}">Ver documentos</button><div class="vehicle-document-links">${documentSummary}</div></td>
       <td>${admin ? `<div class="row-actions"><button class="mini-button" type="button" data-manual-odometer="${escapeHtml(vehicle.id)}">Leituras manuais</button><button class="mini-button" type="button" data-qr-vehicle="${escapeHtml(vehicle.id)}">QR</button><button class="mini-button" type="button" data-open-vehicle-doc="${escapeHtml(vehicle.id)}">+ Documento</button><button class="mini-button" type="button" data-edit-vehicle="${escapeHtml(vehicle.id)}">Editar</button><button class="danger-button" type="button" data-delete-vehicle="${escapeHtml(vehicle.id)}">Arquivar</button></div>` : "Consulta"}</td>
@@ -1112,7 +1113,7 @@ function renderDrivers() {
   const selected = state.drivers.find(driver => driver.id === state.requestedDriverId);
   selectors.pageTitle.textContent = "Motoristas";
   selectors.content.innerHTML = `
-    ${heading("Gestão de motoristas", "Criar, editar, eliminar e definir palavras-passe. O administrador entrega a palavra-passe diretamente ao motorista.", `<button class="primary-button" type="button" data-open="driver">Criar motorista</button>`)}
+    ${heading("Gestão de motoristas", "Criar, editar, desativar e definir palavras-passe. O administrador entrega a palavra-passe diretamente ao motorista.", `<button class="primary-button" type="button" data-open="driver">Criar motorista</button>`)}
     ${selected ? driverDocumentsPanel(selected) : ""}
     <div class="table-wrap">
       <table>

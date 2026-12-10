@@ -7,6 +7,7 @@ const scenarios = {
   conference: ['Conferência de viagens', 'Em Atividade, abra Conferência e consulte 9 a 15/11/2026, um dia de cada vez. Procure AA-00-AA. Na terça-feira há apenas um serviço Bolt, no sábado apenas um Uber e no domingo só há ficha de turno.'],
   mileage: ['Quilómetros e ignição', 'Em Atividade, nos registos de turno selecione 10/11/2026 e consulte os quilómetros dos turnos. AA-00-AA tem CarTrack (120 km, apesar de declarar 100 km); BB-11-BB não tem CarTrack (50 km declarados). Consulte também a ignição no mesmo dia.'],
   transactions: ['Aquisição e venda', 'Em Viaturas, edite AA-00-AA. Abra Dados de aquisição ou Dados de venda, guarde uma versão e consulte o histórico.'],
+  lifecycle: ['Gestão de viaturas e motoristas', 'Em Viaturas, edite AA-00-AA e guarde uma alteração de modelo. A viatura tem um motorista atribuído e um turno fictício em curso: tentar arquivar deve ser recusado. O botão de ensaio abaixo permite simular o encerramento do turno para testar o arquivo e a desativação.'],
   documents: ['Documentos da viatura', 'Na área Meus Documentos, abra Carta Verde fictícia. O ficheiro é uma imagem de ensaio sem validade legal. A inspeção expirada e os documentos da outra viatura não estão disponíveis ao motorista.'],
   driver: ['Portal do motorista · QR', 'Utilize APENAS driver@example.test e synthetic-password. Em Turnos, cole o código fictício aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa e reconheça AA-00-AA. Inicie o turno, recarregue a página e termine o turno. A sessão e os turnos fictícios ficam neste navegador.'],
   maintenance: ['Manutenção preventiva', 'Em Viaturas, edite AA-00-AA e abra Manutenção preventiva. Crie uma regra para Filtro sintético, com intervalo de 2 000 km e aviso de 200 km.']
@@ -53,6 +54,6 @@ for (const [id, [title, guide]] of Object.entries(scenarios)) {
       if (/sb_publishable_|https?:\/\/[^"' ]+\.supabase\.co/i.test(source)) throw Error('Configuração externa no ensaio offline.');
       return script(source);
     })
-    .replace('<body>', () => '<body><aside style="padding:12px;background:#fff2c6;color:#202124" aria-label="Ambiente de validação"><strong>Fleet interno · Ensaio offline · '+title+'</strong><p>'+guide+' Todos os dados são fictícios. '+(id === 'driver' ? 'Não utilize credenciais reais.' : 'Recarregar repõe o cenário.')+'</p></aside>');
+    .replace('<body>', () => '<body><aside style="padding:12px;background:#fff2c6;color:#202124" aria-label="Ambiente de validação"><strong>Fleet interno · Ensaio offline · '+title+'</strong><p>'+guide+' Todos os dados são fictícios. '+(id === 'driver' ? 'Não utilize credenciais reais.' : 'Recarregar repõe o cenário.')+'</p>'+(id==='lifecycle'?'<button type="button" onclick="window.lifecycleFixture.openShift=false;this.disabled=true;this.textContent=&quot;Turno fictício encerrado&quot;">Simular encerramento do turno</button>':'')+'</aside>');
   fs.writeFileSync(path.join(dest,id+'.html'), html);
 }

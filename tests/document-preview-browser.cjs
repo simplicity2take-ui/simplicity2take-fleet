@@ -49,7 +49,7 @@ function fixture({ role, pdf }) {
       };
       return q;
     },
-    rpc: async () => ({ data: null }),
+    rpc: async name => ({data:name==='s2t_list_internal_documents' ? docs.map(doc=>({...doc,edit_revision:1,viewer_driver_ids:[]})) : null}),
   }) };
   const realFetch = window.fetch.bind(window);
   window.fetch = async (url, options) => {

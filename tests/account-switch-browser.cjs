@@ -28,7 +28,7 @@ function sessionFixture() {
       };
       return query;
     },
-    rpc: async () => ({data: {}})
+    rpc: async name => ({data: name==='s2t_list_internal_documents' ? [] : {}})
   })};
 }
 

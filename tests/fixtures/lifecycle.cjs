@@ -16,6 +16,7 @@ module.exports = function installLifecycleFixture() {
         then(resolve){return resolve({data,count:Array.isArray(data)?data.length:0});}};
     },
     rpc:async(name,args)=>{
+      if(name==='s2t_list_internal_documents')return {data:[]};
       window.lifecycleFixture.requests.push({name,args});
       if(name==='s2t_save_internal_vehicle' && args.p_vehicle_id===car.id){
         if(args.p_status!=='Ativo' && window.lifecycleFixture.openShift) return error('Existe um turno aberto. Termine ou encerre o turno antes de continuar.');

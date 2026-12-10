@@ -48,6 +48,7 @@ module.exports = function installFixture(fullWeek = false, cartrackDemo = false)
       startOdometerKm:1000,endOdometerKm:1120}];
   }
   window.supabase = { createClient: () => ({
+    rpc:async name=>{if(name!=='s2t_list_internal_documents')throw Error('Unexpected RPC');return {data:[]};},
     auth: {
       onAuthStateChange() {},
       async getSession() { return { data: { session: { user: { id: profile.id } } } }; }

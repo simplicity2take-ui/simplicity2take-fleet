@@ -16,7 +16,7 @@ module.exports = function installDocumentFixture() {
   window.documentFixture = {requests:0,revoked:false};
   window.supabase = {createClient:()=>({
     auth:{getSession:async()=>({data:{session:{user:profile,access_token:'fixture-token'}}}),onAuthStateChange(){}},
-    rpc:async()=>({data:null}),
+    rpc:async name=>({data:name==='s2t_list_internal_documents' ? tables.documents.map(doc=>({...doc,edit_revision:1,viewer_driver_ids:[]})) : null}),
     from(table){
       const data = tables[table] || [];
       return {

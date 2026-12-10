@@ -4,7 +4,8 @@ import { resolveDriveDocumentOwner } from "../drive-document-owner.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-s2t-sync-secret",
-  "Access-Control-Allow-Methods": "POST, OPTIONS"
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "private, no-store"
 };
 
 function b64(value: ArrayBuffer | string) {
@@ -49,10 +50,11 @@ async function driveGet(accessToken: string, url: string) {
   return response.json();
 }
 
-async function listDriveFiles(accessToken: string, folderId: string) {
+async function listDriveFiles(accessToken: string, folderId: string, requireAuthorization: () => void) {
   const files: any[] = [];
   let pageToken = "";
   do {
+    requireAuthorization();
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`,
       fields: "nextPageToken,files(id,name,mimeType,webViewLink,modifiedTime)",
@@ -60,24 +62,28 @@ async function listDriveFiles(accessToken: string, folderId: string) {
     });
     if (pageToken) params.set("pageToken", pageToken);
     const data = await driveGet(accessToken, "https://www.googleapis.com/drive/v3/files?" + params.toString());
+    requireAuthorization();
     files.push(...(data.files || []));
     pageToken = data.nextPageToken || "";
   } while (pageToken);
   return files;
 }
 
+class SyncAuthorizationError extends Error {}
+function reply(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+
 Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (request.method !== "POST") return reply({ ok: false, error: "Método não permitido." }, 405);
   try {
-    if (request.method !== "POST") throw new Error("Método não permitido.");
-
-    const expected = Deno.env.get("DRIVE_SYNC_SECRET");
-    if (!expected) throw new Error("DRIVE_SYNC_SECRET ainda não está configurado.");
-    if (request.headers.get("x-s2t-sync-secret") !== expected) {
-      return new Response(JSON.stringify({ ok: false, error: "Não autorizado." }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" }
-      });
+    const candidate = request.headers.get("x-s2t-sync-secret");
+    function requireAuthorization() {
+      const expected = Deno.env.get("DRIVE_SYNC_SECRET");
+      if (!candidate || !expected || candidate !== expected) throw new SyncAuthorizationError();
     }
+    requireAuthorization();
 
     const serviceAccountJson = Deno.env.get("GOOGLE_SERVICE_ACCOUNT_JSON");
     const inboxId = Deno.env.get("GOOGLE_DRIVE_INBOX_FOLDER_ID");
@@ -88,7 +94,8 @@ Deno.serve(async request => {
 
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceRoleKey);
     const accessToken = await googleToken(JSON.parse(serviceAccountJson));
-    const files = await listDriveFiles(accessToken, inboxId);
+    requireAuthorization();
+    const files = await listDriveFiles(accessToken, inboxId, requireAuthorization);
 
     const [{ data: vehicles, count: vehicleCount, error: vehicleError }, { data: drivers, count: driverCount, error: driverError }] = await Promise.all([
       supabase.from("vehicles").select("id,plate", { count: "exact" }),
@@ -105,8 +112,11 @@ Deno.serve(async request => {
     const results: any[] = [];
 
     for (const file of files) {
+      requireAuthorization();
       try {
-        const { data: existing } = await supabase.from("documents").select("id").eq("drive_file_id", file.id).maybeSingle();
+        const { data: existing, error: existenceError } = await supabase.from("documents").select("id").eq("drive_file_id", file.id).maybeSingle();
+        if (existenceError) throw existenceError;
+        requireAuthorization();
         if (existing?.id) {
           duplicates++;
           continue;
@@ -117,6 +127,7 @@ Deno.serve(async request => {
         const matched = Boolean(vehicleId || driverId);
         if (!matched) unmatched++;
 
+        requireAuthorization();
         const { data: saved, error } = await supabase.from("documents").insert({
           name: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
           document_type: classification.type,
@@ -131,21 +142,24 @@ Deno.serve(async request => {
         }).select("id").single();
 
         if (error) throw error;
+        requireAuthorization();
         imported++;
         results.push({ file: file.name, documentId: saved.id, type: classification.type, vehicleId, driverId, matched });
       } catch (error) {
+        if (error instanceof SyncAuthorizationError) throw error;
+        requireAuthorization();
         failed++;
-        results.push({ file: file.name, error: error?.message || "Erro" });
+        results.push({ file: file.name, error: "Erro na importação do ficheiro." });
       }
     }
 
+    requireAuthorization();
     return new Response(JSON.stringify({ ok: true, scanned: files.length, imported, duplicates, unmatched, failed, results }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" }
     });
   } catch (error) {
-    console.error(error);
-    return new Response(JSON.stringify({ ok: false, error: error?.message || "Erro na sincronização." }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" }
-    });
+    if (error instanceof SyncAuthorizationError) return reply({ ok: false, error: "Não autorizado." }, 401);
+    console.error("Document sync failed.");
+    return reply({ ok: false, error: "Erro na sincronização." }, 500);
   }
 });

@@ -4,7 +4,8 @@ import { resolveDriveDocumentOwner } from "../drive-document-owner.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS"
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "private, no-store"
 };
 
 async function token(serviceAccount: any) {
@@ -34,18 +35,31 @@ async function driveGet(accessToken: string, url: string) {
   return response.json();
 }
 
+function reply(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+class ImportAuthorizationError extends Error {}
+
 Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (request.method !== "POST") return reply({ ok: false, error: "Método não permitido." }, 405);
   try {
     const auth = request.headers.get("Authorization");
     if (!auth?.startsWith("Bearer ")) return new Response(JSON.stringify({ ok: false, error: "Sessão não autorizada." }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error("Sessão inválida.");
-
-    const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
-    if (profile?.role !== "admin") return new Response(JSON.stringify({ ok: false, error: "Apenas o administrador pode importar documentos." }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const bearer = auth.slice(7);
+    let actorId: string | null = null;
+    async function requireActiveAdmin() {
+      const { data, error } = await supabase.auth.getUser(bearer);
+      const user = data?.user;
+      if (error || !user?.id || (actorId !== null && actorId !== user.id)) throw new ImportAuthorizationError();
+      const { data: profile, error: profileError } = await supabase.from("profiles").select("role,status").eq("id", user.id).single();
+      if (profileError || profile?.role !== "admin" || profile.status !== "Ativo") throw new ImportAuthorizationError();
+      actorId = user.id;
+      return user.id;
+    }
+    const userId = await requireActiveAdmin();
 
     const body = await request.json();
     const fileId = String(body.fileId || "").trim();
@@ -54,9 +68,13 @@ Deno.serve(async request => {
     const serviceAccountJson = Deno.env.get("GOOGLE_SERVICE_ACCOUNT_JSON");
     if (!serviceAccountJson) throw new Error("Google Drive ainda não está configurado no servidor.");
 
+    await requireActiveAdmin();
     const accessToken = await token(JSON.parse(serviceAccountJson));
+    await requireActiveAdmin();
     const metadata = await driveGet(accessToken, "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?fields=id,name,mimeType,webViewLink,trashed");
 
+    await requireActiveAdmin();
+    if (metadata.id !== fileId) throw new Error("Identidade do ficheiro inesperada.");
     if (metadata.trashed) throw new Error("O ficheiro está no lixo do Google Drive.");
 
     const { data: vehicles, count: vehicleCount, error: vehicleError } = await supabase.from("vehicles").select("id,plate", { count: "exact" });
@@ -71,7 +89,10 @@ Deno.serve(async request => {
     const classification = resolveDriveDocumentOwner(metadata.name, vehicles || [], drivers || []);
     const { vehicleId, driverId } = classification;
 
-    const { data: existing } = await supabase.from("documents").select("id").eq("drive_file_id", fileId).maybeSingle();
+    await requireActiveAdmin();
+    const { data: existing, error: existenceError } = await supabase.from("documents").select("id").eq("drive_file_id", fileId).maybeSingle();
+    if (existenceError) throw existenceError;
+    await requireActiveAdmin();
     if (existing?.id) return new Response(JSON.stringify({ ok: true, duplicate: true, documentId: existing.id }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     const { data: saved, error } = await supabase.from("documents").insert({
@@ -84,9 +105,10 @@ Deno.serve(async request => {
       drive_web_view_link: metadata.webViewLink || null,
       vehicle_id: vehicleId,
       driver_id: driverId,
-      uploaded_by: user.id
+      uploaded_by: userId
     }).select("id").single();
     if (error) throw error;
+    await requireActiveAdmin();
 
     return new Response(JSON.stringify({
       ok: true,
@@ -94,7 +116,8 @@ Deno.serve(async request => {
       classification: { type: classification.type, expiryDate: classification.expiryDate, vehicleId, driverId }
     }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (error) {
-    console.error(error);
-    return new Response(JSON.stringify({ ok: false, error: error?.message || "Erro na importação." }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    if (error instanceof ImportAuthorizationError) return reply({ ok: false, error: "Autorização administrativa inválida." }, 403);
+    console.error("Document import failed.");
+    return reply({ ok: false, error: "Erro na importação." }, 500);
   }
 });

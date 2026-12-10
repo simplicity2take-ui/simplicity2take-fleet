@@ -37,8 +37,9 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const available=(await fs.readdir(path.join(__dirname,'../supabase/migrations'))).filter(name=>/^\d{14}_internal_.*\.sql$/.test(name)).sort();
   assert.deepEqual([...manifest.candidateMigrations],available,'every internal migration must be reviewed in the manifest');
   for(const name of manifest.baseMigrations) await install('supabase/migrations/'+name);
-  // Existing dependency of the shift SQL in the Fleet schema.
-  await db.exec('create function public.is_admin() returns boolean language sql stable as $$ select public.s2t_is_admin() $$');
+  // Deliberately model a permissive legacy helper; the candidate must not rely
+  // on its unknown deployed definition for native shift authorization.
+  await db.exec('create function public.is_admin() returns boolean language sql stable as $$ select true $$');
   await db.exec('alter table drivers add column email text, add column phone text; alter table vehicles add column vehicle_year integer, add column vin text; alter table vehicle_assignments add column source text');
   await db.exec('grant select,insert,update on platform_trip_records,platform_activity_events to service_role');
   for(const file of manifest.reviewedSql) await install(file);
@@ -69,11 +70,22 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   await db.exec('set role authenticated');
   await identity(db, driver);
   const {rows:[{shift}]} = await db.query('select fleet_shift_start($1,$2) as shift',[qr,uuid(8)]);
+  // Neither another active driver nor a permissive legacy SELECT policy
+  // may expose or close this shift.
+  await db.exec('reset role; create policy legacy_native_shift_all on driver_shift_sessions for select to authenticated using(true); set role authenticated');
+  await identity(db,outsider);
+  assert.deepEqual((await db.query('select * from driver_shift_sessions')).rows,[]);
+  await assert.rejects(db.query('select fleet_shift_admin_close($1,$2,$3)',[shift.id,uuid(91),'Motivo sintético']),/Administrador ativo/);
+  await identity(db,driver);
+  assert.equal((await db.query('select * from driver_shift_sessions')).rows.length,1);
+  await assert.rejects(db.query('select fleet_shift_admin_close($1,$2,$3)',[shift.id,uuid(92),'Motivo sintético']),/Administrador ativo/);
   await identity(db, admin);
   await db.exec('reset role');
   await db.query('update profiles set status=null where id=$1',[admin]);
   await db.exec('set role authenticated');
   assert.equal((await db.query('select public.s2t_is_admin() as allowed')).rows[0].allowed,false);
+  assert.deepEqual((await db.query('select * from driver_shift_sessions')).rows,[]);
+  await assert.rejects(db.query('select fleet_shift_admin_close($1,$2,$3)',[shift.id,uuid(93),'Motivo sintético']),/Administrador ativo/);
   await assert.rejects(db.query("select s2t_update_internal_driver($1,'Alterado','','','Ativo')",[driverId]),/Sem permissão/);
   await db.exec('reset role');
   await db.query("update profiles set status='Ativo' where id=$1",[admin]);
@@ -135,6 +147,16 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   assert.equal(await reserve(restored),'committed');
   assert.equal(await importTrip(restored),1);
   await restored.exec('reset role');
+
+  // Confirm valid administrative closure on a separate turn in the restored fixture.
+  await restored.exec('set role authenticated');
+  await identity(restored,driver);
+  const reopened=(await restored.query('select fleet_shift_start($1,$2) shift',[qr,uuid(94)])).rows[0].shift;
+  await identity(restored,admin);
+  const closed=(await restored.query('select fleet_shift_admin_close($1,$2,$3) shift',[reopened.id,uuid(95),'Motivo sintético'])).rows[0].shift;
+  assert.equal(closed.closure_kind,'admin');
+  assert.equal(closed.closed_by,admin);
+  assert.equal(closed.closure_note,'Motivo sintético');
 
   // The same actions are allowed once the shift is explicitly closed.
   await identity(db,admin);

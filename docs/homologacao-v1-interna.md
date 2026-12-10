@@ -12,10 +12,12 @@ Candidata PR #117. Uma empresa, sem onboarding multiempresa, sem EV Parts. O ens
 
 ## 2. Baseline e instalação controlada
 - Identificar esquema inicial compatível e dependências reais (tabelas, colunas, funções, grants). Criar dados fictícios exclusivamente. Confirmar quais objetos já existem antes de instalar; não reaplicar SQL não idempotente.
+- Após confirmar a baseline e antes de instalar o SQL revisto, executar `docs/internal-v1-preflight.sql` numa sessão de leitura: as 55 verificações devem ser verdadeiras. Tipos diferentes dos esperados exigem revisão explícita, não conversões automáticas.
+- Se o catálogo passar, executar `docs/internal-v1-data-preflight.sql` na mesma baseline autorizada, sem RLS a ocultar registos (operador de base autorizado, não JWT de motorista). As 19 linhas são exclusivamente contagens: `block` deve ser zero, `review` exige decisão documentada e `inventory` serve para reconciliação. Não corrigir dados automaticamente. Guardar a evidência sem identificadores, nomes ou URLs.
 - Rever a ordem de referência em `tools/internal-release-sql.cjs`; utilizar apenas as migrações base, SQL revistos e migrações internas identificadas. O manifesto é inerte, não é uma ordem de deployment universal.
 - Excluir migrações de ativação de cron, propostas multiempresa e qualquer integração real.
 - Executar o ensaio integrado `node --test tests/internal-release-db.test.cjs` após instalar a dependência lockada em tools/driver-lifecycle-tests.
-- No ambiente isolado, após instalação revista, executar `docs/internal-v1-postflight.sql` numa sessão de leitura. As 15 verificações têm de devolver true. Qualquer false bloqueia a passagem; investigar, não conceder privilégios indiscriminadamente.
+- No ambiente isolado, após instalação revista, executar `docs/internal-v1-postflight.sql` numa sessão de leitura. As 18 verificações têm de devolver true. Qualquer false bloqueia a passagem; investigar, não conceder privilégios indiscriminadamente.
 - Verificar também, na configuração da Data API, que s2t_bolt_internal e fleet_private não estão expostos. O catálogo não demonstra a configuração efetiva de PostgREST.
 
 ## 3. Evidência de comportamento (ainda pendente em infraestrutura alojada)
@@ -70,3 +72,11 @@ Os portais passam a obter documento, versão e lista de visualizadores autorizad
 ### Escritas legadas de permissões e concorrência
 
 O trigger `s2t_document_viewer_revision` incrementa a versão do documento na mesma transação que uma inserção, atualização ou eliminação de visualizador, mesmo através de um caminho legado autorizado. Uma alteração de titular do visualizador invalida ambos os documentos. Não são eliminadas concessões existentes na instalação. O portal memoriza a versão inicial esperada (1 mais o número de visualizadores distintos da criação original) para recuperação de resposta perdida; não adota a versão mais recente. O catálogo verifica o trigger e os ensaios incluem rollback, recuperação e rejeição de edição desatualizada. O ensaio PostgreSQL concorrente usa dois processos num cluster local descartável. Conflitos de bloqueio podem provocar rejeição de uma transação, sem sobrescrita silenciosa. O esquema e grants reais continuam sujeitos a revisão e homologação antes de produção.
+
+### Gate de leitura antes da instalação
+
+Os dois ficheiros preflight da V1 verificam dependências de catálogo (incluindo unicidade de pares de visualizadores) e devolvem exclusivamente contagens agregadas de conflitos, anomalias a rever e inventário. Os ensaios sintéticos executam a baseline em transação de leitura, simulam coluna ausente, duplicação de ID Drive, titularidade dupla e concessão explícita a terceiro num documento pessoal e confirmam rollback do cenário de teste. Estes gates não provam a segurança de um projeto alojado, nem instalam ou corrigem dados. Uma discrepância bloqueante impede avançar; uma coluna de tipo compatível mas diferente precisa de revisão. O operador deve confirmar o alvo isolado antes de executar qualquer SQL.
+
+### Estado da homologação alojada — 10/12/2026
+
+A consulta de metadados da conta identificou apenas o projeto de produção do Fleet e nenhum ramo de desenvolvimento. Outros projetos inativos não foram utilizados. No executor atual não estavam disponíveis Supabase CLI, Docker/Podman nem PostgreSQL local de sistema. O ensaio PGlite continua disponível e foi executado isoladamente. Não foi criado nem alterado nenhum recurso alojado e não foram consultados registos reais. O próximo gate exige um ambiente descartável comprovadamente isolado, com custo zero ou autorização explícita de custo, antes dos ensaios Auth/Data API/Drive. A aprovação dos testes automatizados não substitui esse gate.

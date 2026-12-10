@@ -44,6 +44,30 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   await db.exec('create function public.is_admin() returns boolean language sql stable as $$ select true $$');
   await db.exec('alter table drivers add column email text, add column phone text; alter table vehicles add column vehicle_year integer, add column vin text; alter table vehicle_assignments add column source text');
   await db.exec('grant select,insert,update on platform_trip_records,platform_activity_events to service_role');
+  const preflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-preflight.sql'),'utf8');
+  const dataPreflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-data-preflight.sql'),'utf8');
+  const preflight=async()=> (await db.query(preflightSql)).rows;
+  const dataPreflight=async()=> (await db.query(dataPreflightSql)).rows;
+  await db.exec('begin read only');
+  const baselinePreflight=await preflight();
+  assert.ok(baselinePreflight.every(row=>row.ok===true),JSON.stringify(baselinePreflight));
+  assert.equal(baselinePreflight.length,55);
+  const baselineData=await dataPreflight();
+  const blocked=rows=>rows.filter(row=>row.severity==='block'&&Number(row.affected_count)>0).map(row=>row.check_name);
+  assert.deepEqual(blocked(baselineData),[]);
+  assert.equal(baselineData.length,19);
+  await db.exec('rollback');
+  // Detect missing dependencies and conflicting historical records without changing them.
+  await db.exec('begin; alter table documents rename column expiry_date to incompatible_expiry_date');
+  assert.deepEqual((await preflight()).filter(row=>!row.ok).map(row=>row.check_name),['column:documents.expiry_date']);
+  await db.exec('rollback');
+  await db.query('begin');
+  await db.query('insert into documents(id,driver_id,vehicle_id,drive_file_id) values($1,$2,$3,$4)',[uuid(90),driverId,car,'synthetic-drive-file']);
+  await db.query('insert into document_viewers values($1,$2,true)',[uuid(90),otherDriverId]);
+  assert.deepEqual(blocked(await dataPreflight()),['documents_dual_owner','drive_duplicate_id_groups','personal_document_explicit_grant']);
+  await db.exec('rollback');
+  assert.deepEqual(await preflight(),baselinePreflight);
+  assert.deepEqual(await dataPreflight(),baselineData);
   for(const file of manifest.reviewedSql) await install(file);
   for(const name of manifest.candidateMigrations) {
     if(name==='20261210170000_internal_active_admin_boundary.sql'){

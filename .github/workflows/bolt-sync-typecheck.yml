@@ -9,6 +9,7 @@ on:
       - "supabase/functions/document-access/**"
       - "supabase/functions/cartrack-sync/**"
       - "supabase/functions/cartrack-history/**"
+      - "supabase/functions/shift-review/**"
       - ".github/workflows/bolt-sync-typecheck.yml"
   workflow_dispatch:
 
@@ -28,5 +29,7 @@ jobs:
         run: deno check supabase/functions/drive-upload/index.ts supabase/functions/document-access/index.ts
       - name: Type-check CarTrack Edge Functions
         run: deno check supabase/functions/cartrack-sync/index.ts supabase/functions/cartrack-history/index.ts
+      - name: Type-check shift review Edge Function
+        run: deno check supabase/functions/shift-review/index.ts
       - name: Run Bolt normalization unit tests
         run: deno test supabase/functions/bolt-sync/*_test.ts

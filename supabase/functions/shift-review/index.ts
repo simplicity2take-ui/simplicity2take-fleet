@@ -11,8 +11,14 @@ Deno.serve(async(req)=>{
  if(!key)return respond(401,{success:false});
  const url=Deno.env.get('SUPABASE_URL')!,secret=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
  const db=createClient(url,secret,{auth:{persistSession:false}});
- const allowed=await db.rpc('verify_cartrack_sync_key',{candidate:key});
- if(allowed.error||allowed.data!==true)return respond(403,{success:false});
+ async function authorized() {
+   try {
+     const allowed=await db.rpc('verify_cartrack_sync_key',{candidate:key});
+     return !allowed.error && allowed.data===true;
+   } catch { return false; }
+ }
+ const denied=()=>respond(403,{success:false});
+ if(!await authorized())return denied();
  const since=new Date(Date.now()-7*86400000).toISOString();
  const began=Date.now();
  const queue=await db.from('driver_shift_sessions').select('*').or(`ended_at.gte.${since},ended_at.is.null,reviewed_at.is.null`)
@@ -21,12 +27,14 @@ Deno.serve(async(req)=>{
  let reviewed=0,failed=0,skipped=0;
  for(const shift of queue.data||[]){
    if(Date.now()-began>120000)break;
+   if(!await authorized())return denied();
    try{
      const checked=new Date().toISOString();
      if(!shift.ended_at){
        const flags=['platform_coverage_unconfirmed'];
        if(Date.now()-Date.parse(shift.started_at)>18*3600000)flags.push('open_shift_overdue');
        const next=new Date(Math.max(Date.now()+6*3600000,Date.parse(shift.started_at)+18*3600000)).toISOString();
+       if(!await authorized())return denied();
        const saved=await db.from('driver_shift_sessions').update({trip_review:{state:'pending',flags},reviewed_at:checked,next_review_at:next}).eq('id',shift.id).eq('next_review_at',shift.next_review_at).is('ended_at',null).select('id');
        if(saved.error)throw Error('save_failed');if(saved.data?.length===1)reviewed++;else skipped++;continue;
      }
@@ -66,6 +74,7 @@ Deno.serve(async(req)=>{
        if (!page.data.length || (total !== null && offset >= total)) break;
      }
      tripPartial ||= total !== trips.length;
+     if(!await authorized())return denied();
      const tripReview=(globalThis as any).NativeShifts.reviewTrips(shift,trips,driver.data,tripPartial);
      let cartrackReview:any={state:'pending',reason:'missing_history'};
      // Excessively old open/late shifts remain reviewable without an unbounded API query.
@@ -90,10 +99,11 @@ Deno.serve(async(req)=>{
        cartrackReview={...old,refresh_state:'pending',refresh_reason:cartrackReview.reason,refresh_checked_at:checked};
      }
      const delay=tripReview.state==='pending'||cartrackReview.state==='pending'||cartrackReview.refresh_state==='pending'?3600000:24*3600000;
+     if(!await authorized())return denied();
      const saved=await db.from('driver_shift_sessions').update({trip_review:tripReview,cartrack_review:cartrackReview,reviewed_at:checked,next_review_at:new Date(Date.now()+delay).toISOString()})
        .eq('id',shift.id).eq('ended_at',shift.ended_at).eq('next_review_at',shift.next_review_at).select('id');
      if(saved.error)throw Error('save_failed');if(saved.data?.length===1)reviewed++;else skipped++;
-   }catch{failed++;await db.from('driver_shift_sessions').update({next_review_at:new Date(Date.now()+3600000).toISOString()}).eq('id',shift.id).eq('next_review_at',shift.next_review_at);}
+   }catch{if(!await authorized())return denied();failed++;await db.from('driver_shift_sessions').update({next_review_at:new Date(Date.now()+3600000).toISOString()}).eq('id',shift.id).eq('next_review_at',shift.next_review_at);}
  }
  return respond(failed?503:200,{success:failed===0,reviewed,failed,skipped});
 });

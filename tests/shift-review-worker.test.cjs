@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {stripTypeScriptTypes}=require('node:module');
 (async()=>{
- let handler,allow=true,writes=[],historyFails=false,historyPartial=false,queueCalls=0,staleWrite=false;
+ let handler,allow=true,writes=[],historyFails=false,historyPartial=false,queueCalls=0,staleWrite=false,revokeAt=null;
  const shift={id:'s',driver_id:'d',vehicle_id:'v',driver_name:'Synthetic driver',vehicle_plate:'AA-00-AA',started_at:'2026-11-10T08:00:00Z',ended_at:'2026-11-10T16:00:00Z'};
  const trip={order_status:'completed',id:'row-1',platform:'uber',source_trip_id:'t',driver_id:'d',vehicle_id:'v',accepted_at:'2026-11-10T10:00:00Z',finished_at:'2026-11-10T11:00:00Z'};
  let tripPage = () => ({data:[trip],count:1,error:null});
@@ -9,12 +9,13 @@ const {stripTypeScriptTypes}=require('node:module');
  const db={rpc:async()=>({data:allow,error:null}),from:table=>{
    let update=null,offset=0, timeFilter, statusFilter;
    const q={select(){return q},or(value){timeFilter=value;return q},in(){return q},lte(){return q},order(){return q},limit(){return q},range(from){offset=from;return q},eq(field,value){if(field==='order_status')statusFilter=value;return q},is(){return q},single(){return q},update(value){update=value;return q},
-   then(resolve,reject){try{if(update){writes.push(update);return Promise.resolve({error:null,data:staleWrite?[]:[{id:shift.id}]}).then(resolve,reject)}if(table==='platform_trip_records')return Promise.resolve(tripPage(offset,timeFilter,statusFilter)).then(resolve,reject);if(table==='driver_shift_sessions'){queueCalls++;return Promise.resolve({data:[shift],error:null}).then(resolve,reject)}return Promise.resolve({data:table==='drivers'?{id:'d',uber_driver_uuid:'u'}:[trip],count:1,error:null}).then(resolve,reject)}catch(e){return Promise.reject(e).then(resolve,reject)}}};
+   then(resolve,reject){try{if(update){writes.push(update);return Promise.resolve({error:null,data:staleWrite?[]:[{id:shift.id}]}).then(resolve,reject)}if(table==='platform_trip_records'){if(revokeAt==='trips')allow=false;return Promise.resolve(tripPage(offset,timeFilter,statusFilter)).then(resolve,reject);}if(table==='driver_shift_sessions'){queueCalls++;if(revokeAt==='queue')allow=false;return Promise.resolve({data:[shift],error:null}).then(resolve,reject)}return Promise.resolve({data:table==='drivers'?{id:'d',uber_driver_uuid:'u'}:[trip],count:1,error:null}).then(resolve,reject)}catch(e){return Promise.reject(e).then(resolve,reject)}}};
    return q;
  }};
  const context={console,Request,Response,AbortSignal,Date,Number,JSON,Set,Deno:{env:{get:key=>key==='SUPABASE_URL'?'https://synthetic.example.test':'fixture'},serve:fn=>handler=fn},createClient:()=>db,fetch:async(url,options)=>{
    assert.equal(url,'https://synthetic.example.test/functions/v1/cartrack-history');
    assert.equal(options.headers['x-cartrack-sync-key'],'scoped-test-key');
+   if(revokeAt==='history')allow=false;
    if(historyFails)return new Response('{}',{status:502});
    if(historyPage)return Response.json(historyPage(JSON.parse(options.body).page));
    return new Response(JSON.stringify({success:true,trips:[{id:1,registration:'AA-00-AA',start:'2026-11-10T08:00:00Z',end:'2026-11-10T16:00:00Z',startOdometerKm:1000,endOdometerKm:1120}],meta:{last_page:historyPartial?99:1,total:historyPartial?999:1}}));
@@ -140,5 +141,17 @@ const {stripTypeScriptTypes}=require('node:module');
  assert.equal(conflict.confirmed_at,null);
  historyPage=null;staleWrite=true;
  const skipped=await (await call('scoped-test-key')).json();assert.equal(skipped.reviewed,0);assert.equal(skipped.skipped,1);
+ // Losing the scheduler grant must not update review state or retry timestamps.
+ staleWrite=false;shift.cartrack_review=null;
+ for(const [stage,open,fail] of [['queue',true,false],['trips',false,false],['trips',false,true],['history',false,false],['history',false,true]]) {
+   allow=true;revokeAt=stage;historyFails=stage==='history'&&fail;
+   tripPage=()=>fail&&stage==='trips'?{error:{message:'fixture'}}:{data:[trip],count:1,error:null};
+   shift.ended_at=open?null:'2026-11-10T16:00:00Z';
+   const before=writes.length;
+   const reply=await call('scoped-test-key');
+   assert.equal(reply.status,403,stage+' '+open+' '+fail);
+   assert.equal((await reply.json()).success,false);
+   assert.equal(writes.length,before,stage+' '+open+' '+fail);
+ }
  console.log('PASS automatic review worker: scoped authentication, trip checks, Cartrack-only mileage, unavailable/partial history and no declared-shift changes');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -84,7 +84,13 @@ async function exerciseRecovery(actors,companyId,doc){
     // Only the synthetic IDs are recreated, not provider Auth internals or tokens.
     targetSql("drop schema public; create schema auth; create table auth.users(id uuid primary key); grant usage on schema auth to authenticated; create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;");
     targetSql('insert into auth.users(id) values '+actors.map(a=>'('+uuid(a.id)+')').join(','));
-    docker(['pg_restore','-h','127.0.0.1','-U','postgres','-d',targetName,'--exit-on-error','--no-owner'],fs.readFileSync(backup));
+    // Keep existing object ACLs; managed platform default ACL ownership
+    // cannot be recreated by postgres. These are not object permissions.
+    const toc=docker(['pg_restore','--list'],fs.readFileSync(backup)).toString('utf8');
+    const filtered=toc.split('\n').filter(line=>!/^\d+;.*DEFAULT ACL /.test(line)).join('\n');
+    const listPath='/tmp/'+targetName+'.list';
+    docker(['sh','-c','umask 077; cat > "$1"','sh',listPath],Buffer.from(filtered));
+    try{docker(['pg_restore','--use-list='+listPath,'-h','127.0.0.1','-U','postgres','-d',targetName,'--exit-on-error','--no-owner'],fs.readFileSync(backup));}finally{docker(['rm','-f',listPath]);}
     for(const table of tables)assert.equal(snapshot(targetSql,table),original[table],'restore mismatch '+table);
     const post=targetFile('docs/internal-v1-postflight.sql').split('\n').map(line=>line.split('\t'));
     assert.equal(post.length,18);assert.ok(post.every(r=>r[1]==='t'),'restored catalogue check failed');

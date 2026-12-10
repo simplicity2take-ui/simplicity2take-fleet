@@ -21,6 +21,7 @@ const fetch=async(url,options={})=>{
  }
  if(url.includes('/drivers?')||url.includes('/vehicles?'))return new Response('[]');
  if(url.includes('/platform_trip_records?'))return new Response(options.method==='POST'?'':'[]');
+ if(url.endsWith('/rpc/s2t_import_uber_trips'))return new Response(writeFailure?'UBER_TRIP_IDENTITY_CONFLICT':String(JSON.parse(options.body).p_trips.length),{status:writeFailure?400:200});
  if(url.includes('/rpc/'))return new Response(writeFailure?'failure':'{}',{status:writeFailure?500:200});
  throw Error('Unexpected network access: '+url);
 };
@@ -79,6 +80,11 @@ const writes=()=>calls.filter(c=>c.method==='POST');
  const anotherTrip=['22222222-2222-4222-8222-222222222222',...baseTrip.slice(1)];
  const csvTrips=rows=>[tripHeader,...rows.map(row=>row.join(','))].join('\n');
  const queryTrip='type=trip_activity';
+ reset();writeFailure=true;
+ const historicalConflict=await handler(request(queryTrip,'POST',true,csvTrips([baseTrip,anotherTrip])));
+ assert.equal(historicalConflict.status,400);
+ assert.match((await historicalConflict.json()).error,/atribuição histórica contraditória/);
+ assert.equal(logs.at(-1).event,'platform_report_import_failed');
  for(const noDates of [false,true]){
   const row=baseTrip.slice();if(noDates){row[7]='';row[8]='';}
   for(const dry of [false,true]){
@@ -86,7 +92,7 @@ const writes=()=>calls.filter(c=>c.method==='POST');
    assert.equal(reply.status,200);const payload=await reply.json();
    assert.equal(payload.result.duplicateRowsInCsv,1);
    if(dry){assert.equal(payload.result.uniqueTrips,2);assert.equal(writes().length,0);}
-   else{assert.equal(payload.result.saved,2);assert.equal(JSON.parse(writes()[0].body).length,2);}
+   else{assert.ok(writes()[0].url.endsWith("/rpc/s2t_import_uber_trips"));assert.equal(payload.result.saved,2);assert.equal(JSON.parse(writes()[0].body).p_trips.length,2);}
   }
  }
  for(const [index,value] of [[1,'driver-b'],[2,'Diferente'],[4,'vehicle-b'],[5,'BB-11-BB'],[6,'cancelled'],[7,'2026-11-10 09:01:00'],[8,'2026-11-10 09:16:00'],[9,'6.0']]){

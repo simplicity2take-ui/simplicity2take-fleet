@@ -307,18 +307,22 @@ Deno.serve(async (req) => {
         });
       }
       await reauthorize();
-      const response = await fetch(SUPABASE_URL + "/rest/v1/platform_trip_records?on_conflict=platform,source_trip_id", {
+      const response = await fetch(SUPABASE_URL + "/rest/v1/rpc/s2t_import_uber_trips", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           apikey: SERVICE_ROLE_KEY,
-          Authorization: "Bearer " + SERVICE_ROLE_KEY,
-          Prefer: "resolution=merge-duplicates,return=minimal"
+          Authorization: "Bearer " + SERVICE_ROLE_KEY
         },
-        body: JSON.stringify(uniqueTrips)
+        body: JSON.stringify({ p_trips: uniqueTrips })
       });
       const responseText = await response.text();
-      if (!response.ok) throw new Error("Falha ao guardar viagens Uber (" + response.status + "): " + responseText);
+      if (!response.ok) {
+        if (responseText.includes("UBER_TRIP_IDENTITY_CONFLICT")) {
+          throw new Error("Importação bloqueada: referência Uber com atribuição histórica contraditória. Reveja o relatório; nenhum dado foi guardado.");
+        }
+        throw new Error("Falha ao guardar viagens Uber (" + response.status + ").");
+      }
       return new Response(JSON.stringify({
         ok: true, type, rows: uniqueTrips.length,
         result: { saved: uniqueTrips.length, skipped: rows.length - uniqueTrips.length, linkedDrivers, linkedVehicles, duplicateRowsInCsv, alreadyImported, newTrips }

@@ -216,3 +216,7 @@ Os portais passam a ligar a seleção do CSV à sessão administrativa que a ini
 ### Referências de viagens Uber contraditórias no mesmo relatório (10 de dezembro)
 
 O importador escolhia a última linha para uma referência repetida, podendo gravar atribuições ou horas diferentes consoante a ordem do CSV. A proposta rejeita todo o relatório quando a mesma referência textual apresenta factos normalizados contraditórios: motorista/nome, viatura/matrícula, estado, horas ou distância. Linhas equivalentes continuam deduplicadas, incluindo linhas sem data (hora de observação comum ao pedido). Os ensaios usam as duas ordens, pré-visualização e gravação, com uma terceira viagem válida para confirmar que não fica um lote parcial. O erro indica apenas a contagem de conflitos. Não altera o histórico já gravado, não resolve variantes de referência textual nem protege ainda contra conflitos entre importações distintas ou concorrentes.
+
+### Proteção da atribuição histórica Uber (10 de dezembro)
+
+A gravação de viagens pelo importador passa a usar RPC exclusiva do servidor, com condição de conflito verificada no UPSERT sobre a chave única. Atribuições contraditórias rejeitam todo o lote; campos de identidade vazios não eliminam associações conhecidas. A proposta mantém regras de atualização dos restantes campos, o fluxo Bolt e as chaves estrangeiras. A pré-visualização não garante ausência de conflito histórico; este é confirmado na gravação. Antes de homologar, aplicar a nova migração no ambiente isolado e depois atualizar a função. Não foi aplicada em produção.

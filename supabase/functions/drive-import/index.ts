@@ -1,39 +1,11 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolveDriveDocumentOwner } from "../drive-document-owner.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS"
 };
-
-const TYPES = ["DUA", "Seguro", "Carta Verde", "IPO", "Licença TVDE", "Carta de Condução", "Cartão de Cidadão", "Contrato", "Outros"];
-
-function normalize(value: string) {
-  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s-]/g, " ").replace(/\s+/g, " ").trim();
-}
-function plate(value: string) { return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
-
-function classify(name: string) {
-  const text = normalize(name);
-  const type =
-    TYPES.find(item => text.includes(normalize(item))) ||
-    (text.includes("ipo") ? "IPO" :
-     text.includes("seguro") || text.includes("apolice") ? "Seguro" :
-     text.includes("carta verde") ? "Carta Verde" :
-     text.includes("licenca") || text.includes("tvde") ? "Licença TVDE" :
-     text.includes("cartao cidadao") ? "Cartão de Cidadão" :
-     text.includes("carta conducao") ? "Carta de Condução" :
-     text.includes("dua") || text.includes("livrete") ? "DUA" : "Outros");
-
-  const dates = [
-    name.match(/(?:^|[^0-9])(20\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?:[^0-9]|$)/),
-    name.match(/(?:^|[^0-9])(0[1-9]|[12]\d|3[01])[-_](0[1-9]|1[0-2])[-_](20\d{2})(?:[^0-9]|$)/)
-  ];
-  const expiryDate = dates[0] ? `${dates[0][1]}-${dates[0][2]}-${dates[0][3]}` :
-    dates[1] ? `${dates[1][3]}-${dates[1][2]}-${dates[1][1]}` : null;
-
-  return { type, expiryDate };
-}
 
 async function token(serviceAccount: any) {
   const now = Math.floor(Date.now() / 1000);
@@ -87,24 +59,17 @@ Deno.serve(async request => {
 
     if (metadata.trashed) throw new Error("O ficheiro está no lixo do Google Drive.");
 
-    const classification = classify(metadata.name);
-    const { data: vehicles, error: vehicleError } = await supabase.from("vehicles").select("id,plate");
+    const { data: vehicles, count: vehicleCount, error: vehicleError } = await supabase.from("vehicles").select("id,plate", { count: "exact" });
     if (vehicleError) throw vehicleError;
-    const { data: drivers, error: driverError } = await supabase.from("drivers").select("id,full_name,name");
+    const { data: drivers, count: driverCount, error: driverError } = await supabase.from("drivers").select("id,full_name,name", { count: "exact" });
     if (driverError) throw driverError;
+    if (!Array.isArray(vehicles) || !Array.isArray(drivers) ||
+        vehicleCount !== vehicles.length || driverCount !== drivers.length) {
+      throw new Error("Cadastro de viaturas ou motoristas incompleto; importação suspensa.");
+    }
 
-    const normalizedName = plate(metadata.name);
-    const vehicle = (vehicles || []).find((item: any) => normalizedName.includes(plate(item.plate)));
-    const normalizedText = normalize(metadata.name);
-    const driver = (drivers || [])
-      .filter((item: any) => item.full_name || item.name)
-      .sort((a: any, b: any) => String(b.full_name || b.name).length - String(a.full_name || a.name).length)
-      .find((item: any) => normalizedText.includes(normalize(item.full_name || item.name)));
-
-    const privateKeywords = ["contrato", "contratacao", "prestacao", "cartao cidadao", "carta conducao"];
-    const isPrivate = Boolean(driver && (classification.type === "Contrato" || privateKeywords.some(k => normalizedText.includes(k))));
-    const vehicleId = isPrivate ? null : vehicle?.id || null;
-    const driverId = isPrivate ? driver?.id || null : null;
+    const classification = resolveDriveDocumentOwner(metadata.name, vehicles || [], drivers || []);
+    const { vehicleId, driverId } = classification;
 
     const { data: existing } = await supabase.from("documents").select("id").eq("drive_file_id", fileId).maybeSingle();
     if (existing?.id) return new Response(JSON.stringify({ ok: true, duplicate: true, documentId: existing.id }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });

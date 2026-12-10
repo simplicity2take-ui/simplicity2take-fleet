@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolveDriveDocumentOwner } from "../drive-document-owner.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -6,40 +7,11 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS"
 };
 
-const TYPES = ["DUA", "Seguro", "Carta Verde", "IPO", "Licença TVDE", "Carta de Condução", "Cartão de Cidadão", "Contrato", "Outros"];
-
-function normalize(value: string) {
-  return String(value || "").toLowerCase().normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s-]/g, " ")
-    .replace(/\s+/g, " ").trim();
-}
-function plate(value: string) {
-  return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-}
 function b64(value: ArrayBuffer | string) {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : new Uint8Array(value);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function classify(name: string) {
-  const text = normalize(name);
-  const type =
-    TYPES.find(item => text.includes(normalize(item))) ||
-    (text.includes("ipo") ? "IPO" :
-     text.includes("seguro") || text.includes("apolice") ? "Seguro" :
-     text.includes("carta verde") ? "Carta Verde" :
-     text.includes("licenca") || text.includes("tvde") ? "Licença TVDE" :
-     text.includes("cartao cidadao") ? "Cartão de Cidadão" :
-     text.includes("carta conducao") ? "Carta de Condução" :
-     text.includes("dua") || text.includes("livrete") ? "DUA" : "Outros");
-
-  const ymd = name.match(/(?:^|[^0-9])(20\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?:[^0-9]|$)/);
-  const dmy = name.match(/(?:^|[^0-9])(0[1-9]|[12]\d|3[01])[-_](0[1-9]|1[0-2])[-_](20\d{2})(?:[^0-9]|$)/);
-  const expiryDate = ymd ? `${ymd[1]}-${ymd[2]}-${ymd[3]}` :
-    dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : null;
-  return { type, expiryDate };
 }
 
 async function googleToken(serviceAccount: any) {
@@ -118,12 +90,16 @@ Deno.serve(async request => {
     const accessToken = await googleToken(JSON.parse(serviceAccountJson));
     const files = await listDriveFiles(accessToken, inboxId);
 
-    const [{ data: vehicles, error: vehicleError }, { data: drivers, error: driverError }] = await Promise.all([
-      supabase.from("vehicles").select("id,plate"),
-      supabase.from("drivers").select("id,full_name,name")
+    const [{ data: vehicles, count: vehicleCount, error: vehicleError }, { data: drivers, count: driverCount, error: driverError }] = await Promise.all([
+      supabase.from("vehicles").select("id,plate", { count: "exact" }),
+      supabase.from("drivers").select("id,full_name,name", { count: "exact" })
     ]);
     if (vehicleError) throw vehicleError;
     if (driverError) throw driverError;
+    if (!Array.isArray(vehicles) || !Array.isArray(drivers) ||
+        vehicleCount !== vehicles.length || driverCount !== drivers.length) {
+      throw new Error("Cadastro de viaturas ou motoristas incompleto; importação suspensa.");
+    }
 
     let imported = 0, duplicates = 0, unmatched = 0, failed = 0;
     const results: any[] = [];
@@ -136,21 +112,10 @@ Deno.serve(async request => {
           continue;
         }
 
-        const classification = classify(file.name);
-        const normalizedName = plate(file.name);
-        const vehicle = (vehicles || []).find((item: any) => normalizedName.includes(plate(item.plate)));
-        const normalizedText = normalize(file.name);
-        const driver = (drivers || [])
-          .filter((item: any) => item.full_name || item.name)
-          .sort((a: any, b: any) => String(b.full_name || b.name).length - String(a.full_name || a.name).length)
-          .find((item: any) => normalizedText.includes(normalize(item.full_name || item.name)));
-
-        const privateKeywords = ["contrato", "contratacao", "prestacao", "cartao cidadao", "carta conducao"];
-        const isPrivate = Boolean(driver && (classification.type === "Contrato" || privateKeywords.some(k => normalizedText.includes(k))));
-        const vehicleId = isPrivate ? null : vehicle?.id || null;
-        const driverId = isPrivate ? driver?.id || null : null;
-
-        if (!vehicle && !driver) unmatched++;
+        const classification = resolveDriveDocumentOwner(file.name, vehicles || [], drivers || []);
+        const { vehicleId, driverId } = classification;
+        const matched = Boolean(vehicleId || driverId);
+        if (!matched) unmatched++;
 
         const { data: saved, error } = await supabase.from("documents").insert({
           name: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
@@ -167,7 +132,7 @@ Deno.serve(async request => {
 
         if (error) throw error;
         imported++;
-        results.push({ file: file.name, documentId: saved.id, type: classification.type, vehicleId, driverId, matched: Boolean(vehicle || driver) });
+        results.push({ file: file.name, documentId: saved.id, type: classification.type, vehicleId, driverId, matched });
       } catch (error) {
         failed++;
         results.push({ file: file.name, error: error?.message || "Erro" });

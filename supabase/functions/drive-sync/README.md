@@ -21,7 +21,7 @@ Examples:
 - `Carta-Conducao-Joao Silva-2030-01-10.pdf` → private driver document
 - `Cartao-Cidadao-Joao Silva-2031-02-20.pdf` → private driver document
 
-The worker matches vehicle plates and driver names against the portal database. Documents without a match are still imported without an owner so the administrator can review them.
+Both import paths use a shared conservative filename convention: recognized type prefix, exact owner identity, and optional valid calendar date suffix. A vehicle plate must match exactly after normalization; a personal document requires the complete multi-word driver name. Duplicate matches, invalid dates, unknown types and partial names remain unassigned for administrator review. Incomplete database catalogues suspend ingestion. A filename is not proof of document identity or expiry: the administrator must verify these before relying on them.
 
 ## Automation
 
@@ -33,4 +33,4 @@ Header:
 
 `x-s2t-sync-secret: <DRIVE_SYNC_SECRET>`
 
-A 5–15 minute interval is appropriate for operational document ingestion.
+Do not enable scheduling before isolated homologation and approval.

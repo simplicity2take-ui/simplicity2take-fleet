@@ -208,3 +208,7 @@ A lista principal não mostrava o estado da viatura, embora mantivesse as fichas
 ### Revogação da autorização durante a importação Uber (10 de dezembro)
 
 O importador candidato voltava a utilizar o service role depois da leitura sem confirmar se o administrador continuava autorizado. Revalida agora o mesmo token e identidade antes de cada escrita dos oito tipos de relatório e antes das duas pré-visualizações. O ensaio cobre sessão revogada, identidade distinta, desativação, mudança de papel e erro de leitura do perfil, com ausência de escrita e registo de falha. A verificação não é atómica com o pedido à base de dados nem cancela um pedido já iniciado; a integração real permanece por homologar.
+
+### Continuidade da sessão no importador Uber (10 de dezembro)
+
+Os portais passam a ligar a seleção do CSV à sessão administrativa que a iniciou. Depois de ler o ficheiro, validam a identidade da sessão e usam explicitamente o mesmo bearer nas chamadas de pré-visualização e gravação. Se a conta, geração ou perfil mudar durante leitura, confirmação ou resposta, a operação antiga deixa de avançar e não apresenta resultados na nova sessão. Bloqueiam operações concorrentes no mesmo portal e distinguem gravação confirmada de falha de atualização da lista. O ensaio cobre os dois portais com respostas fictícias. Não cancela um pedido já transmitido, não é um bloqueio global entre dispositivos e não substitui a homologação do fornecedor.

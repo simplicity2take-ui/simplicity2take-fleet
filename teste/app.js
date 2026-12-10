@@ -2095,130 +2095,168 @@ function inferUberReportPeriod(fileName) {
 }
 
 async function importUberReport(type, input, periodStart = "", periodEnd = "", dryRun = false) {
-  const file = input?.files?.[0];
-  if (!file) throw new Error("Selecione um ficheiro CSV.");
-  const inferred = inferUberReportPeriod(file.name);
-  const text = await file.text();
-  const inferredPeriod = { start: periodStart || inferred.start, end: periodEnd || inferred.end };
-  if (type === "activity" && (!inferredPeriod.start || !inferredPeriod.end)) {
-    throw new Error("O CSV de atividade precisa de um período válido no nome: AAAAMMDD-AAAAMMDD. A importação não foi guardada.");
+  const generation = state.sessionGeneration;
+  const actor = state.sessionUserId;
+  const isCurrent = () => actor && state.sessionGeneration === generation &&
+    state.sessionUserId === actor && state.profile?.id === actor &&
+    state.profile.role === "admin" && state.profile.status === "Ativo";
+  if (!isCurrent()) return;
+  if (state.uberReportImport?.generation === generation) {
+    throw new Error("Já existe uma importação ou pré-visualização Uber em curso.");
   }
-  if (type === "trip_activity" && !dryRun) {
-    const previewQuery = new URLSearchParams({ type, dry_run: "true" });
-    if (inferredPeriod.start) previewQuery.set("period_start", inferredPeriod.start);
-    if (inferredPeriod.end) previewQuery.set("period_end", inferredPeriod.end);
-    const { data: previewData, error: previewError } = await supabaseClient.functions.invoke("uber-report-import?" + previewQuery.toString(), {
-      body: text,
-      headers: { "Content-Type": "text/csv" }
-    });
-    if (previewError) throw previewError;
-    if (!previewData?.ok) throw new Error(previewData?.error || "Não foi possível validar o CSV de viagens antes da importação.");
-    const preview = previewData.result || {};
-    if (Number(preview.validTrips || 0) <= 0) {
-      throw new Error("Importação bloqueada: a pré-visualização não encontrou viagens válidas.");
+  const operation = { generation };
+  state.uberReportImport = operation;
+  try {
+    const file = input?.files?.[0];
+    if (!file) throw new Error("Selecione um ficheiro CSV.");
+    const inferred = inferUberReportPeriod(file.name);
+    const text = await file.text();
+    if (!isCurrent()) return;
+    const inferredPeriod = { start: periodStart || inferred.start, end: periodEnd || inferred.end };
+    if (type === "activity" && (!inferredPeriod.start || !inferredPeriod.end)) {
+      throw new Error("O CSV de atividade precisa de um período válido no nome: AAAAMMDD-AAAAMMDD. A importação não foi guardada.");
     }
-    const confirmation = [
-      "CONFIRMAR IMPORTAÇÃO DE VIAGENS UBER",
-      "",
-      "Linhas no CSV: " + (preview.totalRows ?? 0),
-      "Viagens válidas: " + (preview.validTrips ?? 0),
-      "Viagens únicas: " + (preview.uniqueTrips ?? 0),
-      "Linhas repetidas no CSV (serão deduplicadas): " + (preview.duplicateRowsInCsv ?? 0),
-      "Já existentes (serão atualizadas sem duplicar): " + (preview.alreadyImported ?? 0),
-      "Novas viagens previstas: " + (preview.newTrips ?? 0),
-      "Associadas a motoristas: " + (preview.linkedDrivers ?? 0),
-      "Sem motorista associado: " + (preview.unlinkedDrivers ?? 0),
-      "Associadas a viaturas: " + (preview.linkedVehicles ?? 0),
-      "Sem viatura associada: " + (preview.unlinkedVehicles ?? 0),
-      "",
-      "ATENÇÃO: viagens sem motorista/viatura associado serão importadas sem essa ligação. Importa primeiro o Estado do motorista Uber para melhorar a correspondência.",
-      "Confirma apenas se reviu estes números."
-    ].join("\n");
-    if (!window.confirm(confirmation)) return;
-  }
-  if (type === "status" && !dryRun) {
-    const previewQuery = new URLSearchParams({ type, dry_run: "true" });
-    if (inferredPeriod.start) previewQuery.set("period_start", inferredPeriod.start);
-    if (inferredPeriod.end) previewQuery.set("period_end", inferredPeriod.end);
-    const { data: previewData, error: previewError } = await supabaseClient.functions.invoke("uber-report-import?" + previewQuery.toString(), {
-      body: text,
-      headers: { "Content-Type": "text/csv" }
-    });
-    if (previewError) throw previewError;
-    if (!previewData?.ok) throw new Error(previewData?.error || "Não foi possível validar o CSV antes da importação.");
-    const preview = previewData.result || {};
-    if (Number(preview.ambiguousMatches || 0) > 0 || Number(preview.duplicateUuidRows || 0) > 0) {
-      throw new Error("Importação bloqueada por segurança: foram detetadas " + (preview.ambiguousMatches || 0) + " correspondências ambíguas e " + (preview.duplicateUuidRows || 0) + " linhas com UUID repetido. Corrija/reveja o CSV e volte a pré-visualizar antes de importar.");
+    const { data: sessionData, error: sessionError } = await supabaseClient.auth.getSession();
+    if (!isCurrent()) return;
+    if (sessionError) throw sessionError;
+    const session = sessionData?.session;
+    if (!session?.access_token || session.user?.id !== actor) {
+      throw new Error("Sessão alterada. Volte a selecionar o relatório Uber.");
     }
-    const confirmation = [
-      "CONFIRMAR IMPORTAÇÃO DO ESTADO UBER",
-      "",
-      "Linhas no CSV: " + (preview.totalRows ?? 0),
-      "Linha(s) da própria empresa a ignorar: " + (preview.organizationRowsSkipped ?? 0),
-      "Motoristas elegíveis: " + (preview.eligibleRows ?? 0),
-      "Motoristas existentes a atualizar: " + (preview.matchedExisting ?? 0),
-      "Novos registos previstos: " + (preview.wouldCreate ?? 0),
-      "",
-      "ATENÇÃO: nos motoristas correspondentes, a importação pode atualizar o UUID Uber, nome, email e telefone com os valores do relatório.",
-      "Só prossiga se reviu o relatório e aceita estas alterações.",
-      "",
-      "Não serão importados CSVs com correspondências ambíguas ou UUIDs repetidos."
-    ].join("\n");
-    if (!window.confirm(confirmation)) return;
+    // Pin the bearer to the actor that selected the CSV. A later auth refresh or
+    // account switch must never submit the old CSV under a newly selected account.
+    const headers = { "Content-Type": "text/csv", Authorization: "Bearer " + session.access_token };
+    if (type === "trip_activity" && !dryRun) {
+      const previewQuery = new URLSearchParams({ type, dry_run: "true" });
+      if (inferredPeriod.start) previewQuery.set("period_start", inferredPeriod.start);
+      if (inferredPeriod.end) previewQuery.set("period_end", inferredPeriod.end);
+      const { data: previewData, error: previewError } = await supabaseClient.functions.invoke("uber-report-import?" + previewQuery.toString(), {
+        body: text,
+        headers
+      });
+      if (!isCurrent()) return;
+      if (previewError) throw previewError;
+      if (!previewData?.ok) throw new Error(previewData?.error || "Não foi possível validar o CSV de viagens antes da importação.");
+      const preview = previewData.result || {};
+      if (Number(preview.validTrips || 0) <= 0) {
+        throw new Error("Importação bloqueada: a pré-visualização não encontrou viagens válidas.");
+      }
+      const confirmation = [
+        "CONFIRMAR IMPORTAÇÃO DE VIAGENS UBER",
+        "",
+        "Linhas no CSV: " + (preview.totalRows ?? 0),
+        "Viagens válidas: " + (preview.validTrips ?? 0),
+        "Viagens únicas: " + (preview.uniqueTrips ?? 0),
+        "Linhas repetidas no CSV (serão deduplicadas): " + (preview.duplicateRowsInCsv ?? 0),
+        "Já existentes (serão atualizadas sem duplicar): " + (preview.alreadyImported ?? 0),
+        "Novas viagens previstas: " + (preview.newTrips ?? 0),
+        "Associadas a motoristas: " + (preview.linkedDrivers ?? 0),
+        "Sem motorista associado: " + (preview.unlinkedDrivers ?? 0),
+        "Associadas a viaturas: " + (preview.linkedVehicles ?? 0),
+        "Sem viatura associada: " + (preview.unlinkedVehicles ?? 0),
+        "",
+        "ATENÇÃO: viagens sem motorista/viatura associado serão importadas sem essa ligação. Importa primeiro o Estado do motorista Uber para melhorar a correspondência.",
+        "Confirma apenas se reviu estes números."
+      ].join("\n");
+      if (!window.confirm(confirmation)) return;
+    }
+    if (type === "status" && !dryRun) {
+      const previewQuery = new URLSearchParams({ type, dry_run: "true" });
+      if (inferredPeriod.start) previewQuery.set("period_start", inferredPeriod.start);
+      if (inferredPeriod.end) previewQuery.set("period_end", inferredPeriod.end);
+      const { data: previewData, error: previewError } = await supabaseClient.functions.invoke("uber-report-import?" + previewQuery.toString(), {
+        body: text,
+        headers
+      });
+      if (!isCurrent()) return;
+      if (previewError) throw previewError;
+      if (!previewData?.ok) throw new Error(previewData?.error || "Não foi possível validar o CSV antes da importação.");
+      const preview = previewData.result || {};
+      if (Number(preview.ambiguousMatches || 0) > 0 || Number(preview.duplicateUuidRows || 0) > 0) {
+        throw new Error("Importação bloqueada por segurança: foram detetadas " + (preview.ambiguousMatches || 0) + " correspondências ambíguas e " + (preview.duplicateUuidRows || 0) + " linhas com UUID repetido. Corrija/reveja o CSV e volte a pré-visualizar antes de importar.");
+      }
+      const confirmation = [
+        "CONFIRMAR IMPORTAÇÃO DO ESTADO UBER",
+        "",
+        "Linhas no CSV: " + (preview.totalRows ?? 0),
+        "Linha(s) da própria empresa a ignorar: " + (preview.organizationRowsSkipped ?? 0),
+        "Motoristas elegíveis: " + (preview.eligibleRows ?? 0),
+        "Motoristas existentes a atualizar: " + (preview.matchedExisting ?? 0),
+        "Novos registos previstos: " + (preview.wouldCreate ?? 0),
+        "",
+        "ATENÇÃO: nos motoristas correspondentes, a importação pode atualizar o UUID Uber, nome, email e telefone com os valores do relatório.",
+        "Só prossiga se reviu o relatório e aceita estas alterações.",
+        "",
+        "Não serão importados CSVs com correspondências ambíguas ou UUIDs repetidos."
+      ].join("\n");
+      if (!window.confirm(confirmation)) return;
+    }
+    if (!isCurrent()) return;
+    const query = new URLSearchParams({ type });
+    const start = periodStart || inferred.start;
+    const end = periodEnd || inferred.end;
+    if (start) query.set("period_start", start);
+    if (end) query.set("period_end", end);
+    if (dryRun) query.set("dry_run", "true");
+    const { data, error } = await supabaseClient.functions.invoke("uber-report-import?" + query.toString(), {
+      body: text,
+      headers
+    });
+    if (!isCurrent()) return;
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || "Não foi possível importar o relatório Uber.");
+    if (dryRun) {
+      const result = data.result || {};
+      const lines = type === "status" ? [
+        "PRÉ-VISUALIZAÇÃO — ESTADO DOS MOTORISTAS UBER",
+        "",
+        `Linhas no CSV: ${result.totalRows ?? 0}`,
+        `Linha(s) da própria empresa ignorada(s): ${result.organizationRowsSkipped ?? 0}`,
+        `Motoristas elegíveis (ACTIVE/ACCEPTED): ${result.eligibleRows ?? 0}`,
+        `Correspondências com motoristas existentes: ${result.matchedExisting ?? 0}`,
+        `Novos registos que seriam criados: ${result.wouldCreate ?? 0}`,
+        `Correspondências ambíguas (rever antes de importar): ${result.ambiguousMatches ?? 0}`,
+        `Linhas ignoradas por estado/UUID: ${result.skippedRows ?? 0}`,
+        `UUIDs repetidos no CSV: ${result.duplicateUuidRows ?? 0}`,
+        "",
+        "Esta pré-visualização não guardou nem alterou dados."
+      ] : [
+        "PRÉ-VISUALIZAÇÃO — VIAGENS UBER",
+        "",
+        `Linhas no CSV: ${result.totalRows ?? 0}`,
+        `Viagens válidas: ${result.validTrips ?? 0}`,
+        `Viagens únicas: ${result.uniqueTrips ?? 0}`,
+        `Linhas repetidas no próprio CSV: ${result.duplicateRowsInCsv ?? 0}`,
+        `Já existentes na base de dados: ${result.alreadyImported ?? 0}`,
+        `Novas viagens previstas: ${result.newTrips ?? 0}`,
+        `Associadas a motoristas: ${result.linkedDrivers ?? 0}`,
+        `Sem motorista associado: ${result.unlinkedDrivers ?? 0}`,
+        `Associadas a viaturas: ${result.linkedVehicles ?? 0}`,
+        `Sem viatura associada: ${result.unlinkedVehicles ?? 0}`,
+        `Viagens concluídas: ${result.completedTrips ?? 0}`,
+        "",
+        "Esta pré-visualização não guardou nem alterou dados."
+      ];
+      alert(lines.join("\n"));
+      return data;
+    }
+    try {
+      await loadBackendData();
+      if (!isCurrent()) return;
+      renderApp();
+    } catch {
+      if (isCurrent()) showToast("Relatório Uber guardado, mas não foi possível atualizar a lista. Atualize a página antes de repetir a importação.");
+      return;
+    }
+    const saved = data.result?.saved ?? 0;
+    if (type === "status") showToast(`Uber: ${data.result?.matched ?? 0} atualizados, ${data.result?.created ?? 0} novos; ${data.result?.organizationRowsSkipped ?? 0} linha(s) da empresa ignorada(s).`);
+    else if (type === "trip_activity") showToast(`Uber: ${saved} viagens importadas; ${data.result?.linkedDrivers ?? 0} ligadas a motoristas e ${data.result?.linkedVehicles ?? 0} a viaturas; ${data.result?.duplicateRowsInCsv ?? 0} linhas repetidas ignoradas.`);
+    else showToast(`Relatório Uber importado: ${saved} registos.`);
+  } catch (error) {
+    if (isCurrent()) throw error;
+  } finally {
+    if (state.uberReportImport === operation) state.uberReportImport = null;
   }
-  const query = new URLSearchParams({ type });
-  const start = periodStart || inferred.start;
-  const end = periodEnd || inferred.end;
-  if (start) query.set("period_start", start);
-  if (end) query.set("period_end", end);
-  if (dryRun) query.set("dry_run", "true");
-  const { data, error } = await supabaseClient.functions.invoke("uber-report-import?" + query.toString(), {
-    body: text,
-    headers: { "Content-Type": "text/csv" }
-  });
-  if (error) throw error;
-  if (!data?.ok) throw new Error(data?.error || "Não foi possível importar o relatório Uber.");
-  if (dryRun) {
-    const result = data.result || {};
-    const lines = type === "status" ? [
-      "PRÉ-VISUALIZAÇÃO — ESTADO DOS MOTORISTAS UBER",
-      "",
-      `Linhas no CSV: ${result.totalRows ?? 0}`,
-      `Linha(s) da própria empresa ignorada(s): ${result.organizationRowsSkipped ?? 0}`,
-      `Motoristas elegíveis (ACTIVE/ACCEPTED): ${result.eligibleRows ?? 0}`,
-      `Correspondências com motoristas existentes: ${result.matchedExisting ?? 0}`,
-      `Novos registos que seriam criados: ${result.wouldCreate ?? 0}`,
-      `Correspondências ambíguas (rever antes de importar): ${result.ambiguousMatches ?? 0}`,
-      `Linhas ignoradas por estado/UUID: ${result.skippedRows ?? 0}`,
-      `UUIDs repetidos no CSV: ${result.duplicateUuidRows ?? 0}`,
-      "",
-      "Esta pré-visualização não guardou nem alterou dados."
-    ] : [
-      "PRÉ-VISUALIZAÇÃO — VIAGENS UBER",
-      "",
-      `Linhas no CSV: ${result.totalRows ?? 0}`,
-      `Viagens válidas: ${result.validTrips ?? 0}`,
-      `Viagens únicas: ${result.uniqueTrips ?? 0}`,
-      `Linhas repetidas no próprio CSV: ${result.duplicateRowsInCsv ?? 0}`,
-      `Já existentes na base de dados: ${result.alreadyImported ?? 0}`,
-      `Novas viagens previstas: ${result.newTrips ?? 0}`,
-      `Associadas a motoristas: ${result.linkedDrivers ?? 0}`,
-      `Sem motorista associado: ${result.unlinkedDrivers ?? 0}`,
-      `Associadas a viaturas: ${result.linkedVehicles ?? 0}`,
-      `Sem viatura associada: ${result.unlinkedVehicles ?? 0}`,
-      `Viagens concluídas: ${result.completedTrips ?? 0}`,
-      "",
-      "Esta pré-visualização não guardou nem alterou dados."
-    ];
-    alert(lines.join("\n"));
-    return data;
-  }
-  await loadBackendData();
-  renderApp();
-  const saved = data.result?.saved ?? 0;
-  if (type === "status") showToast(`Uber: ${data.result?.matched ?? 0} atualizados, ${data.result?.created ?? 0} novos; ${data.result?.organizationRowsSkipped ?? 0} linha(s) da empresa ignorada(s).`);
-  else if (type === "trip_activity") showToast(`Uber: ${saved} viagens importadas; ${data.result?.linkedDrivers ?? 0} ligadas a motoristas e ${data.result?.linkedVehicles ?? 0} a viaturas; ${data.result?.duplicateRowsInCsv ?? 0} linhas repetidas ignoradas.`);
-  else showToast(`Relatório Uber importado: ${saved} registos.`);
 }
 
 function renderSettings() {

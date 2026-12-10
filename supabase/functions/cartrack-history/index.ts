@@ -4,6 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.105.4";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://fleet.simplicity2take.com",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Cache-Control": "private, no-store",
 };
 
 const BASE = "https://fleetapi-pt.cartrack.com/rest";
@@ -55,17 +56,34 @@ Deno.serve(async (req) => {
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const supabase = createClient(supabaseUrl, serviceKey);
   const cronKey = req.headers.get("x-cartrack-sync-key");
-  if (cronKey) {
-    const { data: allowed, error } = await supabase.rpc("verify_cartrack_sync_key", { candidate: cronKey });
-    if (error || allowed !== true) return new Response(JSON.stringify({success:false,error:"Não autorizado."}), {status:403,headers:{...corsHeaders,"Content-Type":"application/json"}});
-  } else {
-    const token = req.headers.get("Authorization")?.replace(/^Bearer /i, "");
-    if (!token) return new Response(JSON.stringify({success:false,error:"Não autenticado."}), {status:401,headers:{...corsHeaders,"Content-Type":"application/json"}});
-    const {data: {user}, error} = await supabase.auth.getUser(token);
-    if (error || !user) return new Response(JSON.stringify({success:false,error:"Sessão inválida."}), {status:401,headers:{...corsHeaders,"Content-Type":"application/json"}});
-    const {data: profile, error: profileError} = await supabase.from("profiles").select("role,status").eq("id", user.id).maybeSingle();
-    if (profileError || profile?.role !== "admin" || profile?.status !== "Ativo") return new Response(JSON.stringify({success:false,error:"Apenas o administrador pode sincronizar."}), {status:403,headers:{...corsHeaders,"Content-Type":"application/json"}});
+  const token = req.headers.get("Authorization")?.replace(/^Bearer /i, "");
+  let authorizedUserId: string | null = null;
+  const denied = (error: string, status: number) => new Response(JSON.stringify({success:false,error}), {
+    status,headers:{...corsHeaders,"Content-Type":"application/json"}
+  });
+  async function checkAuthorization(): Promise<Response | null> {
+    try {
+      if (cronKey) {
+        const { data: allowed, error } = await supabase.rpc("verify_cartrack_sync_key", { candidate: cronKey });
+        return error || allowed !== true ? denied("Não autorizado.", 403) : null;
+      }
+      if (!token) return denied("Não autenticado.", 401);
+      const {data: {user}, error} = await supabase.auth.getUser(token);
+      if (error || !user || (authorizedUserId !== null && user.id !== authorizedUserId)) {
+        return denied("Sessão inválida.", 401);
+      }
+      const {data: profile, error: profileError} = await supabase.from("profiles").select("role,status").eq("id", user.id).maybeSingle();
+      if (profileError || profile?.role !== "admin" || profile?.status !== "Ativo") {
+        return denied("Apenas o administrador pode sincronizar.", 403);
+      }
+      authorizedUserId = user.id;
+      return null;
+    } catch {
+      return denied("Não foi possível verificar a autorização.", 503);
+    }
   }
+  const initialDenial = await checkAuthorization();
+  if (initialDenial) return initialDenial;
   const username = Deno.env.get("CARTRACK_USERNAME");
   const password = Deno.env.get("CARTRACK_PASSWORD");
 
@@ -106,7 +124,13 @@ Deno.serve(async (req) => {
       durationSeconds:trip.trip_duration_seconds == null ? null : Number(trip.trip_duration_seconds),
       duration:trip.trip_duration ?? null
     }));
+    const tripDenial = await checkAuthorization();
+    if (tripDenial) return tripDenial;
     const roster = body.includeVehicleRoster === true && page === 1 ? await registeredPlates(headers) : undefined;
+    if (body.includeVehicleRoster === true && page === 1) {
+      const rosterDenial = await checkAuthorization();
+      if (rosterDenial) return rosterDenial;
+    }
     return new Response(JSON.stringify({success:true,trips,registeredPlates:roster,meta:payload.meta ?? null,start:start.toISOString(),end:end.toISOString(),privateTripsIncluded:false}),{status:200,headers:{...corsHeaders,"Content-Type":"application/json"}});
   } catch {
     return new Response(JSON.stringify({success:false,error:"Não foi possível consultar o histórico da Cartrack. Tenta novamente mais tarde."}),{status:502,headers:{...corsHeaders,"Content-Type":"application/json"}});

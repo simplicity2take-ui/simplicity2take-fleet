@@ -221,6 +221,7 @@ Deno.serve(async (req) => {
       }
       const vehiclesByUuid = new Map(vehicleRows.filter((item: any) => item.uber_vehicle_uuid).map((item: any) => [item.uber_vehicle_uuid, item.id]));
       const vehiclesByPlate = new Map(vehicleRows.filter((item: any) => item.plate).map((item: any) => [String(item.plate).replace(/[^A-Z0-9]/gi, "").toUpperCase(), item.id]));
+      const importObservedAt = new Date().toISOString();
       const normalized = rows.map(r => {
         const tripId = (r["UUID da viagem"] || "").trim();
         const driverUuid = (r["UUID do motorista"] || "").trim();
@@ -233,7 +234,7 @@ Deno.serve(async (req) => {
         const requestedAt = localLisbonTimestamp(r["Hora do pedido de viagem"] || "");
         const arrivedAt = localLisbonTimestamp(r["Hora de chegada da viagem"] || "");
         const completed = status === "completed";
-        return {
+        const record = {
           platform: "uber",
           source_trip_id: tripId,
           driver_id: matchedDriverId,
@@ -247,11 +248,28 @@ Deno.serve(async (req) => {
           dropoff_at: completed ? arrivedAt : null,
           finished_at: completed ? arrivedAt : null,
           ride_distance_km: numberValue(r["Distância da viagem"] || ""),
-          observed_at: arrivedAt || requestedAt || new Date().toISOString()
+          observed_at: arrivedAt || requestedAt || importObservedAt
         };
-      }).filter(r => r.source_trip_id);
+        // Include source facts used for matching even if they are not persisted.
+        // A single report must not choose a driver, vehicle or service time
+        // depending on the order of contradictory rows.
+        const signature = JSON.stringify([record, normalizePersonName(driverName), requestedAt, arrivedAt]);
+        return { record, signature };
+      }).filter(r => r.record.source_trip_id);
       if (!normalized.length) throw new Error("O CSV não contém UUIDs de viagem válidos.");
-      const uniqueTrips = Array.from(new Map(normalized.map((row: any) => [row.source_trip_id, row])).values());
+      const uniqueByReference = new Map<string, (typeof normalized)[number]>();
+      const conflictingReferences = new Set<string>();
+      for (const row of normalized) {
+        const reference = row.record.source_trip_id;
+        const previous = uniqueByReference.get(reference);
+        if (!previous) uniqueByReference.set(reference, row);
+        else if (previous.signature !== row.signature) conflictingReferences.add(reference);
+      }
+      if (conflictingReferences.size) {
+        throw new Error("Importação bloqueada: " + conflictingReferences.size +
+          " referência(s) de viagem repetida(s) com dados contraditórios. Reveja o CSV; nenhum dado foi guardado.");
+      }
+      const uniqueTrips = Array.from(uniqueByReference.values(), row => row.record);
       const duplicateRowsInCsv = normalized.length - uniqueTrips.length;
       const linkedDrivers = uniqueTrips.filter((r: any) => r.driver_id).length;
       const linkedVehicles = uniqueTrips.filter((r: any) => r.vehicle_id).length;

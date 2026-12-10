@@ -73,6 +73,36 @@ const writes=()=>calls.filter(c=>c.method==='POST');
   assert.equal(denied.status,403);assert.equal(writes().length,0);
   assert.equal((await denied.json()).result,undefined);
  }
+ const tripHeader='UUID da viagem,UUID do motorista,Nome próprio do motorista,Apelido do motorista,UUID do veículo,Matrícula,Estado da viagem,Hora do pedido de viagem,Hora de chegada da viagem,Distância da viagem';
+ const tripId='11111111-1111-4111-8111-111111111111';
+ const baseTrip=[tripId,'driver-a','Teste','Motorista','vehicle-a','AA-00-AA','completed','2026-11-10 09:00:00','2026-11-10 09:15:00','5.5'];
+ const anotherTrip=['22222222-2222-4222-8222-222222222222',...baseTrip.slice(1)];
+ const csvTrips=rows=>[tripHeader,...rows.map(row=>row.join(','))].join('\n');
+ const queryTrip='type=trip_activity';
+ for(const noDates of [false,true]){
+  const row=baseTrip.slice();if(noDates){row[7]='';row[8]='';}
+  for(const dry of [false,true]){
+   reset();const reply=await handler(request(queryTrip+(dry?'&dry_run=true':''),'POST',true,csvTrips([row,row,anotherTrip])));
+   assert.equal(reply.status,200);const payload=await reply.json();
+   assert.equal(payload.result.duplicateRowsInCsv,1);
+   if(dry){assert.equal(payload.result.uniqueTrips,2);assert.equal(writes().length,0);}
+   else{assert.equal(payload.result.saved,2);assert.equal(JSON.parse(writes()[0].body).length,2);}
+  }
+ }
+ for(const [index,value] of [[1,'driver-b'],[2,'Diferente'],[4,'vehicle-b'],[5,'BB-11-BB'],[6,'cancelled'],[7,'2026-11-10 09:01:00'],[8,'2026-11-10 09:16:00'],[9,'6.0']]){
+  const conflicting=baseTrip.slice();conflicting[index]=value;
+  for(const rows of [[baseTrip,conflicting,anotherTrip],[conflicting,baseTrip,anotherTrip]]){
+   for(const dry of [false,true]){
+    reset();const reply=await handler(request(queryTrip+(dry?'&dry_run=true':''),'POST',true,csvTrips(rows)));
+    assert.equal(reply.status,400,`field ${index}, preview ${dry}`);
+    const payload=await reply.json();
+    assert.match(payload.error,/1 referência.*dados contraditórios/);
+    assert.ok(!payload.error.includes(tripId));assert.equal(writes().length,0);
+    if(!dry)assert.equal(logs.at(-1).event,'platform_report_import_failed');
+   }
+  }
+ }
+ console.log('PASS Uber trip duplicates: equivalent rows deduplicated; conflicting driver, name, vehicle, plate, status, times and distance rejected in either order, preview and write');
  console.log('PASS reauthorization: eight report types and two previews, late session/identity/role/profile revocation, no writes');
  console.log('PASS Uber import: active-admin authorization before body/write, method/period guards, safe previews, trace hashes, failures and no asserted coverage or private CSV logs');
 })().catch(e=>{console.error(e);process.exitCode=1});

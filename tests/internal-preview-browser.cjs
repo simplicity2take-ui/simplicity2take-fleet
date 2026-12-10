@@ -11,8 +11,8 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
   const browser = await chromium.launch({executablePath:process.env.FLEET_CHROMIUM_PATH});
   try {
     execFileSync(process.execPath,[path.join(__dirname,'../tools/build-internal-preview.cjs'),folder]);
-    for (const scenario of ['conference','mileage','transactions','maintenance']) {
-      const page = await browser.newPage();
+    for (const scenario of ['conference','mileage','transactions','maintenance','driver']) {
+      const page = await browser.newPage(scenario==='driver'?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}:{});
       const outbound = [], errors = [];
       await page.route(/^https?:/i, route => {outbound.push(route.request().url()); return route.abort();});
       page.on('pageerror', error => errors.push(error.message));
@@ -68,6 +68,30 @@ const {chromium} = require(process.env.FLEET_PLAYWRIGHT_MODULE || 'playwright');
         await manual.getByText('Falta leitura CarTrack próxima',{exact:true}).waitFor();
         assert.doesNotMatch(await manual.innerText(),/km · Ficha de turno/);
         await tracked.getByText('120.00 km · CarTrack',{exact:true}).waitFor();
+      } else if (scenario === 'driver') {
+        await page.locator('#loginIdentifier').fill('driver@example.test');
+        await page.locator('#loginPassword').fill('incorrect-test-password');
+        await page.getByRole('button',{name:'Entrar',exact:true}).click();
+        await page.getByText('Email/telemóvel ou palavra-passe inválidos.',{exact:true}).waitFor();
+        await page.locator('#loginPassword').fill('synthetic-password');
+        await page.getByRole('button',{name:'Entrar',exact:true}).click();
+        await page.getByRole('heading',{name:'Pronto para começar'}).waitFor();
+        await page.locator('#nativeShiftQr').fill('c'.repeat(32));
+        await page.getByRole('button',{name:'Reconhecer viatura'}).click();
+        await page.getByText('Não foi possível reconhecer a viatura. Confirma o QR e a ligação.',{exact:true}).waitFor();
+        assert.equal(await page.getByRole('button',{name:'Iniciar turno',exact:true}).count(),0);
+        await page.locator('#nativeShiftQr').fill('a'.repeat(32));
+        await page.getByRole('button',{name:'Reconhecer viatura'}).click();
+        await page.getByRole('heading',{name:'AA-00-AA',exact:true}).waitFor();
+        await page.getByRole('button',{name:'Iniciar turno',exact:true}).click();
+        await page.getByRole('heading',{name:'Turno em curso'}).waitFor();
+        await page.reload();
+        await page.getByRole('heading',{name:'Turno em curso'}).waitFor();
+        await page.getByRole('button',{name:'Terminar turno',exact:true}).click();
+        await page.getByRole('heading',{name:'Pronto para começar'}).waitFor();
+        await page.getByText('Quilómetros Cartrack por confirmar',{exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>390),false);
+        assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('fixture-shifts')).length),1);
       } else {
         await page.locator('[data-view="vehicles"]').first().click();
         await page.locator('[data-edit-vehicle="car-test"]').click();

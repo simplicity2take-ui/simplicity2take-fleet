@@ -41,6 +41,11 @@ vm.runInNewContext(source,{Deno:{env:{get:()=> 'fixture'},serve:fn=>handler=fn},
    [[page(1,2,2,[])],null,[1]],
    [[page(1,1,2,['AA00AA'])],null,[1]],
    [[page(1,11,11,['AA00AA'])],null,[1]],
+   [[{...page(1,1,1,['AA00AA']),links:{next:'https://fixture.invalid/page2'}}],null,[1]],
+   [[{...page(1,1,1,['AA00AA']),meta:{current_page:1,last_page:1,total:1,next_page_url:'https://fixture.invalid/page2'}}],null,[1]],
+   [[{...first,data:[{registration:'AA00AA',vehicle_id:7}]},{...second,data:[{registration:'BB11BB',vehicle_id:'7'}]}],null,[1,2]],
+   [[{...page(1,1,1,['AA00AA']),data:[{registration:'AA00AA',vehicle_id:{}}]}],null,[1]],
+   [[{...first,data:[{registration:'AA00AA',vehicle_id:7}]},{...second,data:[{registration:'BB11BB',vehicle_id:'8'}]}],['AA00AA','BB11BB'],[1,2]],
    [[{data:[],meta:{}}],null,[1]]
  ]) {
    rosterPages=pages;

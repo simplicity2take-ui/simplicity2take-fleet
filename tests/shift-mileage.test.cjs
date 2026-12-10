@@ -210,3 +210,22 @@ test('repeated entries block both ambiguous declarations without affecting subse
     assert.ok(sessions([first,repeated]).every(s=>s.flags.includes('repeated_entry')));
   }
 });
+
+test('manual fallback requires a usable Cartrack roster and unambiguous registration strings',()=>{
+  for(const file of ['../shift-mileage.js','../teste/shift-mileage.js','../supabase/functions/shift-review/shift-mileage.js']){
+    const {mileage}=require(file);
+    const shift={flags:[],entry:{vehicle_plate:'AA-00-AA',registered_at:'2026-11-10T08:00:00Z',declared_odometer_km:10},
+      exit:{vehicle_plate:'AA-00-AA',registered_at:'2026-11-10T10:00:00Z',declared_odometer_km:35}};
+    for(const roster of [['aa-00-aa'],[' AA 00 AA '],[null],['---'],[{}],[123],['BB11BB',null]]){
+      const result=mileage(shift,[],false,roster);
+      assert.equal(result.distance,null,file+' '+JSON.stringify(roster));
+      assert.notEqual(result.source,'form');
+    }
+    for(const registration of [null,{},[],123,'---']){
+      assert.equal(mileage(shift,[{registration}],false,[]).distance,null,file);
+    }
+    for(const roster of [[],['bb-11-bb']])assert.equal(mileage(shift,[],false,roster).distance,25);
+    const readings=[{registration:'AA00AA',start:shift.entry.registered_at,end:shift.exit.registered_at,startOdometerKm:1000,endOdometerKm:1120}];
+    assert.equal(mileage(shift,readings,false,[null]).distance,120);
+  }
+});

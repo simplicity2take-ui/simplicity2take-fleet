@@ -127,7 +127,7 @@ Deno.serve(async (req) => {
     };
     const trips = payload.data.map((trip:any)=>({
       id:trip.trip_id,
-      registration:String(trip.registration || "").trim().toUpperCase(),
+      registration:typeof trip.registration === "string" ? trip.registration.trim().toUpperCase() : "",
       start:trip.start_timestamp ?? null,
       end:trip.end_timestamp ?? null,
       startOdometerKm:odometerKm(trip.start_odometer),

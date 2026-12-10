@@ -10,12 +10,13 @@ vm.runInNewContext(source,{Deno:{env:{get:()=> 'fixture'},serve:fn=>handler=fn},
     const payload=rosterPages?.[page-1];
     return payload ? new Response(JSON.stringify(payload)) : new Response(null,{status:503});
   }
-  return new Response(JSON.stringify({data:[{trip_id:1,registration:'AA-00-AA',start_odometer:123456000,end_odometer:123789500,start_coordinates:{latitude:1,longitude:2},start_location:'PRIVATE ADDRESS'},{trip_id:2,registration:'BB-00-BB',start_odometer:null,end_odometer:-1},{trip_id:3,registration:'CC-00-CC',start_odometer:'123',end_odometer:false}],meta:{last_page:1}}));}});
+  return new Response(JSON.stringify({data:[{trip_id:1,registration:'AA-00-AA',start_odometer:123456000,end_odometer:123789500,start_coordinates:{latitude:1,longitude:2},start_location:'PRIVATE ADDRESS'},{trip_id:2,registration:'BB-00-BB',start_odometer:null,end_odometer:-1},{trip_id:3,registration:'CC-00-CC',start_odometer:'123',end_odometer:false},{trip_id:4,registration:{invalid:true}},{trip_id:5,registration:123}],meta:{last_page:1}}));}});
 (async()=>{
  const response=await handler(new Request('https://example.test',{method:'POST',headers:{Authorization:'Bearer fixture','Content-Type':'application/json'},body:JSON.stringify({start:'2026-11-09T00:00:00Z',end:'2026-11-10T00:00:00Z'})}));
  const result=await response.json();assert.equal(result.trips[0].startOdometerKm,123456);assert.equal(result.trips[0].endOdometerKm,123789.5);
  for(const trip of result.trips.slice(1)){assert.equal(trip.startOdometerKm,null);assert.equal(trip.endOdometerKm,null);}
  assert.ok(!JSON.stringify(result).includes('PRIVATE ADDRESS'));assert.ok(!JSON.stringify(result).includes('latitude'));
+ assert.deepEqual(result.trips.slice(3).map(trip=>trip.registration),['','']);
  assert.deepEqual(requestedPages,[]);
  const mileage = require('../shift-mileage.js').mileage;
  const missingTelemetry = (plate,roster) => {

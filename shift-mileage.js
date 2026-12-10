@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const plateKey = value => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const plateKey = value => typeof value === 'string' ? value.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
   function timestamp(value) {
     if (typeof value !== 'string' || !/(Z|[+-]\d{2}(?::?\d{2})?)$/i.test(value)) return null;
     const time=Date.parse(value.replace(' ','T').replace(/([+-]\d{2})$/,'$1:00'));
@@ -129,8 +129,11 @@
     if (entryPlate && exitPlate && entryPlate !== exitPlate) {
       return {start:null,end:null,distance:null,reason:'inconsistent_readings'};
     }
-    if (entryPlate && entryPlate === exitPlate && Array.isArray(registeredPlates) &&
-        !registeredPlates.includes(entryPlate) && trips.every(trip => plateKey(trip.registration) && plateKey(trip.registration) !== entryPlate)) {
+    const roster = Array.isArray(registeredPlates) ? Array.from(registeredPlates, plateKey) : null;
+    // Absence is established only by a usable roster, not by an unknown or
+    // malformed registration or an equivalent plate in a different format.
+    if (entryPlate && entryPlate === exitPlate && roster && roster.every(Boolean) &&
+        !roster.includes(entryPlate) && trips.every(trip => plateKey(trip.registration) && plateKey(trip.registration) !== entryPlate)) {
       const declared = event => {
         const km = event.declared_odometer_km;
         return validDeclaredKm(km) ? {km,at:timestamp(event.registered_at)} : null;

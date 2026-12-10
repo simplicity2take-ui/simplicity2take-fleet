@@ -81,4 +81,12 @@ select 'document_snapshot_invoker', exists (
     and not has_function_privilege('anon',p.oid,'EXECUTE')
     and not has_function_privilege('service_role',p.oid,'EXECUTE')
 )
+union all
+select 'document_viewer_revision_trigger', exists (
+  select 1 from pg_catalog.pg_trigger t
+  where t.tgrelid=to_regclass('public.document_viewers')
+    and t.tgname='s2t_document_viewer_revision' and t.tgenabled in ('O','A')
+    and t.tgfoid=to_regprocedure('public.s2t_bump_document_viewer_revision()')
+    and not t.tgisinternal and t.tgtype=29
+)
 order by 1;

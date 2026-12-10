@@ -60,7 +60,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const postflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-postflight.sql'),'utf8');
   const postflight=async()=> (await db.query(postflightSql)).rows;
   const baselineChecks=await postflight();
-  assert.equal(baselineChecks.length,17);
+  assert.equal(baselineChecks.length,18);
   assert.ok(baselineChecks.every(row=>row.ok===true),JSON.stringify(baselineChecks));
   await db.exec('begin; grant execute on function public.s2t_import_uber_trips(jsonb) to authenticated; drop policy "s2t internal vehicle read boundary" on public.vehicles');
   const failedChecks=(await postflight()).filter(row=>!row.ok).map(row=>row.check_name);
@@ -82,16 +82,16 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const adminDocs=await listDocuments();
   assert.equal(adminDocs.length,2);
   assert.deepEqual(adminDocs.find(doc=>doc.id===createdId).viewer_driver_ids,[driverId]);
-  assert.equal(adminDocs.find(doc=>doc.id===createdId).edit_revision,1);
+  assert.equal(adminDocs.find(doc=>doc.id===createdId).edit_revision,2);
   await identity(db,driver);
   assert.equal((await listDocuments()).length,2);
   assert.deepEqual((await listDocuments()).find(doc=>doc.id===createdId).viewer_driver_ids,[driverId]);
   await identity(db,outsider);
   assert.deepEqual(await listDocuments(),[]);
   await identity(db,admin);
-  await db.query('select public.s2t_save_internal_document($1,$2::jsonb,$3::uuid[])',[createdId,JSON.stringify({...createdPayload,edit_revision:1}),[otherDriverId]]);
+  await db.query('select public.s2t_save_internal_document($1,$2::jsonb,$3::uuid[])',[createdId,JSON.stringify({...createdPayload,edit_revision:2}),[otherDriverId]]);
   const updated=(await listDocuments()).find(doc=>doc.id===createdId);
-  assert.equal(updated.edit_revision,2);
+  assert.equal(updated.edit_revision,5);
   assert.deepEqual(updated.viewer_driver_ids,[otherDriverId]);
   await identity(db,driver);
   assert.ok(!(await listDocuments()).some(doc=>doc.id===createdId));

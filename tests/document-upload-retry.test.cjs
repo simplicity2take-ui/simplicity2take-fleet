@@ -13,6 +13,7 @@ function harness(portalPath, failurePoint) {
   let selectedFile = file;
   const events = { uploads: 0, driveWrites: 0, uploadCalls: [], inserts: 0, updates: 0, viewerInserts: 0, recoveries: 0, insertedPayload: null, updatedPayload: null };
   let committed = false;
+  let committedRevision = 1;
   const state = {
     documentContext: 'company', documents: [], vehicles: [], drivers: [],
     sessionUserId: 'admin', activeView: 'documents'
@@ -33,20 +34,21 @@ function harness(portalPath, failurePoint) {
     },
     async rpc(name,{p_document_id,p_payload,p_viewer_ids}) {
       assert.equal(name,'s2t_save_internal_document');
-      if(p_document_id){assert.equal(p_payload.edit_revision,1);events.updates++;events.updatedPayload=p_payload;}
+      if(p_document_id){assert.equal(p_payload.edit_revision,committedRevision);events.updates++;events.updatedPayload=p_payload;}
       else {events.inserts++;events.insertedPayload=p_payload;assert.match(p_payload.id,/^[0-9a-f-]{36}$/i);}
       if(p_viewer_ids.length)events.viewerInserts++;
       const seen=events.inserts+events.updates;
       if(seen===1 && ['viewer','viewer-then-lost'].includes(failurePoint)){
-        if(failurePoint==='viewer-then-lost')committed=p_payload.id;
+        if(failurePoint==='viewer-then-lost'){committed=p_payload.id;committedRevision=1+new Set(p_viewer_ids).size;}
         return {data:null,error:new Error('viewer insert failed')};
       }
       if(seen===1 && ['response-lost','foreign-row'].includes(failurePoint)){
-        if(failurePoint==='response-lost')committed=p_payload.id;
+        if(failurePoint==='response-lost'){committed=p_payload.id;committedRevision=1+new Set(p_viewer_ids).size;}
         return {data:null,error:new Error('database response lost')};
       }
       if(seen===1 && ['document','lookup'].includes(failurePoint))return {data:null,error:new Error('database unavailable')};
       committed=p_document_id||p_payload.id;
+      if(!p_document_id)committedRevision=1+new Set(p_viewer_ids).size;
       return {data:committed,error:null};
     },
     functions: {
@@ -384,5 +386,16 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
     await assert.rejects(h.saveDocument(h.values, [], id), /alterado entretanto/);
     assert.equal(h.events.uploads,0);
     assert.equal(h.events.updates,0);
+  });
+}
+
+for (const portalPath of ['app.js', 'teste/app.js']) {
+  test(portalPath + ': recovery retains the revision of the original grant set',async()=>{
+    const h=harness(portalPath,'response-lost');
+    await assert.rejects(h.saveDocument(h.values,['driver-1','driver-1','driver-2'],''),/database response lost/);
+    assert.equal(h.pending().creationRevision,3);
+    await h.saveDocument(h.values,[],'');
+    assert.equal(h.events.updatedPayload.edit_revision,3);
+    assert.equal(h.events.inserts,1);
   });
 }

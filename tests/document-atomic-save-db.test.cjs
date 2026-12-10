@@ -27,7 +27,7 @@ test('atomic document save preserves metadata and grants on failure and rejects 
  insert into drivers values ('${a}'),('${b}'); insert into vehicles values ('${car}');
  `);
  await db.exec(await fs.readFile('supabase/sql/document-atomic-save.sql','utf8'));
- const base={edit_revision:1,name:'Documento fictício',document_type:'Outros',drive_file_id:'drive-fixture',original_file_name:'a.pdf',mime_type:'application/pdf',uploaded_by:driver};
+ const base={edit_revision:2,name:'Documento fictício',document_type:'Outros',drive_file_id:'drive-fixture',original_file_name:'a.pdf',mime_type:'application/pdf',uploaded_by:driver};
  const save=async(id,payload,grants)=>(await db.query('select public.s2t_save_internal_document($1,$2::jsonb,$3::uuid[]) as id',[id,JSON.stringify(payload),grants])).rows[0].id;
  for(const role of ['anon','service_role']){
   await db.exec('set role '+role);
@@ -39,7 +39,7 @@ test('atomic document save preserves metadata and grants on failure and rejects 
  await setIdentity(admin);
  const id=await save(null,base,[a,a]);
  const snapshot=async()=>({doc:(await db.query('select * from documents order by id')).rows,grants:(await db.query('select * from document_viewers order by driver_id')).rows});
- const initial=await snapshot();assert.equal(initial.doc.length,1);assert.equal(Number(initial.doc[0].edit_revision),1);assert.equal(initial.doc[0].uploaded_by,admin);assert.equal(initial.grants.length,1);assert.equal(initial.grants[0].driver_id,a);
+ const initial=await snapshot();assert.equal(initial.doc.length,1);assert.equal(Number(initial.doc[0].edit_revision),2);assert.equal(initial.doc[0].uploaded_by,admin);assert.equal(initial.grants.length,1);assert.equal(initial.grants[0].driver_id,a);
  await assert.rejects(save(id,{...base,name:'Incorreto',driver_id:a,vehicle_id:car},[b]),/titular inválido/);
  await assert.rejects(save(id,{...base,driver_id:a},[b]),/titular inválido/);
  await assert.rejects(save(id,base,[u(99)]),/Visualizador inexistente/);
@@ -53,10 +53,21 @@ test('atomic document save preserves metadata and grants on failure and rejects 
  await db.exec('reset role; drop trigger fail_grant on document_viewers; set role authenticated');
  assert.equal(await save(id,{...base,name:'Novo',drive_file_id:'replacement'},[b]),id);
  const changed=await snapshot();assert.equal(changed.doc[0].name,'Novo');assert.equal(changed.doc[0].drive_file_id,'replacement');assert.deepEqual(changed.grants.map(x=>x.driver_id),[b]);
- assert.equal(Number(changed.doc[0].edit_revision),2);
+ assert.equal(Number(changed.doc[0].edit_revision),5);
  await assert.rejects(save(id,{...base,name:'Antigo',drive_file_id:'replacement'},[a]),/alterado entretanto/);
  await assert.rejects(save(id,{...base,edit_revision:null,drive_file_id:'replacement'},[a]),/alterado entretanto/);
  assert.deepEqual(await snapshot(),changed);
- assert.equal(await save(id,{...base,edit_revision:2,drive_file_id:'replacement',driver_id:a},[]),id);
+ assert.equal(await save(id,{...base,edit_revision:5,drive_file_id:'replacement',driver_id:a},[]),id);
  assert.equal((await snapshot()).grants.length,0);
+ // A legacy direct authorization write invalidates an already-open form.
+ const companyId=await save(null,{...base,drive_file_id:'legacy-fixture'},[]);
+ await db.query('insert into document_viewers values ($1,$2,true)',[companyId,a]);
+ const afterLegacy=await snapshot();
+ assert.equal(Number(afterLegacy.doc.find(d=>d.id===companyId).edit_revision),2);
+ await assert.rejects(save(companyId,{...base,edit_revision:1,drive_file_id:'legacy-fixture'},[]),/alterado entretanto/);
+ assert.deepEqual(await snapshot(),afterLegacy);
+ await db.query('update document_viewers set can_view=false where document_id=$1',[companyId]);
+ assert.equal(Number((await snapshot()).doc.find(d=>d.id===companyId).edit_revision),3);
+ await db.query('delete from document_viewers where document_id=$1',[companyId]);
+ assert.equal(Number((await snapshot()).doc.find(d=>d.id===companyId).edit_revision),4);
 });

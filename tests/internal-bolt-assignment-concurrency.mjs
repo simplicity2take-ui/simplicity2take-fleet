@@ -175,6 +175,32 @@ try {
   assert.equal(query('select count(*) from documents'),'1');
   assert.equal(query('select vehicle_id from documents'),v1);
 
+  // A direct legacy grant must serialize against a versioned portal save.
+  query(`
+    create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$ select '${id(80)}'::uuid $$;
+    grant usage on schema auth to authenticated;
+    create table profiles(id uuid primary key,role text,status text);
+    insert into profiles values ('${id(80)}','admin','Ativo');
+    alter table documents add column driver_id uuid, add column name text, add column document_type text,
+      add column document_number text,add column policy_number text,add column issue_date date,add column expiry_date date,
+      add column observations text,add column original_file_name text,add column mime_type text,
+      add column drive_web_view_link text,add column uploaded_by uuid;
+    create table document_viewers(document_id uuid references documents(id),driver_id uuid references drivers(id),can_view boolean,primary key(document_id,driver_id));
+    grant select on profiles,drivers,vehicles to authenticated;
+    grant select,insert,update,delete on documents,document_viewers to authenticated;
+  `);
+  query(readFileSync(new URL('../supabase/sql/document-atomic-save.sql',import.meta.url),'utf8'));
+  const documentId=query('select id from documents');
+  const stalePayload={name:'Stale overwrite',document_type:'Outros',drive_file_id:'synthetic-file',vehicle_id:v1,edit_revision:1};
+  await recoveryRace('legacy-document-grant-versus-stale-editor',
+    `set local role authenticated; insert into document_viewers values('${documentId}','${d1}',true); select 'granted';`,
+    `set local role authenticated; select public.s2t_save_internal_document('${documentId}','${JSON.stringify(stalePayload)}'::jsonb,array[]::uuid[]);`,
+    /^granted$/m,/alterado entretanto/,true);
+  assert.equal(query('select edit_revision from documents'),'2');
+  assert.equal(query('select driver_id from document_viewers'),d1);
+  assert.equal(query('select name is null from documents'),'t');
+
 } finally {
   for(const child of sessions) child.kill();
   if(existsSync(join(data,'postmaster.pid'))) {
@@ -182,3 +208,4 @@ try {
   }
   rmSync(root,{recursive:true,force:true});
 }
+

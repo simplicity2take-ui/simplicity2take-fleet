@@ -3202,7 +3202,8 @@ async function saveDocument(values, viewerDriverIds, id) {
         editingId: id, file, contentHash, context,
         vehicleId: finalVehicleId, driverId: finalDriverId, folderName,
         driveData, creationId: previousAttempt?.creationId || uploadRequest.uploadId,
-        savedDocumentId: previousAttempt?.savedDocumentId || null
+        savedDocumentId: previousAttempt?.savedDocumentId || null,
+        creationRevision: previousAttempt?.savedDocumentId ? previousAttempt.creationRevision : null
       };
     }
   }
@@ -3246,16 +3247,26 @@ async function saveDocument(values, viewerDriverIds, id) {
       pendingSave.savedDocumentId = recovered.id;
     }
   }
+  const requestedViewerIds = [...new Set(context === "driver" ? [] : viewerDriverIds)];
   if (!targetDocumentId && pendingSave) {
+    // Capture the revision produced by THIS insert before sending it.
+    // Do not adopt a newer revision from a subsequently changed document.
+    pendingSave.creationRevision = 1 + requestedViewerIds.length;
     pendingSave.insertAttempted = true;
     payload.id = pendingSave.creationId;
   }
-  if (targetDocumentId) payload.edit_revision = id ? expectedRevision : 1;
+  if (targetDocumentId) {
+    const revision = id ? expectedRevision : pendingSave?.creationRevision;
+    if (!Number.isSafeInteger(revision) || revision < 1) {
+      throw new Error("Não foi possível confirmar a versão inicial do documento. Reveja a gravação.");
+    }
+    payload.edit_revision = revision;
+  }
   checkSession();
   const { data: savedId, error } = await supabaseClient.rpc("s2t_save_internal_document", {
     p_document_id: targetDocumentId || null,
     p_payload: payload,
-    p_viewer_ids: [...new Set(context === "driver" ? [] : viewerDriverIds)]
+    p_viewer_ids: requestedViewerIds
   });
   checkSession();
   if (error) throw error;

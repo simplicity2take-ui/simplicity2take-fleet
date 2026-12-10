@@ -13,6 +13,31 @@ create trigger s2t_document_edit_revision before update on public.documents
 for each row execute function public.s2t_bump_document_edit_revision();
 revoke all on function public.s2t_bump_document_edit_revision() from public,anon,authenticated,service_role;
 
+-- Legacy grants must also invalidate open edit forms. The parent revision
+-- changes in the same transaction, including direct authenticated SQL writes.
+-- New documents therefore begin at 1 + the number of inserted viewer rows.
+create or replace function public.s2t_bump_document_viewer_revision()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    -- A cascading parent delete may already have removed the document.
+    update public.documents d set edit_revision=d.edit_revision where d.id=old.document_id;
+    return old;
+  end if;
+  if tg_op = 'UPDATE' and old.document_id is distinct from new.document_id then
+    update public.documents d set edit_revision=d.edit_revision where d.id=old.document_id;
+    if not found then raise exception 'Documento anterior inexistente ou sem acesso.' using errcode='42501'; end if;
+  end if;
+  update public.documents d set edit_revision=d.edit_revision where d.id=new.document_id;
+  if not found then raise exception 'Documento inexistente ou sem acesso.' using errcode='42501'; end if;
+  return new;
+end;
+$$;
+drop trigger if exists s2t_document_viewer_revision on public.document_viewers;
+create trigger s2t_document_viewer_revision after insert or update or delete on public.document_viewers
+for each row execute function public.s2t_bump_document_viewer_revision();
+revoke all on function public.s2t_bump_document_viewer_revision() from public,anon,authenticated,service_role;
+
 create or replace function public.s2t_save_internal_document(
   p_document_id uuid, p_payload jsonb, p_viewer_ids uuid[]
 ) returns uuid

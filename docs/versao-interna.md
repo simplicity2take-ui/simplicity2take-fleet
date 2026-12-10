@@ -224,3 +224,7 @@ A gravação de viagens pelo importador passa a usar RPC exclusiva do servidor, 
 ### Pré-visualização e concorrência de importações Uber (10 de dezembro)
 
 A pré-visualização identifica atribuições históricas incompatíveis para referências com formato UUID e bloqueia antes de confirmar. A gravação mantém a proteção atómica, incluindo referências textuais não consultadas na pré-visualização e alterações entre pré-visualização e gravação. Foram acrescentados três cenários de concorrência ao ensaio PostgreSQL descartável: viagem nova com motoristas contraditórios, viagem existente com viaturas contraditórias e relatório incompleto que não apaga associações. O ensaio verifica bloqueio real de sessões e rollback do lote; depende do PostgreSQL local disponível no CI, sem ligação externa.
+
+### Consulta histórica de referências textuais Uber (10 de dezembro)
+
+O importador aceitava referências textuais na gravação mas só consultava o histórico de referências UUID. A nova RPC estável, de leitura e exclusiva do servidor, recebe as identidades como parâmetros JSON e devolve apenas contagens. A pré-visualização e a gravação verificam agora todas as referências textuais exatas, sem construir filtros de URL com dados do CSV. Respostas inválidas bloqueiam a gravação. Os testes isolados verificam permissões, conflitos, ausência de escrita e separação Bolt/Uber. Não normaliza variantes de maiúsculas/minúsculas nem reconcilia duplicados históricos. A migração 20261210150000 deve preceder a atualização do handler no ambiente de homologação.

@@ -273,35 +273,32 @@ Deno.serve(async (req) => {
       const duplicateRowsInCsv = normalized.length - uniqueTrips.length;
       const linkedDrivers = uniqueTrips.filter((r: any) => r.driver_id).length;
       const linkedVehicles = uniqueTrips.filter((r: any) => r.vehicle_id).length;
-      const tripIds = uniqueTrips.map((r: any) => String(r.source_trip_id));
-      const validUuidTripIds = tripIds.filter((id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id));
-      // Query existing trip IDs in small batches to avoid excessively long PostgREST URLs.
-      const existingRows: any[] = [];
-      for (let i = 0; i < validUuidTripIds.length; i += 50) {
-        const batch = validUuidTripIds.slice(i, i + 50);
-        const batchRows = await getRestRows("platform_trip_records?select=source_trip_id,driver_id,vehicle_id,platform_driver_uuid,platform_vehicle_uuid,vehicle_plate&platform=eq.uber&source_trip_id=in.(" + batch.join(",") + ")&limit=1000");
-        existingRows.push(...batchRows);
+      // Send exact textual references as JSON parameters, not URL filter syntax.
+      // This stable RPC reads only aggregate counts; the write RPC remains authoritative.
+      const preflightResponse = await fetch(SUPABASE_URL + "/rest/v1/rpc/s2t_preflight_uber_trips", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SERVICE_ROLE_KEY,
+          Authorization: "Bearer " + SERVICE_ROLE_KEY
+        },
+        body: JSON.stringify({ p_trips: uniqueTrips.map(({ source_trip_id, driver_id, vehicle_id, platform_driver_uuid, platform_vehicle_uuid, vehicle_plate }) => ({
+          source_trip_id, driver_id, vehicle_id, platform_driver_uuid, platform_vehicle_uuid, vehicle_plate
+        })) })
+      });
+      if (!preflightResponse.ok) throw new Error("Falha ao consultar o histórico Uber (" + preflightResponse.status + ").");
+      const preflight = await preflightResponse.json();
+      const { alreadyImported, historicalConflicts } = preflight ?? {};
+      if (!Number.isSafeInteger(alreadyImported) || !Number.isSafeInteger(historicalConflicts) ||
+          alreadyImported < 0 || alreadyImported > uniqueTrips.length ||
+          historicalConflicts < 0 || historicalConflicts > alreadyImported) {
+        throw new Error("Resposta inválida da consulta do histórico Uber.");
       }
-      // The write RPC remains authoritative: the preview can only detect
-      // conflicts in the snapshot read here, not later concurrent changes.
-      const existingById = new Map(existingRows.map(row => [String(row.source_trip_id), row]));
-      const identity = (value: unknown) => value == null ? "" : String(value).trim();
-      const plateIdentity = (value: unknown) => identity(value).toUpperCase().replace(/[^A-Z0-9]/g, "");
-      const contradicts = (left: string, right: string) => !!left && !!right && left !== right;
-      const historicalConflicts = uniqueTrips.filter(row => {
-        const existing = existingById.get(row.source_trip_id);
-        if (!existing) return false;
-        return ["driver_id", "vehicle_id", "platform_driver_uuid", "platform_vehicle_uuid"].some(
-          field => contradicts(identity(existing[field]), identity(row[field as keyof typeof row]))
-        ) || contradicts(plateIdentity(existing.vehicle_plate), plateIdentity(row.vehicle_plate));
-      }).length;
       if (historicalConflicts) {
         await reauthorize();
         throw new Error("Importação bloqueada: " + historicalConflicts +
           " referência(s) Uber com atribuição histórica contraditória. Reveja o relatório; nenhum dado foi guardado.");
       }
-      const existingIds = new Set(existingRows.map(row => String(row.source_trip_id)));
-      const alreadyImported = uniqueTrips.filter((row: any) => existingIds.has(String(row.source_trip_id))).length;
       const newTrips = uniqueTrips.length - alreadyImported;
       const unlinkedDrivers = uniqueTrips.length - linkedDrivers;
       const unlinkedVehicles = uniqueTrips.length - linkedVehicles;

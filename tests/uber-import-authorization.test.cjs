@@ -1,10 +1,10 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {stripTypeScriptTypes}=require('node:module'),{webcrypto}=require('node:crypto');
 const code=stripTypeScriptTypes(fs.readFileSync('supabase/functions/uber-report-import/index.ts','utf8').replace(/^import .*;\n/gm,''));
-let handler,calls,logs,bodyReads,profile,authValid,profileFailure,writeFailure,lateFailure,authChecks,profileChecks,existingTrips;
+let handler,calls,logs,bodyReads,profile,authValid,profileFailure,writeFailure,lateFailure,authChecks,profileChecks,existingTrips,preflightOverride;
 const fixtureUser='00000000-0000-4000-8000-000000000001';
 const sourceCsv='UUID do motorista,Nome do motorista,Estado,E-mail do motorista\ndriver-uuid,Private Person,ACTIVE,private@example.test';
-function reset(){calls=[];logs=[];bodyReads=0;profile={role:'admin',status:'Ativo'};authValid=true;profileFailure=false;writeFailure=false;lateFailure=null;authChecks=0;profileChecks=0;existingTrips=[];}
+function reset(){calls=[];logs=[];bodyReads=0;profile={role:'admin',status:'Ativo'};authValid=true;profileFailure=false;writeFailure=false;lateFailure=null;authChecks=0;profileChecks=0;existingTrips=[];preflightOverride=undefined;}
 const fetch=async(url,options={})=>{
  calls.push({url,method:options.method||'GET',body:options.body});
  if(url.endsWith('/auth/v1/user')){
@@ -20,7 +20,14 @@ const fetch=async(url,options={})=>{
   return new Response(JSON.stringify(current?[current]:[]),{status:profileFailure||late&&lateFailure==='profile-error'?500:200});
  }
  if(url.includes('/drivers?')||url.includes('/vehicles?'))return new Response('[]');
- if(url.includes('/platform_trip_records?'))return new Response(JSON.stringify(existingTrips));
+ if(url.endsWith('/rpc/s2t_preflight_uber_trips')){
+  if(preflightOverride!==undefined)return new Response(JSON.stringify(preflightOverride));
+  const trips=JSON.parse(options.body).p_trips;
+  const normalizePlate=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const matches=trips.flatMap(t=>existingTrips.filter(e=>e.source_trip_id===t.source_trip_id).map(e=>[t,e]));
+  const conflicts=matches.filter(([t,e])=>['platform_driver_uuid','platform_vehicle_uuid','driver_id','vehicle_id'].some(k=>t[k]&&e[k]&&t[k]!==e[k])||(normalizePlate(t.vehicle_plate)&&normalizePlate(e.vehicle_plate)&&normalizePlate(t.vehicle_plate)!==normalizePlate(e.vehicle_plate)));
+  return new Response(JSON.stringify({alreadyImported:matches.length,historicalConflicts:conflicts.length}));
+ }
  if(url.endsWith('/rpc/s2t_import_uber_trips'))return new Response(writeFailure?'UBER_TRIP_IDENTITY_CONFLICT':String(JSON.parse(options.body).p_trips.length),{status:writeFailure?400:200});
  if(url.includes('/rpc/'))return new Response(writeFailure?'failure':'{}',{status:writeFailure?500:200});
  throw Error('Unexpected network access: '+url);
@@ -28,7 +35,7 @@ const fetch=async(url,options={})=>{
 const statusHelpers = require('../supabase/functions/uber-report-import/status-import-helpers.ts');
 vm.runInNewContext(code,{...statusHelpers,Deno:{env:{get:()=> 'test-only'},serve:fn=>handler=fn},fetch,Request,Response,Headers,URL,Date,TextEncoder,Uint8Array,crypto:webcrypto,console:{info:s=>logs.push(JSON.parse(s)),error(){}},Number,Array,JSON,Map,Set});
 const request=(query='type=status',method='POST',bearer=true,csv=sourceCsv)=>({method,url:'https://fixture.test/?'+query,headers:new Headers(bearer?{Authorization:'Bearer test-user'}:{}),text:async()=>{bodyReads++;return csv}});
-const writes=()=>calls.filter(c=>c.method==='POST');
+const writes=()=>calls.filter(c=>c.method==='POST'&&!c.url.endsWith('/rpc/s2t_preflight_uber_trips'));
 (async()=>{
  reset();assert.equal((await handler(request('', 'OPTIONS',false))).status,204);assert.equal(calls.length,0);
  reset();assert.equal((await handler(request('', 'GET'))).status,405);assert.equal(calls.length,0);
@@ -80,6 +87,23 @@ const writes=()=>calls.filter(c=>c.method==='POST');
  const anotherTrip=['22222222-2222-4222-8222-222222222222',...baseTrip.slice(1)];
  const csvTrips=rows=>[tripHeader,...rows.map(row=>row.join(','))].join('\n');
  const queryTrip='type=trip_activity';
+ for(const malformed of [null,{}, {alreadyImported:2,historicalConflicts:0},{alreadyImported:1,historicalConflicts:2},{alreadyImported:'1',historicalConflicts:0}]){
+  reset();preflightOverride=malformed;
+  const response=await handler(request(queryTrip,'POST',true,csvTrips([baseTrip])));
+  assert.equal(response.status,400);assert.equal(writes().length,0);
+  assert.match((await response.json()).error,/Resposta inválida/);
+ }
+
+ for(const dry of [true,false]){
+  const row=baseTrip.slice();row[0]='legacy.ref(2026)';
+  reset();existingTrips=[{source_trip_id:row[0],platform_driver_uuid:'different-driver'}];
+  const response=await handler(request(queryTrip+(dry?'&dry_run=true':''),'POST',true,csvTrips([row])));
+  assert.equal(response.status,400);assert.match((await response.json()).error,/atribuição histórica contraditória/);
+  assert.equal(writes().length,0);
+  const read=calls.find(c=>c.url.endsWith('/rpc/s2t_preflight_uber_trips'));
+  assert.equal(JSON.parse(read.body).p_trips[0].source_trip_id,row[0]);
+ }
+
  for(const dry of [true,false]){
   for(const conflict of [{platform_driver_uuid:'different-driver'},{platform_vehicle_uuid:'different-vehicle'},{vehicle_plate:'BB-11-BB'}]){
    reset();existingTrips=[{source_trip_id:tripId,...conflict}];

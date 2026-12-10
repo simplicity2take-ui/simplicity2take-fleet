@@ -1,0 +1,59 @@
+name: Fleet V1 disposable Supabase
+on:
+  push:
+    branches: ['review/v1-interna']
+    paths:
+      - '.github/workflows/internal-local-supabase.yml'
+      - 'tests/internal-local-supabase.cjs'
+      - 'tests/fixtures/internal-v1-local-baseline.sql'
+      - 'tools/internal-release-sql.cjs'
+      - 'supabase/migrations/**'
+      - 'supabase/sql/**'
+      - 'docs/internal-v1-*.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-auth-data-api:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Supabase CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/s2t-local-bin" "$RUNNER_TEMP/s2t-local-stack"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://github.com/supabase/cli/releases/download/v3.6.0/supabase_3.6.0_linux_amd64.tar.gz \
+            -o "$RUNNER_TEMP/s2t-cli.tar.gz"
+          echo "cbba6a39960ff3b4ca8c8052c0ae41dd150d15f0fa50fe1d86e29e2e96890327  $RUNNER_TEMP/s2t-cli.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/s2t-cli.tar.gz" -C "$RUNNER_TEMP/s2t-local-bin"
+      - name: Start clean local stack (no repository migrations or hosted credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/s2t-local-stack"
+          CLI="$RUNNER_TEMP/s2t-local-bin/supabase"
+          "$CLI" init
+          docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 s2t-v1-local
+          "$CLI" start --network-id s2t-v1-local -x studio,edge-runtime,realtime,storage-api,imgproxy,logflare,vector,supavisor,postgres-meta,mailpit > "$RUNNER_TEMP/s2t-start.log" 2>&1 || { echo 'Local stack failed to start (no remote project used).'; exit 1; }
+          umask 077
+          "$CLI" status -o json > "$RUNNER_TEMP/s2t-status.json"
+      - name: Test real local Auth and Data API with synthetic identities
+        env:
+          FLEET_LOCAL_SUPABASE_STATUS: ${{ runner.temp }}/s2t-status.json
+        run: node tests/internal-local-supabase.cjs
+      - name: Stop disposable local stack
+        if: always()
+        shell: bash
+        run: |
+          if [ -x "$RUNNER_TEMP/s2t-local-bin/supabase" ] && [ -d "$RUNNER_TEMP/s2t-local-stack" ]; then
+            cd "$RUNNER_TEMP/s2t-local-stack"
+            "$RUNNER_TEMP/s2t-local-bin/supabase" stop --no-backup > /dev/null 2>&1 || true
+          fi
+          docker network rm s2t-v1-local > /dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/s2t-status.json" "$RUNNER_TEMP/s2t-start.log"

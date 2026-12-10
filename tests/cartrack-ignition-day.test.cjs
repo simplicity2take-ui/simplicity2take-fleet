@@ -8,7 +8,7 @@ const now=Date.parse('2026-11-10T14:20:30.999Z');
  assert.equal(api.dayRange('2026-11-10',now,calendar).end,Date.parse('2026-11-10T14:20:30Z'));
  for(const bad of ['2026-11-11','2026-02-30','2026-13-01','10/11/2026','',null])assert.equal(api.dayRange(bad,now,calendar),null);
  let day='2026-03-29',requests=[],toasts=[];
- Object.assign(c,{Number,Math,CartrackIgnition:api,state:{profile:{role:'admin'},sessionUserId:'admin',activeView:'activity'},document:{querySelector:selector=>({value:selector==='#cartrackIgnitionDay'?day:'BJ57'})},renderActivity:()=>{},showToast:text=>toasts.push(text),supabaseClient:{functions:{invoke:async(name,{body})=>{requests.push(body);return {data:{success:true,trips:[],meta:{last_page:1}}}}}}});
+ Object.assign(c,{Number,Math,CartrackIgnition:api,ShiftMileage:require('../shift-mileage.js'),state:{profile:{role:'admin'},sessionUserId:'admin',activeView:'activity'},document:{querySelector:selector=>({value:selector==='#cartrackIgnitionDay'?day:'BJ57'})},renderActivity:()=>{},showToast:text=>toasts.push(text),supabaseClient:{functions:{invoke:async(name,{body})=>{requests.push(body);return {data:{success:true,trips:[],meta:{last_page:1}}}}}}});
  c.Date=class extends Date{static now(){return now;}};
  vm.runInContext(source.slice(source.indexOf('async function loadCartrackIgnitionHistory('),source.indexOf('function renderActivity(')),c);
  await c.loadCartrackIgnitionHistory();assert.equal(requests.length,1);assert.equal(requests[0].start,'2026-03-29T00:00:00.000Z');assert.equal(requests[0].end,'2026-03-29T23:00:00.000Z');assert.equal(c.state.cartrackIgnitionDay,day);

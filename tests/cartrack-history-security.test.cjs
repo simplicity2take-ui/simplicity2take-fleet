@@ -11,7 +11,7 @@ function fixture(mutate=()=>{}) {
   vm.runInNewContext(source,{Deno:{env:{get:key=>key==='CARTRACK_USERNAME'?'test-user':key==='CARTRACK_PASSWORD'?'test-password':'fixture'},serve:fn=>handler=fn},createClient:()=>client,Request,Response,URLSearchParams,AbortSignal,Date,Number,JSON,btoa,fetch:async url=>{
     state.fetchCount++;state.lastUrl=url; mutate(state);
     const roster=url.includes('/vehicles?');
-    return Response.json({data:roster?[{registration:'AA-00-AA'}]:[{trip_id:'synthetic-trip',registration:'AA-00-AA'}],meta:{last_page:1,current_page:1,total:1}},{status:state.upstreamStatus});
+    return Response.json({data:roster?[{registration:'AA-00-AA'}]:[{trip_id:'synthetic-trip',registration:'AA-00-AA'}],meta:{last_page:1,current_page:1,total:1},links:state.links},{status:state.upstreamStatus});
   }});
   return {state, call:(body={},headers={Authorization:'Bearer fixture'})=>handler(new Request('https://example.test',{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}))};
 }
@@ -50,4 +50,13 @@ test('authorized history and roster still return results',async()=>{
    assert.equal(body.trips[0].id,'synthetic-trip');
    assert.deepEqual(body.registeredPlates,['AA00AA']);
  }
+});
+
+test('continuation indication is propagated without exposing the upstream link', async()=>{
+ const {state,call}=fixture();
+ state.links={next:'https://fixture.invalid/private-path'};
+ const result=await call();
+ const body=await result.json();
+ assert.equal(body.hasNextPage,true);
+ assert.doesNotMatch(JSON.stringify(body),/private-path/);
 });

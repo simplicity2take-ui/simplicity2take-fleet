@@ -177,7 +177,12 @@
       if (total !== undefined && ids.size > total) return 'partial';
       if (last === null && !allowShortPage) return 'partial';
       const finished = last === null ? payload.trips.length < 1000 : page === last;
-      if (finished) return total === undefined || ids.size === total ? 'complete' : 'partial';
+      if (page > 1 && !payload.trips.length) return 'partial';
+      if (finished) {
+        if (payload.hasNextPage === true || meta.next_page_url) return 'partial';
+        return total === undefined || ids.size === total ? 'complete' : 'partial';
+      }
+      if (total !== undefined && ids.size >= total) return 'partial';
       return payload.trips.length ? 'next' : 'partial';
     };
   }

@@ -142,7 +142,7 @@ Deno.serve(async (req) => {
       const rosterDenial = await checkAuthorization();
       if (rosterDenial) return rosterDenial;
     }
-    return new Response(JSON.stringify({success:true,trips,registeredPlates:roster,meta:payload.meta ?? null,start:start.toISOString(),end:end.toISOString(),privateTripsIncluded:false}),{status:200,headers:{...corsHeaders,"Content-Type":"application/json"}});
+    return new Response(JSON.stringify({success:true,trips,registeredPlates:roster,meta:payload.meta ?? null,hasNextPage:Boolean(payload.links?.next || payload.meta?.next_page_url),start:start.toISOString(),end:end.toISOString(),privateTripsIncluded:false}),{status:200,headers:{...corsHeaders,"Content-Type":"application/json"}});
   } catch {
     return new Response(JSON.stringify({success:false,error:"Não foi possível consultar o histórico da Cartrack. Tenta novamente mais tarde."}),{status:502,headers:{...corsHeaders,"Content-Type":"application/json"}});
   }

@@ -1642,7 +1642,7 @@ function renderCartrackIgnitionHistory() {
     <p class="section-copy">Consulta os intervalos entre ligar e desligar a ignição, com segundos e hora de Lisboa. Inclui tempo com a viatura parada e ligada. Não indica atividade na Uber ou Bolt. A ausência de intervalos não prova que esteve desligada. Os trajetos privados não estão incluídos.</p>
     <div class="row-actions"><label>Matrícula <input id="cartrackIgnitionPlate" type="search" placeholder="Ex.: BJ-57-AN" value="${escapeHtml(plate)}" ${history?.loading ? "disabled" : ""}></label><label>Dia específico (opcional) <input id="cartrackIgnitionDay" type="date" max="${localDay(Date.now())}" value="${escapeHtml(state.cartrackIgnitionDay || "")}" ${history?.loading ? "disabled" : ""}></label><button class="secondary-button" type="button" data-cartrack-history ${history?.loading ? "disabled" : ""}>${history?.loading ? "A consultar…" : "Consultar ignição"}</button></div>
     ${history?.error ? `<p role="alert">${escapeHtml(history.error)}</p>` : ""}
-    ${history?.trips ? `<p class="section-copy">Consulta: ${date(history.range.start)} a ${date(history.range.end)}. ${history.partial ? "Resultado parcial: o limite de páginas foi atingido. Escolhe um período menor." : "Todas as páginas recebidas."} Duração total de cada intervalo; pode começar ou terminar fora do período escolhido.</p>
+    ${history?.trips ? `<p class="section-copy">Consulta: ${date(history.range.start)} a ${date(history.range.end)}. ${history.partial ? "Resultado parcial: a paginação é incompleta, contraditória ou atingiu o limite. Revê a consulta." : "Todas as páginas recebidas."} Duração total de cada intervalo; pode começar ou terminar fora do período escolhido.</p>
       <h3>Tempo com ignição ligada no período</h3>
       <p class="section-copy">Total somado das viaturas apresentadas: <strong>${CartrackIgnition.duration(totals.totalSeconds)}</strong> (HH:MM:SS). Apenas o tempo dentro do período escolhido, repartido por dia em hora de Lisboa. Intervalos sobrepostos da mesma viatura contam uma vez. ${history.partial || totals.excluded ? "Total parcial: há intervalos incompletos, datas inválidas ou páginas por receber." : "Baseado nos intervalos completos devolvidos pela Cartrack."} A ausência de dados não corresponde a zero horas.</p>
       <div class="table-wrap"><table><thead><tr><th>Viatura</th><th>Total no período (HH:MM:SS)</th></tr></thead><tbody>${totals.vehicles.map(row=>`<tr><td><strong>${escapeHtml(row.registration)}</strong></td><td>${CartrackIgnition.duration(row.seconds)}</td></tr>`).join("") || '<tr><td colspan="2">Sem intervalos completos para calcular o total.</td></tr>'}</tbody></table></div>
@@ -1669,13 +1669,17 @@ async function loadCartrackIgnitionHistory() {
   try {
     const trips = [];
     let partial = false;
+    const checkPage = ShiftMileage.historyPagination();
     for (let page=1; page<=10; page++) {
       const {data,error} = await supabaseClient.functions.invoke("cartrack-history", {body:{start:new Date(request.range.start).toISOString(),end:new Date(request.range.end).toISOString(),page}});
       if (!current()) return;
       if (error || !data?.success || !Array.isArray(data.trips)) throw new Error("Não foi possível consultar a ignição. Tenta novamente mais tarde.");
       trips.push(...data.trips);
-      const lastPage = Number(data.meta?.last_page);
-      if ((Number.isFinite(lastPage) && page>=lastPage) || data.trips.length===0 || (!Number.isFinite(lastPage) && data.trips.length<1000)) break;
+      const status = checkPage(page, data, true);
+      if (status !== "next") {
+        if (status === "partial") partial = true;
+        break;
+      }
       if (page===10) partial=true;
     }
     if (current()) state.cartrackIgnitionHistory = {loading:false,trips,range:request.range,partial};

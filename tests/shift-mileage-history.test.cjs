@@ -25,6 +25,7 @@ for (const dir of ['.', './teste']) {
       [[{last_page:3,total:3},{last_page:2,total:2}], true],
       [[{last_page:2,total:2},{last_page:2,total:2}], false],
       [[null], false],
+      [[{last_page:1,next_page_url:"https://fixture.invalid/page2"}],true],
     ]) {
       pages = metadata;
       await context.loadShiftMileage();

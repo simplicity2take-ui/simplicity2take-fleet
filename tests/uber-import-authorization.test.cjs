@@ -1,15 +1,26 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {stripTypeScriptTypes}=require('node:module'),{webcrypto}=require('node:crypto');
 const code=stripTypeScriptTypes(fs.readFileSync('supabase/functions/uber-report-import/index.ts','utf8').replace(/^import .*;\n/gm,''));
-let handler,calls,logs,bodyReads,profile,authValid,profileFailure,writeFailure;
+let handler,calls,logs,bodyReads,profile,authValid,profileFailure,writeFailure,lateFailure,authChecks,profileChecks;
 const fixtureUser='00000000-0000-4000-8000-000000000001';
 const sourceCsv='UUID do motorista,Nome do motorista,Estado,E-mail do motorista\ndriver-uuid,Private Person,ACTIVE,private@example.test';
-function reset(){calls=[];logs=[];bodyReads=0;profile={role:'admin',status:'Ativo'};authValid=true;profileFailure=false;writeFailure=false;}
+function reset(){calls=[];logs=[];bodyReads=0;profile={role:'admin',status:'Ativo'};authValid=true;profileFailure=false;writeFailure=false;lateFailure=null;authChecks=0;profileChecks=0;}
 const fetch=async(url,options={})=>{
  calls.push({url,method:options.method||'GET',body:options.body});
- if(url.endsWith('/auth/v1/user'))return new Response(JSON.stringify({id:fixtureUser,user_metadata:{role:'admin'}}),{status:authValid?200:401});
- if(url.includes('/profiles?'))return new Response(JSON.stringify(profile?[profile]:[]),{status:profileFailure?500:200});
- if(url.includes('/drivers?'))return new Response('[]');
+ if(url.endsWith('/auth/v1/user')){
+  authChecks++;
+  assert.equal(options.headers.Authorization,'Bearer test-user');
+  const late=authChecks>1;
+  return new Response(JSON.stringify({id:late&&lateFailure==='identity'?'other-user':fixtureUser,user_metadata:{role:'admin'}}),{status:authValid&&!(late&&lateFailure==='session')?200:401});
+ }
+ if(url.includes('/profiles?')){
+  profileChecks++;
+  const late=profileChecks>1;
+  const current=late&&lateFailure==='inactive'?{role:'admin',status:'Inativo'}:late&&lateFailure==='role'?{role:'driver',status:'Ativo'}:profile;
+  return new Response(JSON.stringify(current?[current]:[]),{status:profileFailure||late&&lateFailure==='profile-error'?500:200});
+ }
+ if(url.includes('/drivers?')||url.includes('/vehicles?'))return new Response('[]');
+ if(url.includes('/platform_trip_records?'))return new Response(options.method==='POST'?'':'[]');
  if(url.includes('/rpc/'))return new Response(writeFailure?'failure':'{}',{status:writeFailure?500:200});
  throw Error('Unexpected network access: '+url);
 };
@@ -35,5 +46,33 @@ const writes=()=>calls.filter(c=>c.method==='POST');
  assert.equal(logs[0].request_id,logs[1].request_id);for(const privateValue of ['Private Person','private@example.test','Bearer','test-only'])assert.ok(!JSON.stringify(logs).includes(privateValue));
  reset();writeFailure=true;assert.equal((await handler(request())).status,400);assert.equal(logs.at(-1).event,'platform_report_import_failed');assert.equal(logs.at(-1).coverage_verified,false);
  reset();assert.equal((await handler(request('type=status','POST',true,'"unclosed'))).status,400);assert.equal(writes().length,0);assert.equal(logs.at(-1).event,'platform_report_import_failed');
+ const types=['status','activity','driver_time_distance','driver_quality','driver_payments','trip_activity','vehicle_performance','vehicle_time_distance'];
+ const csvFor=type=>type==='trip_activity'?'UUID da viagem,UUID do motorista,Estado da viagem\n11111111-1111-4111-8111-111111111111,driver-uuid,completed':type.startsWith('vehicle_')?'UUID do veículo,Matrícula do veículo\nfixture-car,AA-00-AA':sourceCsv;
+ const queryFor=type=>'type='+type+'&period_start=2026-11-09&period_end=2026-11-15';
+ for(const type of types){
+  reset();
+  const valid=await handler(request(queryFor(type),'POST',true,csvFor(type)));
+  assert.equal(valid.status,200,type);
+  assert.equal(writes().length,1,type);
+  assert.equal(authChecks,2,type);
+  assert.equal(profileChecks,2,type);
+  for(const [failure,status] of [['session',401],['identity',401],['inactive',403],['role',403],['profile-error',400]]){
+   reset();lateFailure=failure;
+   const denied=await handler(request(queryFor(type),'POST',true,csvFor(type)));
+   assert.equal(denied.status,status,type+' '+failure);
+   assert.equal(writes().length,0,type+' '+failure);
+   assert.equal(logs.at(-1).event,'platform_report_import_failed');
+  }
+ }
+ for(const type of ['status','trip_activity']){
+  reset();
+  const preview=await handler(request(queryFor(type)+'&dry_run=true','POST',true,csvFor(type)));
+  assert.equal(preview.status,200);assert.equal(authChecks,2);assert.equal(writes().length,0);
+  reset();lateFailure='inactive';
+  const denied=await handler(request(queryFor(type)+'&dry_run=true','POST',true,csvFor(type)));
+  assert.equal(denied.status,403);assert.equal(writes().length,0);
+  assert.equal((await denied.json()).result,undefined);
+ }
+ console.log('PASS reauthorization: eight report types and two previews, late session/identity/role/profile revocation, no writes');
  console.log('PASS Uber import: active-admin authorization before body/write, method/period guards, safe previews, trace hashes, failures and no asserted coverage or private CSV logs');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -204,3 +204,7 @@ O sexto cenário utiliza um motorista fictício com uma viatura atribuída. A im
 ### Estado administrativo das viaturas e ensaio do ciclo de vida (10 de dezembro)
 
 A lista principal não mostrava o estado da viatura, embora mantivesse as fichas arquivadas. Passa a apresentar Ativo, Manutenção ou Inativo e o portal piloto distingue igualmente o estado Inativo. Os textos descrevem arquivo e desativação, não eliminação, e os formulários têm rótulo acessível. O novo cenário offline permite editar uma ficha fictícia e testar a rejeição de arquivo/desativação enquanto existe turno aberto, seguida das operações permitidas após simular encerramento. O adaptador ilustra o resultado; as regras transacionais continuam testadas em PGlite e PostgreSQL descartável. Sem alterar permissões ou migrar dados.
+
+### Revogação da autorização durante a importação Uber (10 de dezembro)
+
+O importador candidato voltava a utilizar o service role depois da leitura sem confirmar se o administrador continuava autorizado. Revalida agora o mesmo token e identidade antes de cada escrita dos oito tipos de relatório e antes das duas pré-visualizações. O ensaio cobre sessão revogada, identidade distinta, desativação, mudança de papel e erro de leitura do perfil, com ausência de escrita e registo de falha. A verificação não é atómica com o pedido à base de dados nem cancela um pedido já iniciado; a integração real permanece por homologar.

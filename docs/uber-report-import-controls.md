@@ -11,3 +11,7 @@ These logs are subject to existing platform retention. They are not permanent da
 Every trace keeps coverage_verified=false. Neither a successful upload, a filename interval, a source hash nor the earliest/latest trip proves a complete export. Logs cannot alone authorize driver inactivity. Confirmed identities, complete source scope and successful coverage of both platforms remain required. No existing trips, lifecycle states, assignments or historical dates are changed by installing this handler.
 
 Regression: tests/uber-import-authorization.test.cjs exercises authorization before body access, invalid periods, preview behavior, successful and failed writes, malformed input, trace correlation and exclusion of private CSV content. Tests mock all network writes. Rollback source is the handler in main commit 980d72c38a9ba262b4621efc22278443982b1ec8, verified identical to installed version 23 before this change.
+
+## Revocation during an import
+
+The internal-release candidate verifies the same bearer token and actor again immediately before every privileged database write (all eight report types) and before returning status or trip previews. A rejected token, changed identity, inactive or non-administrator profile, or failed profile lookup stops the operation without starting a write. The existing failure trace records the outcome of an actual import attempt. The check is not atomic with the database write: a request already submitted cannot be cancelled by this check. No real CSV, provider credentials or records are used by the regression matrix.

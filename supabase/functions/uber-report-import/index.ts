@@ -118,6 +118,11 @@ function baseDates(periodStart: string | null, periodEnd: string | null) {
   return { period_start: periodStart || null, period_end: periodEnd || null };
 }
 
+class ImportAuthorizationError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 Deno.serve(async (req) => {
   // Request-local metadata: never retain CSV contents, credentials or contacts in logs.
   const audit: { trace?: Record<string, unknown> } = {};
@@ -136,6 +141,24 @@ Deno.serve(async (req) => {
     if (!Array.isArray(profiles) || profiles.length !== 1 || profiles[0].role !== "admin" || profiles[0].status !== "Ativo") {
       return new Response(JSON.stringify({ ok: false, error: "Apenas um administrador ativo pode importar relatórios Uber." }), { status: 403, headers: { "Content-Type": "application/json" } });
     }
+
+    // The import reads and normalizes data before writing with service-role authority.
+    // Revalidate the original bearer and actor immediately before any write or
+    // private preview response; never substitute a different authenticated actor.
+    const reauthorize = async () => {
+      const current = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` } });
+      if (!current.ok || (await current.json())?.id !== authenticatedUser.id) {
+        throw new ImportAuthorizationError("Sessão inválida ou alterada durante a importação.", 401);
+      }
+      const currentProfiles = await getRestRows("profiles?select=role,status&id=eq." + encodeURIComponent(authenticatedUser.id) + "&limit=2");
+      if (!Array.isArray(currentProfiles) || currentProfiles.length !== 1 || currentProfiles[0].role !== "admin" || currentProfiles[0].status !== "Ativo") {
+        throw new ImportAuthorizationError("A autorização administrativa foi revogada durante a importação.", 403);
+      }
+    };
+    const authorizedRpc = async (name: string, body: unknown) => {
+      await reauthorize();
+      return await rpc(name, body);
+    };
 
     const url = new URL(req.url);
     const requestedType = url.searchParams.get("type") || "status";
@@ -260,10 +283,12 @@ Deno.serve(async (req) => {
         completedTrips: uniqueTrips.filter((row: any) => row.order_status === "completed").length
       };
       if (url.searchParams.get("dry_run") === "true") {
+        await reauthorize();
         return new Response(JSON.stringify({ ok: true, type, dry_run: true, result: preview }), {
           headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
         });
       }
+      await reauthorize();
       const response = await fetch(SUPABASE_URL + "/rest/v1/platform_trip_records?on_conflict=platform,source_trip_id", {
         method: "POST",
         headers: {
@@ -291,6 +316,7 @@ Deno.serve(async (req) => {
         const existingDrivers = await getRestRows("drivers?select=id,email,phone,uber_driver_uuid&limit=1000");
         const matchAnalysis = analyzeUberStatusMatches(eligibleRows, existingDrivers as any[]);
         const { matchedExisting, wouldCreate, ambiguousMatches, duplicateUuidRows } = matchAnalysis;
+        await reauthorize();
         return new Response(JSON.stringify({
           ok: true, type, dry_run: true, rows: rows.length,
           result: {
@@ -330,7 +356,7 @@ Deno.serve(async (req) => {
         observed_at: new Date().toISOString(),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_status", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_status", { p_rows: normalized });
       return new Response(JSON.stringify({
         ok: true, type, rows: eligibleForImport.length,
         result: {
@@ -352,7 +378,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_activity", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_activity", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -378,7 +404,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_vehicle_performance", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_vehicle_performance", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -397,7 +423,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_vehicle_time_distance", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_vehicle_time_distance", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -416,7 +442,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_time_distance", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_time_distance", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -441,7 +467,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_quality", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_quality", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -461,13 +487,13 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_payments", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_payments", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
     throw new Error("Tipo de relatório inválido");
   } catch (e) {
-    return new Response(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }), { status: 400, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }), { status: e instanceof ImportAuthorizationError ? e.status : 400, headers: { "Content-Type": "application/json" } });
   }
   })();
   if (audit.trace) {

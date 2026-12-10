@@ -39,10 +39,10 @@ begin
 
   if p_document_id is null then
     insert into public.documents (
-      name,document_type,document_number,policy_number,issue_date,expiry_date,observations,
+      id,name,document_type,document_number,policy_number,issue_date,expiry_date,observations,
       original_file_name,mime_type,drive_file_id,drive_web_view_link,vehicle_id,driver_id,uploaded_by
     ) values (
-      incoming.name,incoming.document_type,incoming.document_number,incoming.policy_number,
+      coalesce(incoming.id,gen_random_uuid()),incoming.name,incoming.document_type,incoming.document_number,incoming.policy_number,
       incoming.issue_date,incoming.expiry_date,incoming.observations,incoming.original_file_name,
       incoming.mime_type,incoming.drive_file_id,null,incoming.vehicle_id,incoming.driver_id,auth.uid()
     ) returning id into saved_id;

@@ -53,4 +53,13 @@ select 'drive_document_identity_unique', exists(
     and i.indisunique and i.indisvalid and i.indisready
     and i.indnkeyatts=1 and i.indpred is null and a.attname='drive_file_id'
 )
+union all
+select 'document_atomic_save_invoker', exists (
+  select 1 from pg_catalog.pg_proc p
+  where p.oid=to_regprocedure('public.s2t_save_internal_document(uuid,jsonb,uuid[])')
+    and not p.prosecdef
+    and has_function_privilege('authenticated',p.oid,'EXECUTE')
+    and not has_function_privilege('anon',p.oid,'EXECUTE')
+    and not has_function_privilege('service_role',p.oid,'EXECUTE')
+)
 order by 1;

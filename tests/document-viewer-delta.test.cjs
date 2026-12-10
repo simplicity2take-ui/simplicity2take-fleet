@@ -20,34 +20,20 @@ function makeHarness(portal, initialViewers, options = {}) {
     vehicles: [], drivers: options.context === 'driver' ? [{ id: 'driver-owner' }] : [], sessionUserId: 'administrator', activeView: 'documents'
   };
   const db = {
-    from(table) {
-      if (table === 'documents') return {
-        update() {
-          events.documentUpdates++;
-          return { eq: () => ({ select: () => ({ single: async () => ({ data: { id: doc.id }, error: null }) }) }) };
-        }
-      };
-      if (table !== 'document_viewers') throw Error('Unexpected table: ' + table);
-      return {
-        select() { return { eq: async () => {
-          events.reads++;
-          return options.readFailure
-            ? { data: null, error: Error('viewer read unavailable') }
-            : { data: [...saved].map(([driver_id, can_view]) => ({ driver_id, can_view })), error: null };
-        } }; },
-        delete() { return { eq: () => ({ in: async (_, ids) => {
-          events.revoked.push(...ids);
-          for (const id of ids) saved.delete(id);
-          return { error: null };
-        } }) }; },
-        upsert: async (rows, opts) => {
-          assert.equal(opts.onConflict, 'document_id,driver_id');
-          events.granted.push(...rows.map(row => row.driver_id));
-          if (options.grantFailure) return { error: Error('viewer grant unavailable') };
-          for (const row of rows) saved.set(row.driver_id, row.can_view);
-          return { error: null };
-        }
-      };
+    from(table) {throw Error('Legacy split write attempted: '+table);},
+    async rpc(name,{p_document_id,p_payload,p_viewer_ids}) {
+      assert.equal(name,'s2t_save_internal_document');
+      assert.equal(p_document_id,doc.id);
+      if(options.readFailure)return {data:null,error:Error('viewer read unavailable')};
+      events.reads++;
+      const requested=new Set(p_viewer_ids);
+      const revoke=[...saved.keys()].filter(id=>!requested.has(id));
+      const grant=[...requested].filter(id=>saved.get(id)!==true);
+      if(options.grantFailure)return {data:null,error:Error('viewer grant unavailable')};
+      events.documentUpdates++;events.revoked.push(...revoke);events.granted.push(...grant);
+      for(const id of revoke)saved.delete(id);
+      for(const id of grant)saved.set(id,true);
+      return {data:doc.id,error:null};
     }
   };
   const sandbox = {
@@ -86,7 +72,8 @@ for (const portal of ['app.js', 'teste/app.js']) {
     const h = makeHarness(portal, [{ driver_id: 'a', can_view: true }], { grantFailure: true });
     await assert.rejects(h.save(['a', 'b']), /viewer grant unavailable/);
     assert.deepEqual(h.events.revoked, []);
-    assert.deepEqual(h.events.granted, ['b']);
+    assert.deepEqual(h.events.granted, []);
+    assert.equal(h.events.documentUpdates,0);
     assert.equal(h.saved.get('a'), true);
     assert.equal(h.saved.has('b'), false);
   });

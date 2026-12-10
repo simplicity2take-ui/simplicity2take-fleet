@@ -3032,7 +3032,10 @@ async function saveDocument(values, viewerDriverIds, id) {
       if (recoveryError) {
         throw new Error("Não foi possível confirmar se o documento anterior já foi guardado. Tente novamente.");
       }
-      if (recovered?.id) previousAttempt.savedDocumentId = recovered.id;
+      if (recovered?.id) {
+        if (recovered.id !== previousAttempt.creationId) throw new Error("O ficheiro anterior pertence a outro documento. Reveja a associação.");
+        previousAttempt.savedDocumentId = recovered.id;
+      }
     }
 
     if (reusingUpload) {
@@ -3073,7 +3076,8 @@ async function saveDocument(values, viewerDriverIds, id) {
       state.pendingDocumentUpload = {
         editingId: id, file, contentHash, context,
         vehicleId: finalVehicleId, driverId: finalDriverId, folderName,
-        driveData, savedDocumentId: previousAttempt?.savedDocumentId || null
+        driveData, creationId: previousAttempt?.creationId || uploadRequest.uploadId,
+        savedDocumentId: previousAttempt?.savedDocumentId || null
       };
     }
   }
@@ -3112,49 +3116,32 @@ async function saveDocument(values, viewerDriverIds, id) {
       throw new Error("Não foi possível confirmar se o documento já foi guardado. Tente novamente.");
     }
     if (recovered?.id) {
+      if (recovered.id !== pendingSave.creationId) throw new Error("O ficheiro pertence a outro documento. Reveja a associação.");
       targetDocumentId = recovered.id;
       pendingSave.savedDocumentId = recovered.id;
     }
   }
-  if (!targetDocumentId && pendingSave) pendingSave.insertAttempted = true;
-  const query = targetDocumentId
-    ? supabaseClient.from("documents").update(payload).eq("id", targetDocumentId).select().single()
-    : supabaseClient.from("documents").insert(payload).select().single();
-
-  const { data: saved, error } = await query;
+  if (!targetDocumentId && pendingSave) {
+    pendingSave.insertAttempted = true;
+    payload.id = pendingSave.creationId;
+  }
+  checkSession();
+  const { data: savedId, error } = await supabaseClient.rpc("s2t_save_internal_document", {
+    p_document_id: targetDocumentId || null,
+    p_payload: payload,
+    p_viewer_ids: [...new Set(context === "driver" ? [] : viewerDriverIds)]
+  });
   checkSession();
   if (error) throw error;
+  if (typeof savedId !== "string" || !savedId || (targetDocumentId && savedId !== targetDocumentId)
+      || (!targetDocumentId && pendingSave && savedId !== pendingSave.creationId)) {
+    throw new Error("Não foi possível confirmar a gravação do documento.");
+  }
 
-  const documentId = targetDocumentId || saved.id;
+  const documentId = savedId;
   if (state.pendingDocumentUpload?.editingId === id) state.pendingDocumentUpload.savedDocumentId = documentId;
   documentBlobCache.delete(documentId);
   if (context === "driver") state.requestedDriverId = finalDriverId;
-  // Update only changed grants. Never clear all permissions before inserting replacements.
-  const { data: currentViewerRows, error: viewerReadError } = await supabaseClient
-    .from("document_viewers").select("driver_id,can_view").eq("document_id", documentId);
-  checkSession();
-  if (viewerReadError) throw viewerReadError;
-
-  const requestedViewers = new Set(context === "driver" ? [] : viewerDriverIds);
-  const existingViewers = new Map((currentViewerRows || []).map(row => [row.driver_id, row.can_view === true]));
-  const toRevoke = [...existingViewers.keys()].filter(driverId => !requestedViewers.has(driverId));
-  const toGrant = [...requestedViewers].filter(driverId => existingViewers.get(driverId) !== true);
-
-  // Revoke only stale grants first (fail closed), keeping unchanged viewers intact.
-  if (toRevoke.length) {
-    const { error: viewerDeleteError } = await supabaseClient.from("document_viewers")
-      .delete().eq("document_id", documentId).in("driver_id", toRevoke);
-    checkSession();
-    if (viewerDeleteError) throw viewerDeleteError;
-  }
-  if (toGrant.length) {
-    const { error: viewerError } = await supabaseClient.from("document_viewers").upsert(
-      toGrant.map(driverId => ({ document_id: documentId, driver_id: driverId, can_view: true })),
-      { onConflict: "document_id,driver_id" }
-    );
-    checkSession();
-    if (viewerError) throw viewerError;
-  }
 
   state.pendingDocumentUpload = null;
   state.activeView = context === "vehicle" ? "vehicles" : context === "driver" ? "drivers" : "documents";

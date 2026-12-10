@@ -19,55 +19,35 @@ function harness(portalPath, failurePoint) {
   };
   const db = {
     from(table) {
-      if (table === 'documents') return {
-        insert(payload) {
-          events.insertedPayload = payload;
-          events.inserts++;
-          return { select: () => ({ single: async () => {
-            if (events.inserts === 1 && failurePoint === 'response-lost') {
-              committed = true;
-              return { data: null, error: new Error('database response lost') };
-            }
-            if (events.inserts === 1 && ['document', 'lookup'].includes(failurePoint)) {
-              return { data: null, error: new Error('database unavailable') };
-            }
-            committed = true;
-            return { data: { id: 'doc-created-1' }, error: null };
-          } }) };
-        },
-        select() {
-          return { eq: (field, value) => {
-            assert.equal(field, 'drive_file_id');
-            assert.equal(value, 'validdriveid1234');
-            return { maybeSingle: async () => {
-              events.recoveries++;
-              if (failurePoint === 'lookup') {
-                return { data: null, error: new Error('database recovery unavailable') };
-              }
-              return { data: committed ? { id: 'doc-created-1' } : null, error: null };
-            } };
-          } };
-        },
-        update(payload) {
-          events.updatedPayload = payload;
-          events.updates++;
-          return { eq: () => ({ select: () => ({ single: async () => ({
-            data: { id: 'doc-created-1' }, error: null
-          }) }) }) };
-        }
-      };
-      if (table === 'document_viewers') return {
-        select() { return { eq: async () => ({ data: [], error: null }) }; },
-        delete() { return { eq: () => ({ in: async () => ({ error: null }) }) }; },
-        upsert() {
-          events.viewerInserts++;
-          return Promise.resolve({
-            error: ['viewer', 'viewer-then-lost'].includes(failurePoint) && events.viewerInserts === 1
-              ? new Error('viewer insert failed') : null
-          });
-        }
-      };
-      throw new Error('Unexpected table: ' + table);
+      if (table !== 'documents') throw new Error('Legacy split write attempted: '+table);
+      return {select() { return { eq: (field,value) => {
+        assert.equal(field,'drive_file_id');
+        assert.equal(value,'validdriveid1234');
+        return {maybeSingle:async()=>{
+          events.recoveries++;
+          if(failurePoint==='lookup')return {data:null,error:new Error('database recovery unavailable')};
+          if(failurePoint==='foreign-row')return {data:{id:'unrelated-document'},error:null};
+          return {data:committed?{id:committed}:null,error:null};
+        }};
+      }};}};
+    },
+    async rpc(name,{p_document_id,p_payload,p_viewer_ids}) {
+      assert.equal(name,'s2t_save_internal_document');
+      if(p_document_id){events.updates++;events.updatedPayload=p_payload;}
+      else {events.inserts++;events.insertedPayload=p_payload;assert.match(p_payload.id,/^[0-9a-f-]{36}$/i);}
+      if(p_viewer_ids.length)events.viewerInserts++;
+      const seen=events.inserts+events.updates;
+      if(seen===1 && ['viewer','viewer-then-lost'].includes(failurePoint)){
+        if(failurePoint==='viewer-then-lost')committed=p_payload.id;
+        return {data:null,error:new Error('viewer insert failed')};
+      }
+      if(seen===1 && ['response-lost','foreign-row'].includes(failurePoint)){
+        if(failurePoint==='response-lost')committed=p_payload.id;
+        return {data:null,error:new Error('database response lost')};
+      }
+      if(seen===1 && ['document','lookup'].includes(failurePoint))return {data:null,error:new Error('database unavailable')};
+      committed=p_document_id||p_payload.id;
+      return {data:committed,error:null};
     },
     functions: {
       async invoke(_functionName, { body }) {
@@ -144,25 +124,13 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
     assert.equal(h.events.viewerInserts, 0);
   });
 
-  test(portalPath + ': a pending viewer read cannot start a permissions change in another session', async () => {
-    const h = harness(portalPath);
-    const db = h.sandbox.supabaseClient;
-    const from = db.from.bind(db);
-    let finishRead, started;
-    const ready = new Promise(resolve => {started = resolve;});
-    db.from = table => {
-      const query = from(table);
-      if (table === 'document_viewers') query.select = () => ({
-        eq: () => new Promise(resolve => {finishRead = resolve; started();})
-      });
-      return query;
-    };
-    const saving = h.saveDocument(h.values, ['driver-1'], '');
-    await ready;
-    h.state.sessionGeneration = 1;
-    finishRead({data: [], error: null});
-    await assert.rejects(saving, /sessão/i);
-    assert.equal(h.events.viewerInserts, 0);
+  test(portalPath + ': a late atomic save response cannot modify a new session', async () => {
+    const h=harness(portalPath);let finish,started;
+    const ready=new Promise(resolve=>{started=resolve;});
+    h.sandbox.supabaseClient.rpc=(_name,args)=>new Promise(resolve=>{finish=()=>resolve({data:args.p_payload.id,error:null});started();});
+    const saving=h.saveDocument(h.values,['driver-1'],'');
+    await ready;h.state.sessionGeneration=1;const next={editingId:'new-session'};h.state.pendingDocumentUpload=next;
+    finish();await assert.rejects(saving,/sessão/i);assert.strictEqual(h.state.pendingDocumentUpload,next);
   });
 
   test(portalPath + ': lost Drive response is reconciled without second upload', async () => {
@@ -189,7 +157,7 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
       h.setFile({...h.file});
       await h.saveDocument(h.values, ['driver-1'], '');
       assert.equal(h.events.driveWrites, 1);
-      assert.equal(h.events.inserts, 1);
+      assert.equal(h.events.inserts, failure === 'viewer' ? 2 : 1);
       assert.equal(h.pending(), null);
       if (failure === 'upload-response-lost') {
         assert.equal(h.events.uploadCalls[1].recoverOnly, true);
@@ -372,15 +340,22 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
     assert.equal(h.events.updates, 0);
   });
 
-  test(portalPath + ': retry after viewer failure updates existing row', async () => {
+  test(portalPath + ': retry after atomic viewer failure creates one committed row', async () => {
     const h = harness(portalPath, 'viewer');
     await assert.rejects(h.saveDocument(h.values, ['driver-1'], ''), /viewer insert failed/);
     await h.saveDocument(h.values, ['driver-1'], '');
     assert.equal(h.events.uploads, 1);
-    assert.equal(h.events.inserts, 1);
-    assert.equal(h.events.updates, 1);
+    assert.equal(h.events.inserts, 2);
+    assert.equal(h.events.updates, 0);
     assert.equal(h.events.viewerInserts, 2);
     assert.equal(h.pending(), null);
+  });
+
+  test(portalPath + ': recovery never overwrites a different document with the same Drive ID',async()=>{
+    const h=harness(portalPath,'foreign-row');
+    await assert.rejects(h.saveDocument(h.values,[],''),/database response lost/);
+    await assert.rejects(h.saveDocument(h.values,[],''),/outro documento/);
+    assert.equal(h.events.inserts,1);assert.equal(h.events.updates,0);assert.equal(h.events.driveWrites,1);
   });
 
   test(portalPath + ': changed file or destination cannot reuse an upload receipt', () => {

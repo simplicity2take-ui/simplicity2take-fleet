@@ -22,16 +22,18 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     create table drivers(id uuid primary key, profile_id uuid unique, full_name text, status text);
     create table vehicles(id uuid primary key, qr_token text unique, plate text, brand text, model text, status text);
     create table vehicle_assignments(vehicle_id uuid, driver_id uuid, active boolean, active_from date, active_until date);
-    create table documents(id uuid primary key, driver_id uuid, vehicle_id uuid, expiry_date date, drive_file_id text);
-    create table document_viewers(document_id uuid, driver_id uuid, can_view boolean);
+    create table documents(id uuid primary key, driver_id uuid, vehicle_id uuid, expiry_date date, drive_file_id text,
+      name text,document_type text,document_number text,policy_number text,issue_date date,observations text,original_file_name text,mime_type text,drive_web_view_link text,uploaded_by uuid);
+    create table document_viewers(document_id uuid, driver_id uuid, can_view boolean, primary key(document_id,driver_id));
     grant select on all tables in schema public to authenticated;
+    grant insert,update,delete on documents,document_viewers to authenticated;
     grant select,insert,update,delete on all tables in schema public to service_role;
     insert into profiles values ('${admin}','admin','Ativo'),('${driver}','driver','Ativo'),('${outsider}','driver','Ativo');
     insert into drivers values ('${driverId}','${driver}','Motorista de ensaio','Ativo'),
       ('${otherDriverId}','${outsider}','Outro motorista','Ativo');
     insert into vehicles values ('${car}','${qr}','AA-00-AA','Marca','Modelo','Ativo');
     insert into vehicle_assignments values ('${car}','${driverId}',true,(now() AT TIME ZONE 'Europe/Lisbon')::date - 1,null);
-    insert into documents values ('${documentId}',null,'${car}',null,'synthetic-drive-file');
+    insert into documents(id,driver_id,vehicle_id,expiry_date,drive_file_id) values ('${documentId}',null,'${car}',null,'synthetic-drive-file');
   `);
   const install = async file => db.exec(await fs.readFile(path.join(__dirname,'..',file),'utf8'));
   const available=(await fs.readdir(path.join(__dirname,'../supabase/migrations'))).filter(name=>/^\d{14}_internal_.*\.sql$/.test(name)).sort();
@@ -58,7 +60,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const postflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-postflight.sql'),'utf8');
   const postflight=async()=> (await db.query(postflightSql)).rows;
   const baselineChecks=await postflight();
-  assert.equal(baselineChecks.length,14);
+  assert.equal(baselineChecks.length,15);
   assert.ok(baselineChecks.every(row=>row.ok===true),JSON.stringify(baselineChecks));
   await db.exec('begin; grant execute on function public.s2t_import_uber_trips(jsonb) to authenticated; drop policy "s2t internal vehicle read boundary" on public.vehicles');
   const failedChecks=(await postflight()).filter(row=>!row.ok).map(row=>row.check_name);
@@ -68,6 +70,15 @@ test('internal release recovers a single vehicle, its documents, shift and restr
 
   await assert.rejects(db.query('insert into documents(id,drive_file_id) values($1,$2)',[uuid(88),'synthetic-drive-file']), /unique constraint/);
   assert.equal((await db.query('select count(*)::int n from documents')).rows[0].n,1);
+
+  await db.exec('begin; set local role authenticated');
+  await identity(db,admin);
+  const createdId=uuid(89);
+  const createdPayload={id:createdId,name:'Documento fictício',document_type:'Outros',drive_file_id:'atomic-drive-fixture'};
+  const created=(await db.query('select public.s2t_save_internal_document(null,$1::jsonb,$2::uuid[]) as id',[JSON.stringify(createdPayload),[driverId]])).rows[0].id;
+  assert.equal(created,createdId);
+  assert.equal((await db.query('select count(*)::int n from document_viewers where document_id=$1',[createdId])).rows[0].n,1);
+  await db.exec('rollback');
 
   // All candidate migrations coexist in the same fixture.
   await db.exec('set role service_role');

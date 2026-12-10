@@ -166,26 +166,34 @@ Deno.serve(async (req: Request) => {
     if (!supabaseUrl || !serviceKey) return json({ success: false, error: "Configuração do servidor incompleta." }, 503);
     const supabase = createClient(supabaseUrl, serviceKey);
     const cronKey = req.headers.get("x-cartrack-sync-key");
-    if (cronKey) {
-      const { data: allowed, error } = await supabase.rpc("verify_cartrack_sync_key", { candidate: cronKey });
-      if (error || allowed !== true) return json({ success: false, error: "Não autorizado." }, 403);
-    } else {
-      const token = req.headers.get("Authorization")?.replace(/^Bearer /i, "");
-      if (!token) return json({ success: false, error: "Não autenticado." }, 401);
+    const token = req.headers.get("Authorization")?.replace(/^Bearer /i, "");
+    let authorizedUserId: string | null = null;
+    async function requireAuthorization() {
+      if (cronKey) {
+        const { data: allowed, error } = await supabase.rpc("verify_cartrack_sync_key", { candidate: cronKey });
+        if (error || allowed !== true) throw new SyncFailure("authorization", "Não autorizado.", 403);
+        return;
+      }
+      if (!token) throw new SyncFailure("authorization", "Não autenticado.", 401);
       const { data: { user }, error } = await supabase.auth.getUser(token);
-      if (error || !user) return json({ success: false, error: "Sessão inválida." }, 401);
+      if (error || !user || (authorizedUserId !== null && user.id !== authorizedUserId)) {
+        throw new SyncFailure("authorization", "Sessão inválida.", 401);
+      }
       const { data: profile, error: profileError } = await supabase.from("profiles")
         .select("role,status").eq("id", user.id).maybeSingle();
       if (profileError || profile?.role !== "admin" || profile?.status !== "Ativo") {
-        return json({ success: false, error: "Apenas o administrador pode sincronizar." }, 403);
+        throw new SyncFailure("authorization", "Apenas o administrador pode sincronizar.", 403);
       }
+      authorizedUserId = user.id;
     }
+    await requireAuthorization();
 
     const username = Deno.env.get("CARTRACK_USERNAME");
     const password = Deno.env.get("CARTRACK_PASSWORD");
     if (!username || !password) return json({ success: false, error: "Credenciais CarTrack por configurar." }, 503);
     const headers = { Accept: "application/json", Authorization: "Basic " + btoa(username + ":" + password) };
     const vehicles = await readRows("/vehicles?limit=1000", "vehicles", headers);
+    await requireAuthorization();
     const statuses = await readRows("/vehicles/status?odometer_in_km=true", "status", headers);
     verifyFleetIdentities(vehicles, statuses);
     const readings = statuses.filter(row => registrationOf(row)).map(row => ({
@@ -227,6 +235,8 @@ Deno.serve(async (req: Request) => {
 
     const snapshots = readings.filter(reading => reading.observed_at !== null);
 
+    // Recheck the same authorization immediately before persisting the batch.
+    await requireAuthorization();
     const { error: syncError } = await supabase.rpc("sync_cartrack_data", {
       p_vehicles: rows,
       p_snapshots: snapshots

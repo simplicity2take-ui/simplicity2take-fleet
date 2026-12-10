@@ -22,7 +22,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     create table drivers(id uuid primary key, profile_id uuid unique, full_name text, status text);
     create table vehicles(id uuid primary key, qr_token text unique, plate text, brand text, model text, status text);
     create table vehicle_assignments(vehicle_id uuid, driver_id uuid, active boolean, active_from date, active_until date);
-    create table documents(id uuid primary key, driver_id uuid, vehicle_id uuid, expiry_date date);
+    create table documents(id uuid primary key, driver_id uuid, vehicle_id uuid, expiry_date date, drive_file_id text);
     create table document_viewers(document_id uuid, driver_id uuid, can_view boolean);
     grant select on all tables in schema public to authenticated;
     grant select,insert,update,delete on all tables in schema public to service_role;
@@ -31,7 +31,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
       ('${otherDriverId}','${outsider}','Outro motorista','Ativo');
     insert into vehicles values ('${car}','${qr}','AA-00-AA','Marca','Modelo','Ativo');
     insert into vehicle_assignments values ('${car}','${driverId}',true,(now() AT TIME ZONE 'Europe/Lisbon')::date - 1,null);
-    insert into documents values ('${documentId}',null,'${car}',null);
+    insert into documents values ('${documentId}',null,'${car}',null,'synthetic-drive-file');
   `);
   const install = async file => db.exec(await fs.readFile(path.join(__dirname,'..',file),'utf8'));
   const available=(await fs.readdir(path.join(__dirname,'../supabase/migrations'))).filter(name=>/^\d{14}_internal_.*\.sql$/.test(name)).sort();
@@ -58,13 +58,16 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const postflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-postflight.sql'),'utf8');
   const postflight=async()=> (await db.query(postflightSql)).rows;
   const baselineChecks=await postflight();
-  assert.equal(baselineChecks.length,13);
+  assert.equal(baselineChecks.length,14);
   assert.ok(baselineChecks.every(row=>row.ok===true),JSON.stringify(baselineChecks));
   await db.exec('begin; grant execute on function public.s2t_import_uber_trips(jsonb) to authenticated; drop policy "s2t internal vehicle read boundary" on public.vehicles');
   const failedChecks=(await postflight()).filter(row=>!row.ok).map(row=>row.check_name);
   assert.deepEqual(failedChecks,['restrictive_read:vehicles','service_only:public.s2t_import_uber_trips(jsonb)']);
   await db.exec('rollback');
   assert.deepEqual(await postflight(),baselineChecks);
+
+  await assert.rejects(db.query('insert into documents(id,drive_file_id) values($1,$2)',[uuid(88),'synthetic-drive-file']), /unique constraint/);
+  assert.equal((await db.query('select count(*)::int n from documents')).rows[0].n,1);
 
   // All candidate migrations coexist in the same fixture.
   await db.exec('set role service_role');

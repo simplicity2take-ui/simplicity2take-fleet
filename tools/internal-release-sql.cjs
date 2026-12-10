@@ -9,6 +9,7 @@ module.exports = Object.freeze({
   ]),
   reviewedSql: Object.freeze([
     'docs/review-proposals/documents-driver-read-policy.sql',
+    'supabase/sql/document-drive-id-uniqueness.sql',
     'supabase/sql/vehicle-shift-register.sql',
     'supabase/sql/vehicle-shift-declared-odometer.sql',
     'supabase/sql/native-driver-shifts.sql',

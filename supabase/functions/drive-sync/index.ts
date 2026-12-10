@@ -114,6 +114,7 @@ Deno.serve(async request => {
     for (const file of files) {
       requireAuthorization();
       try {
+        if (typeof file.id !== "string" || !file.id || file.id.trim() !== file.id) throw new Error("Identificador inválido.");
         const { data: existing, error: existenceError } = await supabase.from("documents").select("id").eq("drive_file_id", file.id).maybeSingle();
         if (existenceError) throw existenceError;
         requireAuthorization();
@@ -125,25 +126,36 @@ Deno.serve(async request => {
         const classification = resolveDriveDocumentOwner(file.name, vehicles || [], drivers || []);
         const { vehicleId, driverId } = classification;
         const matched = Boolean(vehicleId || driverId);
-        if (!matched) unmatched++;
 
         requireAuthorization();
-        const { data: saved, error } = await supabase.from("documents").insert({
-          name: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
-          document_type: classification.type,
-          expiry_date: classification.expiryDate,
-          original_file_name: file.name,
-          mime_type: file.mimeType,
-          drive_file_id: file.id,
-          drive_web_view_link: file.webViewLink || null,
-          vehicle_id: vehicleId,
-          driver_id: driverId,
-          uploaded_by: null
-        }).select("id").single();
-
-        if (error) throw error;
+        let saved: { id?: string } | null = null;
+        let error: unknown;
+        try {
+          ({ data: saved, error } = await supabase.from("documents").insert({
+            name: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
+            document_type: classification.type,
+            expiry_date: classification.expiryDate,
+            original_file_name: file.name,
+            mime_type: file.mimeType,
+            drive_file_id: file.id,
+            drive_web_view_link: file.webViewLink || null,
+            vehicle_id: vehicleId,
+            driver_id: driverId,
+            uploaded_by: null
+          }).select("id").single());
+        } catch (writeError) {
+          error = writeError;
+        }
         requireAuthorization();
+        if (error || !saved?.id) {
+          const { data: recovered, error: recoveryError } = await supabase.from("documents").select("id").eq("drive_file_id", file.id).maybeSingle();
+          requireAuthorization();
+          if (recoveryError || !recovered?.id) throw new Error("Gravação não confirmada.");
+          duplicates++;
+          continue;
+        }
         imported++;
+        if (!matched) unmatched++;
         results.push({ file: file.name, documentId: saved.id, type: classification.type, vehicleId, driverId, matched });
       } catch (error) {
         if (error instanceof SyncAuthorizationError) throw error;

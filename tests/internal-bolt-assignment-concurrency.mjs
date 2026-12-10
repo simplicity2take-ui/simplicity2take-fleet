@@ -165,6 +165,16 @@ try {
   assert.equal(query('select driver_id from platform_trip_records'),d1);
   assert.equal(query('select vehicle_id from platform_trip_records'),v1);
 
+  // Both ingestion paths compete for the same provider identity. The winner's owner is preserved.
+  query('create table documents(id uuid primary key default gen_random_uuid(),drive_file_id text,vehicle_id uuid); grant select,insert,update on documents to service_role;');
+  query(readFileSync(new URL('../supabase/sql/document-drive-id-uniqueness.sql',import.meta.url),'utf8'));
+  await recoveryRace('drive-document-identity',
+    `insert into documents(drive_file_id,vehicle_id) values('synthetic-file','${v1}'); select 'created';`,
+    `insert into documents(drive_file_id,vehicle_id) values('synthetic-file','${v2}');`,
+    /^created$/m,/duplicate key value violates unique constraint/,true);
+  assert.equal(query('select count(*) from documents'),'1');
+  assert.equal(query('select vehicle_id from documents'),v1);
+
 } finally {
   for(const child of sessions) child.kill();
   if(existsSync(join(data,'postmaster.pid'))) {

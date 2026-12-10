@@ -95,20 +95,32 @@ Deno.serve(async request => {
     await requireActiveAdmin();
     if (existing?.id) return new Response(JSON.stringify({ ok: true, duplicate: true, documentId: existing.id }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-    const { data: saved, error } = await supabase.from("documents").insert({
-      name: metadata.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
-      document_type: classification.type,
-      expiry_date: classification.expiryDate,
-      original_file_name: metadata.name,
-      mime_type: metadata.mimeType,
-      drive_file_id: metadata.id,
-      drive_web_view_link: metadata.webViewLink || null,
-      vehicle_id: vehicleId,
-      driver_id: driverId,
-      uploaded_by: userId
-    }).select("id").single();
-    if (error) throw error;
+    let saved: { id?: string } | null = null;
+    let error: unknown;
+    try {
+      ({ data: saved, error } = await supabase.from("documents").insert({
+        name: metadata.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
+        document_type: classification.type,
+        expiry_date: classification.expiryDate,
+        original_file_name: metadata.name,
+        mime_type: metadata.mimeType,
+        drive_file_id: metadata.id,
+        drive_web_view_link: metadata.webViewLink || null,
+        vehicle_id: vehicleId,
+        driver_id: driverId,
+        uploaded_by: userId
+      }).select("id").single());
+    } catch (writeError) {
+      error = writeError;
+    }
     await requireActiveAdmin();
+    if (error || !saved?.id) {
+      // The write may have committed even if the response was lost. Never retry it here.
+      const { data: recovered, error: recoveryError } = await supabase.from("documents").select("id").eq("drive_file_id", fileId).maybeSingle();
+      await requireActiveAdmin();
+      if (recoveryError || !recovered?.id) throw new Error("Gravação não confirmada.");
+      return reply({ ok: true, duplicate: true, documentId: recovered.id });
+    }
 
     return new Response(JSON.stringify({
       ok: true,

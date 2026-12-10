@@ -43,4 +43,14 @@ select 'private_bolt_schema', coalesce(
   and not has_schema_privilege('anon',schema_oid,'USAGE')
   and not has_schema_privilege('authenticated',schema_oid,'USAGE'),false)
 from private_schema
+union all
+select 'drive_document_identity_unique', exists(
+  select 1 from pg_catalog.pg_index i
+  join pg_catalog.pg_class c on c.oid=i.indexrelid
+  join pg_catalog.pg_attribute a on a.attrelid=i.indrelid and a.attnum=i.indkey[0]
+  where i.indrelid=to_regclass('public.documents')
+    and c.relname='s2t_internal_documents_drive_file_id_uidx'
+    and i.indisunique and i.indisvalid and i.indisready
+    and i.indnkeyatts=1 and i.indpred is null and a.attname='drive_file_id'
+)
 order by 1;

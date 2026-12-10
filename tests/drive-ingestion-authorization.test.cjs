@@ -4,9 +4,9 @@ const fs=require('node:fs'),vm=require('node:vm');
 const {stripTypeScriptTypes}=require('node:module');
 const {resolveDriveDocumentOwner}=require('../supabase/functions/drive-document-owner.ts');
 
-function fixture(kind,{phase,reason,duplicate=false,dbError=false}={}){
+function fixture(kind,{phase,reason,duplicate=false,dbError=false,insertOutcome='',recoveryFails=false}={}){
  let handler,role='admin',status='Ativo',identity='admin-fixture',authError=false,profileError=false,key='fixture-key';
- let outerCalls=[],writes=[],authChecks=0,duplicates=0;
+ let outerCalls=[],writes=[],authChecks=0,duplicates=0,committed=new Map();
  const files=[{id:'one',name:'IPO AA11BB.pdf',mimeType:'application/pdf'},{id:'two',name:'DUA AA11BB.pdf',mimeType:'application/pdf'}];
  function change(at){
   if(phase!==at)return;
@@ -16,9 +16,9 @@ function fixture(kind,{phase,reason,duplicate=false,dbError=false}={}){
  }
  const client={auth:{getUser:async()=>{authChecks++;return {data:{user:{id:identity}},error:authError?{message:'hidden'}:null};}},
  from:table=>({select:()=>table==='profiles'?{eq:()=>({single:async()=>({data:{role,status},error:profileError?{message:'hidden'}:null})})}:
- table==='documents'?{eq:()=>({maybeSingle:async()=>{duplicates++;change('duplicate');return {data:duplicate?{id:'existing'}:null,error:dbError?{message:'SENSITIVE'}:null};}})}:
+ table==='documents'?{eq:(_column,id)=>({maybeSingle:async()=>{duplicates++;change('duplicate');return {data:duplicate?{id:'existing'}:committed.get(id)||null,error:dbError||(recoveryFails&&committed.has(id))?{message:'SENSITIVE'}:null};}})}:
  Promise.resolve().then(()=>{change('catalogue');return table==='vehicles'?{data:[{id:'v1',plate:'AA11BB'}],count:1}:{data:[],count:0};}),
- insert:row=>({select:()=>({single:async()=>{writes.push(row);change('insert');return {data:{id:'saved'+writes.length},error:null};}})})})};
+ insert:row=>({select:()=>({single:async()=>{writes.push(row);change('insert');const saved={id:'saved'+writes.length};if(insertOutcome!=='uncommitted')committed.set(row.drive_file_id,saved);if(insertOutcome==='throw')throw new Error('lost response');if(insertOutcome==='conflict'||insertOutcome==='uncommitted')return {data:null,error:{code:'23505'}};return {data:saved,error:null};}})})})};
  const ctx={Request,Response,URLSearchParams,TextEncoder,Uint8Array,Date,JSON,btoa,atob,console:{error:()=>{}},
   Deno:{serve:fn=>handler=fn,env:{get:k=>k==='DRIVE_SYNC_SECRET'?key:k==='GOOGLE_SERVICE_ACCOUNT_JSON'?JSON.stringify({client_email:'example.test',private_key:'AA=='}):'fixture'}},
   crypto:{subtle:{importKey:async()=>({}),sign:async()=>new Uint8Array([0]).buffer}},
@@ -59,4 +59,20 @@ test('scheduled Drive sync stops on a revoked or rotated key without returning p
  const ok=await f.invoke();assert.equal(ok.status,200);assert.equal(f.writes.length,2);
  const dup=fixture('drive-sync',{duplicate:true});const duplicate=await (await dup.invoke()).json();assert.equal(duplicate.duplicates,2);assert.equal(dup.writes.length,0);
  const error=fixture('drive-sync',{dbError:true});const fail=await (await error.invoke()).json();assert.equal(fail.failed,2);assert.ok(!JSON.stringify(fail).includes('SENSITIVE'));assert.equal(error.writes.length,0);
+});
+
+test('uncertain or conflicting document inserts recover the exact committed identity without a second write',async()=>{
+ for(const kind of ['drive-import','drive-sync']){
+  for(const outcome of ['throw','conflict']){
+   const f=fixture(kind,{insertOutcome:outcome});const r=await f.invoke(),body=await r.json();
+   assert.equal(r.status,200);assert.equal(body.ok,true);
+   if(kind==='drive-import'){assert.equal(body.duplicate,true);assert.equal(body.documentId,'saved1');assert.equal(f.writes.length,1);}
+   else{assert.equal(body.duplicates,2);assert.equal(body.imported,0);assert.equal(f.writes.length,2);}
+  }
+  for(const config of [{insertOutcome:'uncommitted'},{insertOutcome:'throw',recoveryFails:true}]){
+   const f=fixture(kind,config);const r=await f.invoke(),body=await r.json();
+   if(kind==='drive-import'){assert.equal(r.status,500);assert.equal(f.writes.length,1);assert.ok(!('documentId' in body));}
+   else{assert.equal(body.failed,2);assert.equal(body.imported,0);assert.equal(f.writes.length,2);}
+  }
+ }
 });

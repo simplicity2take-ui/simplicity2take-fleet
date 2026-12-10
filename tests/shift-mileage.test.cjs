@@ -184,3 +184,29 @@ require('node:test').test('a disputed handover affects only declared mileage, in
   rows[2][4]='1101';
   assert.deepEqual(distances(parseRows(rows,drivers,vehicles,2,source)),[null,null,5]);
 });
+
+test('repeated entries block both ambiguous declarations without affecting subsequent complete shifts', () => {
+  for (const file of ['../shift-mileage.js','../teste/shift-mileage.js','../supabase/functions/shift-review/shift-mileage.js']) {
+    const {sessions,mileage}=require(file);
+    const row={driver_id:'d',vehicle_id:'v',vehicle_plate:'AA-00-AA',review_flags:[]};
+    const event=(kind,hour,km,source_row)=>({...row,event_kind:kind,registered_at:'2026-11-10T'+hour+':00:00Z',declared_odometer_km:km,source_row});
+    const first=event('entry','08',100,2), repeated=event('entry','09',120,3), end=event('exit','12',180,4);
+    const next=event('entry','13',180,5), nextEnd=event('exit','15',220,6);
+    const history=[{registration:'AA00AA',start:repeated.registered_at,end:end.registered_at,startOdometerKm:1020,endOdometerKm:1080},
+      {registration:'AA00AA',start:next.registered_at,end:nextEnd.registered_at,startOdometerKm:1080,endOdometerKm:1120}];
+    for(const input of [[first,repeated,end,next,nextEnd],[nextEnd,next,end,repeated,first]]){
+      const shifts=sessions(input);
+      assert.equal(shifts.length,3);
+      assert.ok(shifts[0].flags.includes('repeated_entry'));
+      assert.ok(shifts[1].flags.includes('repeated_entry'),file);
+      assert.equal(mileage(shifts[1],[],false,[]).distance,null);
+      assert.equal(mileage(shifts[1],history,false,['AA00AA']).distance,null);
+      assert.equal(mileage(shifts[2],[],false,[]).distance,40);
+      assert.equal(mileage(shifts[2],history,false,['AA00AA']).distance,40);
+    }
+    const simultaneous={...repeated,registered_at:first.registered_at};
+    for(const input of [[first,simultaneous,end],[end,simultaneous,first]])
+      assert.ok(sessions(input).every(s=>s.flags.includes('repeated_entry')));
+    assert.ok(sessions([first,repeated]).every(s=>s.flags.includes('repeated_entry')));
+  }
+});

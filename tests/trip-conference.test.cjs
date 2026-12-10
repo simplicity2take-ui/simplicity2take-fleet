@@ -268,3 +268,16 @@ test('overlapping form and app shifts for one registration require review across
     assert.equal(compare({...native,vehicle_plate:vehicles[1].plate},vehicles).groups[0].compatibleDeclarations,1);
   }
 });
+
+test('a repeated entry cannot confirm the driver/vehicle service declaration',()=>{
+  const duplicate={...events[0],id:'e2',registered_at:'2026-11-10T10:30:00Z'};
+  for(const module of ['../trip-conference.js','../teste/trip-conference.js']){
+    const summarize=require(module).summarize;
+    for(const declarations of [[events[0],duplicate,events[1]],[events[1],duplicate,events[0]]]){
+      const group=summarize({trips:[trip],drivers,vehicles,events:declarations,start,end}).groups[0];
+      assert.equal(group.bolt,1);
+      assert.equal(group.compatibleDeclarations,0);
+      assert.equal(group.declarationPending,1);
+    }
+  }
+});

@@ -7,7 +7,7 @@
     return Number.isFinite(time) ? time : null;
   }
   function sessions(events) {
-    const open=new Map(), result=[];
+    const open=new Map(), repeatedOpen=new Set(), result=[];
     const rows=[...events].sort((a,b)=>(timestamp(a.registered_at)??Infinity)-(timestamp(b.registered_at)??Infinity)||Number(a.source_row)-Number(b.source_row));
     for (const row of rows) {
       const key=row.driver_id && row.vehicle_id ? `${row.driver_id}|${row.vehicle_id}` : null;
@@ -15,15 +15,22 @@
         result.push({entry:row.event_kind==='entry'?row:null,exit:row.event_kind==='exit'?row:null,flags:['unconfirmed_identity_or_date']}); continue;
       }
       if (row.event_kind==='entry') {
-        if (open.has(key)) result.push({entry:open.get(key),exit:null,flags:['missing_exit','repeated_entry']});
+        if (open.has(key)) {
+          result.push({entry:open.get(key),exit:null,flags:['missing_exit','repeated_entry']});
+          repeatedOpen.add(key);
+        }
         open.set(key,row);
       } else if (open.has(key)) {
         const entry=open.get(key);open.delete(key);
         const duration=timestamp(row.registered_at)-timestamp(entry.registered_at);
-        result.push({entry,exit:row,flags:duration<=0||duration>36*3600000?['invalid_or_long_shift']:[]});
+        const flags=duration<=0||duration>36*3600000?['invalid_or_long_shift']:[];
+        // The exit cannot establish which of two unclosed entries was correct.
+        // Keep both declarations pending, not just the discarded earlier entry.
+        if (repeatedOpen.delete(key)) flags.push('repeated_entry');
+        result.push({entry,exit:row,flags});
       } else result.push({entry:null,exit:row,flags:['missing_entry']});
     }
-    for (const entry of open.values()) result.push({entry,exit:null,flags:['missing_exit']});
+    for (const [key,entry] of open) result.push({entry,exit:null,flags:repeatedOpen.has(key)?['missing_exit','repeated_entry']:['missing_exit']});
     // A new entry can contradict an earlier pair even if it has no closing exit.
     // Keep the declared events, but withhold mileage until the conflict is reviewed.
     for (const session of result) {

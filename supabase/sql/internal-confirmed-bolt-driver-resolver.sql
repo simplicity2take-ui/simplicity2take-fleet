@@ -1,6 +1,6 @@
 -- Candidate only. Use exact provider identifiers and confirmed review evidence.
 -- Unknown IDs remain unresolved; ambiguous IDs must not enter any import.
-create function public.s2t_resolve_confirmed_bolt_driver(p_external_id text)
+create or replace function public.s2t_resolve_confirmed_bolt_driver(p_external_id text)
 returns uuid language plpgsql stable security invoker set search_path='' as $$
 declare matches int; candidate uuid;
 begin
@@ -12,7 +12,8 @@ begin
     union
     select r.driver_id from public.driver_identity_reviews r
       where r.platform='bolt' and r.decision='confirmed' and r.driver_id is not null
-        and r.decided_at is not null and r.decided_by is not null and lower(r.external_id)=lower(p_external_id)
+        -- Validated driver_identity_reviews_check enforces nonnull audit actor/time for confirmed rows.
+        and lower(r.external_id)=lower(p_external_id)
   ) m;
   if matches>1 then raise exception 'BOLT_DRIVER_IDENTITY_AMBIGUOUS' using errcode='23505'; end if;
   return candidate;

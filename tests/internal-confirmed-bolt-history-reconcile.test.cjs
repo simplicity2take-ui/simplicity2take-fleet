@@ -10,7 +10,7 @@ test('history reconciliation requires identical explicit preview, never overwrit
  grant usage on schema auth to authenticated;
  create table profiles(id uuid primary key,role text,status text);
  create table drivers(id uuid primary key,bolt_driver_uuid text);
- create table driver_identity_reviews(platform text,external_id text,decision text,driver_id uuid,decided_at timestamptz,decided_by uuid);
+ create table driver_identity_reviews(platform text,external_id text,decision text,driver_id uuid,decided_at timestamptz,decided_by uuid,check(decision<>'confirmed' or (driver_id is not null and decided_at is not null and decided_by is not null)));
  create table vehicles(id uuid primary key,bolt_vehicle_uuid text,plate text);
  create table platform_trip_records(id int primary key,platform text,source_trip_id text,driver_id uuid,vehicle_id uuid,platform_driver_uuid text,platform_vehicle_uuid text,vehicle_plate text,order_status text,ride_distance_km numeric);
  insert into profiles values('${a}','admin','Ativo'),('${b}','driver','Ativo');
@@ -22,7 +22,7 @@ test('history reconciliation requires identical explicit preview, never overwrit
  (2,'bolt','two',null,'${v}','ALIAS','v1','AA-00-AA','cancelled',0),
  (3,'uber','three',null,'${v}','alias','v1','AA00AA','completed',6);
  grant select,update on drivers,vehicles,platform_trip_records to service_role;
- grant select on profiles,driver_identity_reviews to service_role;`);
+ grant select on profiles to service_role; grant select(platform,external_id,decision,driver_id) on driver_identity_reviews to service_role;`);
  for(const f of ['internal-confirmed-bolt-driver-resolver.sql','internal-confirmed-bolt-history-reconcile.sql'])await db.exec(await fs.readFile('supabase/sql/'+f,'utf8'));
  const preview=async()=>(await db.query('select public.s2t_preview_confirmed_bolt_history($1,$2) r',[a,'alias'])).rows[0].r;
  const apply=async(p,actor=a)=>db.query('select public.s2t_apply_confirmed_bolt_history($1,$2,$3,$4,$5)',[a,'alias',p.candidateCount,p.digest,actor]);

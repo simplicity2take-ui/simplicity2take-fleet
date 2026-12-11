@@ -33,7 +33,8 @@ async function getBoltToken() {
   return data.access_token as string;
 }
 class BoltProviderFailure extends Error {
-  constructor(readonly providerCode:number) { super("Bolt provider request failed"); }
+  readonly providerCode:number;
+  constructor(providerCode:number) { super("Bolt provider request failed"); this.providerCode=providerCode; }
 }
 let lastBoltRequestAt = 0;
 async function boltPost(path: string, token: string, payload?: unknown) {

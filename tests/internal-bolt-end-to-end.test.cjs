@@ -61,7 +61,7 @@ for(const portal of ['app.js','teste/app.js']) test(portal+' reconciles real tra
       getDrivers:{code:0,data:{drivers:[{uuid:'driver-fixture',first_name:failDriver?'FAIL':'Synthetic',status:'active',active_vehicle:{uuid:'vehicle-fixture'}}]}}};
     assert.ok(Object.hasOwn(responses,endpoint));return Response.json(responses[endpoint]);
   };
-  const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'normalization.ts'),
+  const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'normalization.ts'),
     Deno:{env:{get:k=>k==='BOLT_SYNC_ALLOW_WRITES'?String(writes):k==='BOLT_SYNC_ALLOW_RECOVERY'?String(recovery):'fixture'}},
     createClient,fetch,Response,URLSearchParams,setTimeout:f=>f(),console:{error(){}},crypto,TextEncoder});
   async function invoke(name,{body}){

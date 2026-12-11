@@ -18,7 +18,7 @@ function json(data: unknown, status = 200) {
 }
 import { assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
 import { extractBoltCompanies, fetchAllBoltPages } from "./bolt-v2.ts";
-import { exactCatalogueIds } from "./catalogue-gap.ts";
+import { exactCatalogueIds, safeBoltProviderCode } from "./catalogue-gap.ts";
 
 async function getBoltToken() {
   const clientId = Deno.env.get("BOLT_CLIENT_ID") || "";
@@ -31,6 +31,9 @@ async function getBoltToken() {
   try { data = JSON.parse(text); } catch {}
   if (!response.ok || !data.access_token) throw new Error("A Bolt recusou a autenticação API. Verifique as credenciais e o acesso Fleet Integration.");
   return data.access_token as string;
+}
+class BoltProviderFailure extends Error {
+  constructor(readonly providerCode:number) { super("Bolt provider request failed"); }
 }
 let lastBoltRequestAt = 0;
 async function boltPost(path: string, token: string, payload?: unknown) {
@@ -46,6 +49,8 @@ async function boltPost(path: string, token: string, payload?: unknown) {
   const text = await response.text();
   let data: any = {};
   try { data = JSON.parse(text); } catch { throw new Error("A Bolt devolveu uma resposta que não é JSON válido."); }
+  const providerCode = safeBoltProviderCode(data?.code);
+  if (providerCode !== null) throw new BoltProviderFailure(providerCode);
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       throw new Error("A Bolt recusou a autenticação ou as permissões da integração Fleet. Verifique o acesso autorizado.");
@@ -112,6 +117,8 @@ const validSyncId = (id: unknown) => typeof id === "string" && /^[0-9a-f]{8}-[0-
 export async function handleFleetSync(req: Request, previewOnly = false) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ ok: false, error: "Método não permitido." }, 405);
+  let diagnosticStage = "session";
+  let reconciliationRequested = false;
   try {
     const authHeader = req.headers.get("Authorization") || "";
     const userToken = authHeader.replace(/^Bearer\s+/i, "");
@@ -133,6 +140,7 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     const requestBody = await req.clone().json().catch(() => ({}));
     const isPreview = previewOnly || requestBody?.dry_run === true;
     const reconciliation = requestBody?.reconciliation_preview === true;
+    reconciliationRequested = previewOnly && reconciliation;
     // This diagnostic is deliberately unavailable on the write-capable endpoint.
     if (reconciliation && (!previewOnly || requestBody?.confirm_write === true)) {
       return json({ok:false,code:"BOLT_RECONCILIATION_PREVIEW_ONLY",writesPerformed:false},400);
@@ -174,7 +182,9 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     if (!isPreview && (!validSyncId(requestBody?.sync_id) || typeof requestBody?.snapshot_digest !== "string" || !/^[0-9a-f]{64}$/.test(requestBody.snapshot_digest))) {
       return json({ok:false,code:"BOLT_PREVIEW_REQUIRED",sync_id:validSyncId(requestBody?.sync_id) ? requestBody.sync_id : null,error:"É necessária uma pré-visualização válida.",writesPerformed:false},400);
     }
+    diagnosticStage = "provider_token";
     const token = await getBoltToken();
+    diagnosticStage = "provider_companies";
     const companiesPayload = await boltPost("/fleetIntegration/v2/getCompanies", token);
     const companies = extractBoltCompanies(companiesPayload);
     // The current Fleet database does not yet enforce tenant-scoped writes.
@@ -191,10 +201,40 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     if (companyId !== COMPANY_ID) {
       return json({ ok: false, error: "A empresa autorizada pela Bolt não corresponde à frota configurada." }, 409);
     }
+    diagnosticStage = "provider_drivers";
     const boltDrivers = await fetchBoltDrivers(token, companyId);
+    diagnosticStage = "provider_vehicles";
     const boltVehicles = await fetchBoltVehicles(token, companyId);
     if (!boltDrivers.length && !boltVehicles.length) {
       return json({ ok: false, error: "A Bolt devolveu motoristas e viaturas vazios. Sincronização interrompida para revisão." }, 502);
+    }
+
+    // Reconciliation is exact-ID only; fallback contacts/plates are write guards.
+    if (reconciliation) {
+      diagnosticStage = "catalogue_driver_ids";
+      const driverIds = exactCatalogueIds(boltDrivers, normalizeDriverId, true);
+      diagnosticStage = "catalogue_vehicle_ids";
+      const vehicleIds = exactCatalogueIds(boltVehicles, normalizeVehicleId, true);
+      diagnosticStage = "authorization_recheck";
+      const actorId = authData.user.id;
+      const stillAuthorized = async () => {
+        const session = await admin.auth.getUser(userToken);
+        if(session.error || session.data.user?.id !== actorId) return false;
+        const current = await admin.from("profiles").select("role,status").eq("id",actorId).maybeSingle();
+        return !current.error && isActiveGlobalAdmin(current.data);
+      };
+      if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
+      diagnosticStage = "aggregate_rpc";
+      const result = await admin.rpc("s2t_preview_bolt_catalogue_gap", {
+        p_driver_ids: driverIds,
+        p_vehicle_ids: vehicleIds
+      });
+      if(result.error || !result.data) throw new Error("Bolt reconciliation preview unavailable");
+      diagnosticStage = "authorization_final";
+      if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
+      // Counts only. No digest or sync ID: this response cannot authorize a write.
+      return json({ok:true,mode:"reconciliation_preview",source:"bolt",companyId,writesPerformed:false,
+        catalogueGap:result.data,note:"Presença no catálogo não confirma associação histórica. Nenhum registo alterado."});
     }
 
     // Validate the full response before any database writes, so duplicate source
@@ -244,25 +284,6 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     // not query Fleet business tables; the optional reconciliation reads aggregate counts.
     const snapshot = normalizeSnapshot(boltVehicles, boltDrivers);
     const digest = await snapshotDigest(snapshot);
-    if (reconciliation) {
-      const actorId = authData.user.id;
-      const stillAuthorized = async () => {
-        const session = await admin.auth.getUser(userToken);
-        if(session.error || session.data.user?.id !== actorId) return false;
-        const current = await admin.from("profiles").select("role,status").eq("id",actorId).maybeSingle();
-        return !current.error && isActiveGlobalAdmin(current.data);
-      };
-      if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
-      const result = await admin.rpc("s2t_preview_bolt_catalogue_gap", {
-        p_driver_ids: exactCatalogueIds(boltDrivers, normalizeDriverId),
-        p_vehicle_ids: exactCatalogueIds(boltVehicles, normalizeVehicleId)
-      });
-      if(result.error || !result.data) throw new Error("Bolt reconciliation preview unavailable");
-      if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
-      // Counts only. No digest or sync ID: this response cannot authorize a write.
-      return json({ok:true,mode:"reconciliation_preview",source:"bolt",companyId,writesPerformed:false,
-        catalogueGap:result.data,note:"Presença no catálogo não confirma associação histórica. Nenhum registo alterado."});
-    }
     if (isPreview) {
       return json({
         ok: true,
@@ -306,8 +327,9 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     // Do not return or log raw provider/database exceptions; they may contain
     // internal schema details or sensitive request/response data.
     const safeError = safeSyncError(error);
-    console.error("bolt-sync failed", { code: safeError.code });
-    return json({ ok: false, ...safeError }, 500);
+    const diagnostic = reconciliationRequested ? {stage:diagnosticStage,...(error instanceof BoltProviderFailure ? {providerCode:error.providerCode}:{}),writesPerformed:false} : {};
+    console.error("bolt-sync failed", { code: safeError.code, ...diagnostic });
+    return json({ ok: false, ...safeError, ...diagnostic }, 500);
   }
 }
 

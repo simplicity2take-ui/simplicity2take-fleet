@@ -1,0 +1,23 @@
+const assert=require('node:assert/strict'), vm=require('node:vm'), fs=require('node:fs');
+const src=fs.readFileSync(require('node:path').join(__dirname,'../bolt-diagnostic.js'),'utf8');
+const flush=()=>new Promise(r=>setImmediate(r));
+function setup({role='admin',status='Ativo',loggedIn=true,response,late=false}={}){
+ const nodes={},calls=[],handlers={};let actor=loggedIn?'fixture-admin':null,authChange;
+ const node=()=>({hidden:true,disabled:true,textContent:'',children:[],append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},addEventListener(e,fn){this[e]=fn}});
+ for(const key of ['status','run','results','metrics','time']) nodes[key]=node();
+ let finish;
+ const client={auth:{getUser:async()=>({data:{user:actor?{id:actor}:null}}),getSession:async()=>({data:{session:actor?{user:{id:actor},access_token:'fixture-token'}:null}}),onAuthStateChange:fn=>{authChange=fn}},from(n){assert.equal(n,'profiles');return {select(s){assert.equal(s,'role,status');return {eq(){return {maybeSingle:async()=>({data:{role,status}})}}}}}},functions:{invoke:async(n,p)=>{calls.push(JSON.parse(JSON.stringify({n,p})));if(late)await new Promise(r=>finish=r);return {data:response}}}};
+ const document={getElementById:k=>nodes[k],createElement:node};
+ vm.runInNewContext(src,{document,window:{supabase:{createClient:()=>client},addEventListener:(e,f)=>handlers[e]=f},Intl,Date});
+ return {nodes,calls,loggedOut(){actor=null;authChange('SIGNED_OUT',null)},finish:()=>finish?.()};
+}
+const good={ok:true,mode:'reconciliation_preview',source:'bolt',writesPerformed:false,catalogueGap:{driver:{missingIdentifiers:2,presentInCatalogue:1,absentFromCatalogue:1,tripsWithPresentIdentifier:6,tripsWithAbsentIdentifier:4},vehicle:{missingIdentifiers:1,presentInCatalogue:0,absentFromCatalogue:1,tripsWithPresentIdentifier:0,tripsWithAbsentIdentifier:3}}};
+(async()=>{
+ for(const a of [{role:'driver'},{status:'Inativo'},{loggedIn:false}]){
+ const x=setup(a);await flush();assert(x.nodes.run.disabled);await x.nodes.run.click();assert.equal(x.calls.length,0);
+ }
+ const x=setup({response:good});await flush();assert.equal(x.nodes.run.disabled,false);assert.equal(x.calls.length,0);await x.nodes.run.click();assert.deepEqual(x.calls,[{n:'bolt-fleet-preview',p:{body:{reconciliation_preview:true},headers:{Authorization:'Bearer fixture-token'}}}]);assert.equal(x.nodes.results.hidden,false);assert.equal(x.nodes.metrics.children.length,5);x.loggedOut();assert(x.nodes.results.hidden);assert(x.nodes.run.disabled);
+ const wrong=setup({response:{...good,writesPerformed:true}});await flush();await wrong.nodes.run.click();assert(wrong.nodes.results.hidden);
+ const stale=setup({response:good,late:true});await flush();const p=stale.nodes.run.click();await flush();stale.loggedOut();stale.finish();await p;assert(stale.nodes.results.hidden);assert(stale.nodes.run.disabled);
+ console.log('PASS: anonymous/driver/inactive blocked, explicit read-only request, validated counts, write response rejected and logout invalidates in-flight results.');
+})().catch(e=>{console.error(e);process.exitCode=1});

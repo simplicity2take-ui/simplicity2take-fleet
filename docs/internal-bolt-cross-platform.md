@@ -14,3 +14,14 @@ provider/RPC access, rejects use on the write endpoint and never emits a write r
 The UI clears inputs on use, session change or navigation and does not store them.
 No schema deployment or historical update is required. Deployment of the isolated
 preview function and page remains subject to specific production authorization.
+
+## Owner-confirmed driver identity workflow (2026-12-11)
+
+- A newly detected driver, even with exact contact evidence, must be presented to the owner for confirmation before creating or associating a Fleet driver. Never auto-merge based on name, phone or email alone. Existing confirmed platform IDs may continue to match their assigned driver.
+- Show a restricted admin review list with provider labels, platform IDs, masked contact evidence, suggested existing record (or new record), and Confirm / Correct / Reject actions. Record who confirmed and when; retain rejected or conflicting cases without applying them. Do not send messages automatically.
+- Keep one canonical driver record. Preserve confirmed alternative email addresses and telephone numbers per source (Uber, Bolt, Fleet) without overwriting primary contacts or granting login access. The current scalar columns cannot represent multiple contacts: a dedicated admin-only contact-alias relation and review flow are required before storing additional values. Normalize conservatively (case-insensitive email and Portuguese local/international phone formats); never assume missing data means a different contact. If a contact is shared across drivers, block automatic association and request owner review. Never log raw contacts or put actual identities into repository fixtures.
+- The decision to associate identities is separate from changing historical trip attribution, driver-vehicle assignments, login credentials or payroll. These operations need their own guarded workflow. Preserve history.
+- Required acceptance tests: first-time driver with exact pair remains pending until confirmation; different names and contacts can be confirmed as one driver; conflicting contact or platform ID cannot silently merge; repeated imports do not duplicate records or confirmed aliases; corrections are auditable; non-admin access denied; aliases never authenticate a driver; no changes to historical trips or payroll from contact confirmation.
+- Vehicle cross-check remains independent: match normalized plate and validate VIN when available; active missing Fleet vehicles should be reviewed and registered once, not duplicated. Separate account eligibility/activity status from evidence of completed trips and current online/service status.
+
+This section records the owner-approved requirement; the contact alias and persistent review UI are not yet implemented or deployed.

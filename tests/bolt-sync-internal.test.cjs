@@ -278,3 +278,23 @@ test('reconciliation ignores fallback contact collisions but never writes or omi
     else {assert.deepEqual(RPC,[]);assert.equal(body.stage,expectedStage);assert.equal(logged[0].stage,expectedStage);assert.ok(!JSON.stringify(body).includes('never expose'));if(scenario==='provider-denied')assert.equal(body.providerCode,498813);}
   }
 });
+
+test('identity review uses only the read-only RPC, rechecks admin and cannot run on write endpoint',async()=>{
+  for(const scenario of ['valid','revoked','write-endpoint','confirm-write']){
+    const RPC=[];let checks=0;
+    const query={select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{role:'admin',status:scenario==='revoked'&&++checks>=3?'Inativo':'Ativo'}})};
+    const createClient=()=>({auth:{getUser:async()=>({data:{user:{id:'fixture-user'}}})},from(name){assert.equal(name,'profiles');return query;},rpc:async(name,body)=>{RPC.push([name,JSON.parse(JSON.stringify(body))]);return {data:[{kind:'driver',providerLabel:'Synthetic Driver',trips:2,status:'two_fields_review',candidateLabel:'Synthetic Driver'}]}}});
+    const fetch=async url=>Response.json(({token:{access_token:'fixture'},getCompanies:{code:0,data:{companies:[{company_id:9360}]}},getDrivers:{code:0,data:{drivers:[{uuid:'d1',first_name:'Synthetic',last_name:'Driver',email:'synthetic@example.test',phone:'123',unnecessary:'private'}]}},getVehicles:{code:0,data:{vehicles:[{uuid:'v1',registration_number:'ZZ-00-ZZ',vin:'VIN1'}]}}})[new URL(url).pathname.split('/').pop()]);
+    const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'normalization.ts'),Deno:{env:{get:()=> 'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console,crypto,TextEncoder});
+    const res=await handle(new Request('https://fleet.invalid/bolt-fleet-preview',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({identity_review:true,confirm_write:scenario==='confirm-write'})}),scenario!=='write-endpoint');
+    const body=await res.json();assert.equal(body.writesPerformed,false);
+    assert.equal(res.status,scenario==='valid'?200:scenario==='revoked'?403:400);
+    if(scenario==='valid'||scenario==='revoked'){
+      assert.equal(RPC.length,1);assert.equal(RPC[0][0],'s2t_preview_bolt_identity_review');
+      assert.deepEqual(RPC[0][1].p_drivers,[{external_id:'d1',label:'Synthetic Driver',email:'synthetic@example.test',phone:'123'}]);
+      assert.equal('sync_id' in body,false);assert.equal('snapshot_digest' in body,false);
+      assert.equal('identities' in body,scenario==='valid');
+      assert.equal(JSON.stringify(body).includes('example.test'),false);
+    }else assert.equal(RPC.length,0);
+  }
+});

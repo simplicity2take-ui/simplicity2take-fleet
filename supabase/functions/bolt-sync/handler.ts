@@ -140,7 +140,8 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
 
     const requestBody = await req.clone().json().catch(() => ({}));
     const isPreview = previewOnly || requestBody?.dry_run === true;
-    const reconciliation = requestBody?.reconciliation_preview === true;
+    const identityReview = requestBody?.identity_review === true;
+    const reconciliation = requestBody?.reconciliation_preview === true || identityReview;
     reconciliationRequested = previewOnly && reconciliation;
     // This diagnostic is deliberately unavailable on the write-capable endpoint.
     if (reconciliation && (!previewOnly || requestBody?.confirm_write === true)) {
@@ -225,6 +226,24 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
         return !current.error && isActiveGlobalAdmin(current.data);
       };
       if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
+      if(identityReview) {
+        diagnosticStage = "identity_review_rpc";
+        const result = await admin.rpc("s2t_preview_bolt_identity_review", {
+          p_drivers: boltDrivers.map((d:any)=>({
+            external_id: normalizeDriverId(d),
+            label: [clean(first(d,["first_name","firstName"])),clean(first(d,["last_name","lastName"]))].join(" ").trim(),
+            email: clean(first(d,["email"])),phone: clean(first(d,["phone","phone_number"]))
+          })),
+          p_vehicles: boltVehicles.map((v:any)=>({
+            external_id:normalizeVehicleId(v),label:normalizePlate(v),plate:normalizePlate(v),vin:clean(first(v,["vin","VIN"]))
+          }))
+        });
+        if(result.error || !Array.isArray(result.data)) throw new Error("Identity review unavailable");
+        diagnosticStage = "authorization_final";
+        if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
+        return json({ok:true,mode:"identity_review",source:"bolt",companyId,writesPerformed:false,
+          identities:result.data,note:"Candidatos para revisão; não confirma a atribuição histórica."});
+      }
       diagnosticStage = "aggregate_rpc";
       const result = await admin.rpc("s2t_preview_bolt_catalogue_gap", {
         p_driver_ids: driverIds,

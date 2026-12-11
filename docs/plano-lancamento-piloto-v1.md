@@ -55,3 +55,7 @@ Registar por cenário: data, commit, resultado (aprovado/falhou/não executado),
 Parar por: acesso indevido, diferença de inventário sem explicação, duplicado, perda de histórico, quilómetros indevidos, incompatibilidade RPC/frontend, falha de backup ou custo não autorizado. Suspender novos turnos de piloto, permitir o encerramento seguro de turnos existentes, manter gates de sincronização desligados, conservar evidência e voltar à versão frontend compatível apenas após análise. Não apagar tabelas, históricos ou ficheiros para fazer rollback. Restauro de base é último recurso, exige autorização e avaliação de novas escritas.
 
 **Decisão atual:** ensaio offline e CI autorizados; produção, expansão da lista de acesso, integrações reais e despesas não autorizadas. A Fase B e aceitação humana não foram concluídas.
+
+### Nota de preparação de compatibilidade
+
+A ponte candidata de atribuições em `supabase/sql/internal-assignment-compatibility.sql` e o gate do enum foram preparados para testes isolados. Rever catálogo e semântica das datas antes de propor instalação; a ponte não autoriza DDL alojado. Bolt API v2 já existe e deve ser preservada; não criar credenciais, alterar a empresa configurada nem ativar sincronização.

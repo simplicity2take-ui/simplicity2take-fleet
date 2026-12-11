@@ -18,10 +18,11 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     create function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
     grant usage on schema auth to authenticated;
-    create table profiles(id uuid primary key, role text, status text);
+    create type public.app_role as enum ('admin','driver');
+    create table profiles(id uuid primary key, role public.app_role, status text);
     create table drivers(id uuid primary key, profile_id uuid unique, full_name text, status text);
     create table vehicles(id uuid primary key, qr_token text unique, plate text, brand text, model text, status text);
-    create table vehicle_assignments(vehicle_id uuid, driver_id uuid, active boolean, active_from date, active_until date);
+    create table vehicle_assignments(vehicle_id uuid, driver_id uuid, active_from date, active_until date);
     create table documents(id uuid primary key, driver_id uuid, vehicle_id uuid, expiry_date date, drive_file_id text,
       name text,document_type text,document_number text,policy_number text,issue_date date,observations text,original_file_name text,mime_type text,drive_web_view_link text,uploaded_by uuid);
     create table document_viewers(document_id uuid, driver_id uuid, can_view boolean, primary key(document_id,driver_id));
@@ -32,12 +33,13 @@ test('internal release recovers a single vehicle, its documents, shift and restr
     insert into drivers values ('${driverId}','${driver}','Motorista de ensaio','Ativo'),
       ('${otherDriverId}','${outsider}','Outro motorista','Ativo');
     insert into vehicles values ('${car}','${qr}','AA-00-AA','Marca','Modelo','Ativo');
-    insert into vehicle_assignments values ('${car}','${driverId}',true,(now() AT TIME ZONE 'Europe/Lisbon')::date - 1,null);
+    insert into vehicle_assignments values ('${car}','${driverId}',(now() AT TIME ZONE 'Europe/Lisbon')::date - 1,null);
     insert into documents(id,driver_id,vehicle_id,expiry_date,drive_file_id) values ('${documentId}',null,'${car}',null,'synthetic-drive-file');
   `);
   const install = async file => db.exec(await fs.readFile(path.join(__dirname,'..',file),'utf8'));
   const available=(await fs.readdir(path.join(__dirname,'../supabase/migrations'))).filter(name=>/^\d{14}_internal_.*\.sql$/.test(name)).sort();
   assert.deepEqual([...manifest.candidateMigrations],available,'every internal migration must be reviewed in the manifest');
+  for(const file of manifest.compatibilitySql) await install(file);
   for(const name of manifest.baseMigrations) await install('supabase/migrations/'+name);
   // Deliberately model a permissive legacy helper; the candidate must not rely
   // on its unknown deployed definition for native shift authorization.

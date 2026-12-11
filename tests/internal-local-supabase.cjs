@@ -134,6 +134,9 @@ async function main(){
   // Fresh, empty local stack only. Never run against a persisted project.
   assert.equal(sql("select to_regclass('public.profiles') is null"),'t','not an empty synthetic baseline');
   file('tests/fixtures/internal-v1-local-baseline.sql');
+  assert.equal(sql("select to_regtype('public.app_role') is not null"),'t');
+  assert.equal(sql("select count(*) from pg_attribute where attrelid='public.vehicle_assignments'::regclass and attname='active' and not attisdropped"),'0');
+  for(const name of manifest.compatibilitySql)file(name);
   for(const name of manifest.baseMigrations)file('supabase/migrations/'+name);
   sql('grant select,insert,update on public.platform_trip_records,public.platform_activity_events to service_role');
   const admin=await newUser('admin','Ativo'),inactive=await newUser('admin','Inativo'),driver=await newUser('driver','Ativo'),other=await newUser('driver','Ativo');

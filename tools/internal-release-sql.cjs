@@ -1,6 +1,9 @@
 // Reviewed, inert manifest for the synthetic V1 acceptance fixture.
 // This module never connects to a database or installs anything.
 module.exports = Object.freeze({
+  compatibilitySql: Object.freeze([
+    'supabase/sql/internal-assignment-compatibility.sql'
+  ]),
   baseMigrations: Object.freeze([
     '20260928174000_s2t_access_control.sql',
     '20260928185000_vehicle_qr_tokens.sql',
@@ -38,3 +41,4 @@ module.exports = Object.freeze({
     '20261210180000_internal_shift_admin_boundary.sql'
   ])
 });
+

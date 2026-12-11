@@ -28,7 +28,12 @@ with required_columns(table_name,column_name,type_name) as (
 select 'column:'||r.table_name||'.'||r.column_name as check_name,
   exists(select 1 from pg_catalog.pg_attribute a
     where a.attrelid=to_regclass('public.'||r.table_name) and a.attname=r.column_name
-      and a.attnum>0 and not a.attisdropped and a.atttypid=to_regtype(r.type_name)) as ok
+      and a.attnum>0 and not a.attisdropped
+      and (a.atttypid=to_regtype(r.type_name)
+        or (r.table_name='profiles' and r.column_name='role'
+          and a.atttypid=to_regtype('public.app_role')
+          and (select array_agg(e.enumlabel::text order by e.enumlabel::text)
+               from pg_catalog.pg_enum e where e.enumtypid=a.atttypid)=array['admin','driver']::text[]))) as ok
 from required_columns r
 union all
 select 'role:'||r.role_name,exists(select 1 from pg_catalog.pg_roles p where p.rolname=r.role_name)

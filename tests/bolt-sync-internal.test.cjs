@@ -28,7 +28,7 @@ test('Bolt sync checks the active profile and internal company before reading dr
       assert.ok(Object.hasOwn(responses,endpoint));
       return Response.json(responses[endpoint]);
     };
-    const handle = vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'normalization.ts'),
+    const handle = vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'cross-platform.ts'),...require(base+'normalization.ts'),
       Deno:{env:{get:key=>key==='BOLT_SYNC_ALLOW_WRITES'?'true':'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout,console,crypto,TextEncoder});
     const previewEntry = fs.readFileSync(require.resolve('../supabase/functions/bolt-fleet-preview/index.ts'),'utf8');
     vm.runInNewContext(stripTypeScriptTypes(previewEntry.replace(/^import .*;$/gm,'')), {
@@ -91,7 +91,7 @@ test('confirmation applies exactly one atomic RPC, rejects changed snapshot and 
     return Response.json({token:{access_token:'fixture'},getCompanies:{code:0,data:{companies:[{company_id:9360}]}},
       getDrivers:{code:0,data:{drivers:[{uuid:'d',active_vehicle:{uuid:'v'}}]}},getVehicles:{code:0,data:{vehicles:[{uuid:'v',model:changed?'new':'old'}]}}}[endpoint]);
   };
-  const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'normalization.ts'),Deno:{env:{get:k=>k==='BOLT_SYNC_ALLOW_WRITES'?String(enabled):'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console,crypto,TextEncoder});
+  const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'cross-platform.ts'),...require(base+'normalization.ts'),Deno:{env:{get:k=>k==='BOLT_SYNC_ALLOW_WRITES'?String(enabled):'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console,crypto,TextEncoder});
   const request=async (body)=>{const res=await handle(new Request('https://fleet.invalid',{method:'POST',headers:{Authorization:'Bearer fixture'},body:JSON.stringify(body)}));return [res.status,await res.json()];};
   const [status,preview]=await request({dry_run:true});
   assert.equal(status,200);assert.equal(rpcs.length,0);
@@ -201,7 +201,7 @@ test('administrative Bolt recovery is separately gated, authenticated and does n
     },
     async rpc(name,args){calls.push([name,JSON.parse(JSON.stringify(args))]);return {data:{state:'rejected',cancelled:true}};}
   });
-  const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'normalization.ts'),
+  const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'cross-platform.ts'),...require(base+'normalization.ts'),
     Deno:{env:{get:k=>k==='BOLT_SYNC_ALLOW_RECOVERY'?String(enabled):'fixture'}},createClient,fetch:()=>{throw Error('provider forbidden');},
     Response,URLSearchParams,setTimeout,console,crypto,TextEncoder});
   const request=async(body)=>{const res=await handle(new Request('https://fleet.invalid',{method:'POST',headers:{Authorization:'Bearer fixture'},body:JSON.stringify(body)}));return [res.status,await res.json()];};
@@ -271,7 +271,7 @@ test('reconciliation ignores fallback contact collisions but never writes or omi
       return Response.json(responses[endpoint]);
     };
     const logged=[];
-    const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'normalization.ts'),Deno:{env:{get:()=> 'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console:{error:(_m,details)=>logged.push(details)},crypto,TextEncoder});
+    const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'cross-platform.ts'),...require(base+'normalization.ts'),Deno:{env:{get:()=> 'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console:{error:(_m,details)=>logged.push(details)},crypto,TextEncoder});
     const result=await handle(new Request('https://fleet.invalid/bolt-fleet-preview',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({reconciliation_preview:true})}),true);
     assert.equal(result.status,expectedStatus);const body=await result.json();assert.equal(body.writesPerformed,false);
     if(expectedStatus===200){assert.deepEqual(RPC,[['s2t_preview_bolt_catalogue_gap',{p_driver_ids:['driver-a','driver-b'],p_vehicle_ids:['vehicle-a','vehicle-b']}]]);assert.equal(body.mode,'reconciliation_preview');assert.equal('sync_id' in body,false);}
@@ -285,7 +285,7 @@ test('identity review uses only the read-only RPC, rechecks admin and cannot run
     const query={select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{role:'admin',status:scenario==='revoked'&&++checks>=3?'Inativo':'Ativo'}})};
     const createClient=()=>({auth:{getUser:async()=>({data:{user:{id:'fixture-user'}}})},from(name){assert.equal(name,'profiles');return query;},rpc:async(name,body)=>{RPC.push([name,JSON.parse(JSON.stringify(body))]);return {data:[{kind:'driver',providerLabel:'Synthetic Driver',trips:2,status:'two_fields_review',candidateLabel:'Synthetic Driver'}]}}});
     const fetch=async url=>Response.json(({token:{access_token:'fixture'},getCompanies:{code:0,data:{companies:[{company_id:9360}]}},getDrivers:{code:0,data:{drivers:[{uuid:'d1',first_name:'Synthetic',last_name:'Driver',email:'synthetic@example.test',phone:'123',unnecessary:'private'}]}},getVehicles:{code:0,data:{vehicles:[{uuid:'v1',registration_number:'ZZ-00-ZZ',vin:'VIN1'}]}}})[new URL(url).pathname.split('/').pop()]);
-    const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'normalization.ts'),Deno:{env:{get:()=> 'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console,crypto,TextEncoder});
+    const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'cross-platform.ts'),...require(base+'normalization.ts'),Deno:{env:{get:()=> 'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console,crypto,TextEncoder});
     const res=await handle(new Request('https://fleet.invalid/bolt-fleet-preview',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({identity_review:true,confirm_write:scenario==='confirm-write'})}),scenario!=='write-endpoint');
     const body=await res.json();assert.equal(body.writesPerformed,false);
     assert.equal(res.status,scenario==='valid'?200:scenario==='revoked'?403:400);
@@ -296,5 +296,38 @@ test('identity review uses only the read-only RPC, rechecks admin and cannot run
       assert.equal('identities' in body,scenario==='valid');
       assert.equal(JSON.stringify(body).includes('example.test'),false);
     }else assert.equal(RPC.length,0);
+  }
+});
+
+test('cross-platform catalogue comparison is bounded, exact, and detects duplicate or split evidence',()=>{
+  const {parseCrossReference,compareCrossReference}=require(base+'cross-platform.ts');
+  const r=parseCrossReference({kind:'driver',a:' TEST@example.test ',b:'912 345 678'});
+  assert.deepEqual(r,{kind:'driver',a:'test@example.test',b:'351912345678'});
+  const d={uuid:'d1',email:'test@example.test',phone:'+351 912345678'};
+  assert.equal(compareCrossReference(r,[d],[]).status,'unique_pair');
+  assert.equal(compareCrossReference(r,[d,{...d,uuid:'d2'}],[]).status,'ambiguous');
+  assert.equal(compareCrossReference(r,[{...d,phone:'999999999'},{uuid:'d2',email:'other@example.test',phone:d.phone}],[]).status,'ambiguous');
+  assert.equal(compareCrossReference(r,[{...d,phone:'999999999'}],[]).status,'one_field_only');
+  assert.equal(parseCrossReference({kind:'vehicle',a:'ZZ-00-ZZ',b:'bad'}),null);
+  const v=parseCrossReference({kind:'vehicle',a:'ZZ-00-ZZ',b:'WVWZZZ12345678901'});
+  assert.equal(compareCrossReference(v,[],[{uuid:'v1',registration_number:'ZZ00ZZ',vin:'wvwzzz12345678901'}]).status,'unique_pair');
+});
+
+test('cross-platform endpoint checks authorization, returns counts only, and does not permit writes',async()=>{
+  for(const scenario of ['valid','revoked','invalid','write-endpoint','confirm-write']){
+    const RPC=[];let checks=0,providerCalls=0;
+    const query={select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{role:'admin',status:scenario==='revoked'&&++checks>=3?'Inativo':'Ativo'}})};
+    const createClient=()=>({auth:{getUser:async()=>({data:{user:{id:'fixture-user'}}})},from(name){assert.equal(name,'profiles');return query;},rpc:async(name,body)=>{RPC.push([name,JSON.parse(JSON.stringify(body))]);return {data:{vehicle:{presentInCatalogue:1,tripsWithPresentIdentifier:8}}}}});
+    const fetch=async url=>{providerCalls++;return Response.json(({token:{access_token:'fixture'},getCompanies:{code:0,data:{companies:[{company_id:9360}]}},getDrivers:{code:0,data:{drivers:[{uuid:'d1'}]}},getVehicles:{code:0,data:{vehicles:[{uuid:'v1',registration_number:'ZZ-00-ZZ',vin:'WVWZZZ12345678901'}]}}})[new URL(url).pathname.split('/').pop()])};
+    const handle=vm.runInNewContext(handlerCode+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'cross-platform.ts'),...require(base+'normalization.ts'),Deno:{env:{get:()=> 'fixture'}},createClient,fetch,Response,URLSearchParams,setTimeout:fn=>fn(),console,crypto,TextEncoder});
+    const res=await handle(new Request('https://fleet.invalid/bolt-fleet-preview',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({cross_platform_reference:{kind:'vehicle',a:'ZZ-00-ZZ',b:scenario==='invalid'?'bad':'WVWZZZ12345678901'},confirm_write:scenario==='confirm-write'})}),scenario!=='write-endpoint');
+    const body=await res.json();assert.equal(body.writesPerformed,false);
+    assert.equal(res.status,scenario==='valid'?200:scenario==='revoked'?403:400);
+    if(scenario==='valid'||scenario==='revoked'){
+      assert.deepEqual(RPC,[['s2t_preview_bolt_catalogue_gap',{p_driver_ids:[],p_vehicle_ids:['v1']}]]);
+      assert.equal('comparison' in body,scenario==='valid');
+      if(scenario==='valid')assert.deepEqual(body.comparison,{kind:'vehicle',firstMatches:1,secondMatches:1,bothMatches:1,status:'unique_pair',historicalReferences:1,historicalTrips:8});
+      assert.equal('sync_id' in body,false);assert.equal('snapshot_digest' in body,false);assert.ok(!JSON.stringify(body).includes('WVWZZZ'));assert.ok(!JSON.stringify(body).includes('ZZ-00-ZZ'));
+    }else{assert.equal(RPC.length,0);assert.equal(providerCalls,0);}
   }
 });

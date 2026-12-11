@@ -18,6 +18,7 @@ function json(data: unknown, status = 200) {
 }
 import { assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
 import { extractBoltCompanies, fetchAllBoltPages } from "./bolt-v2.ts";
+import { parseCrossReference, compareCrossReference } from "./cross-platform.ts";
 import { exactCatalogueIds, safeBoltProviderCode } from "./catalogue-gap.ts";
 
 async function getBoltToken() {
@@ -141,11 +142,16 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     const requestBody = await req.clone().json().catch(() => ({}));
     const isPreview = previewOnly || requestBody?.dry_run === true;
     const identityReview = requestBody?.identity_review === true;
-    const reconciliation = requestBody?.reconciliation_preview === true || identityReview;
+    const crossRequested = requestBody?.cross_platform_reference !== undefined;
+    const reconciliation = requestBody?.reconciliation_preview === true || identityReview || crossRequested;
     reconciliationRequested = previewOnly && reconciliation;
     // This diagnostic is deliberately unavailable on the write-capable endpoint.
     if (reconciliation && (!previewOnly || requestBody?.confirm_write === true)) {
       return json({ok:false,code:"BOLT_RECONCILIATION_PREVIEW_ONLY",writesPerformed:false},400);
+    }
+    const crossReference = crossRequested ? parseCrossReference(requestBody.cross_platform_reference) : null;
+    if(crossRequested && (!crossReference || identityReview || requestBody?.reconciliation_preview === true)) {
+      return json({ok:false,code:"INVALID_CROSS_REFERENCE",writesPerformed:false},400);
     }
     if (!isPreview && requestBody?.pending_only === true) {
       const pending = await admin.from("s2t_internal_bolt_operations").select("sync_id,created_at").eq("state","pending").maybeSingle();
@@ -226,6 +232,25 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
         return !current.error && isActiveGlobalAdmin(current.data);
       };
       if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
+      if(crossReference) {
+        diagnosticStage = "cross_platform_compare";
+        const {sameIds,...comparison}=compareCrossReference(crossReference,boltDrivers,boltVehicles);
+        let historicalReferences=0,historicalTrips=0;
+        if(sameIds.length){
+          const result=await admin.rpc("s2t_preview_bolt_catalogue_gap",{
+            p_driver_ids:crossReference.kind==="driver"?sameIds:[],
+            p_vehicle_ids:crossReference.kind==="vehicle"?sameIds:[]
+          });
+          const group=result.data?.[crossReference.kind];
+          if(result.error||!group||!Number.isSafeInteger(group.presentInCatalogue)||!Number.isSafeInteger(group.tripsWithPresentIdentifier))throw new Error("Historical cross reference unavailable");
+          historicalReferences=group.presentInCatalogue;historicalTrips=group.tripsWithPresentIdentifier;
+        }
+        diagnosticStage="authorization_final";
+        if(!await stillAuthorized())return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
+        return json({ok:true,mode:"cross_platform_reference",source:"bolt",companyId,writesPerformed:false,
+          comparison:{kind:crossReference.kind,...comparison,historicalReferences,historicalTrips},
+          note:"Coincidência de cadastro; não confirma a atribuição histórica."});
+      }
       if(identityReview) {
         diagnosticStage = "identity_review_rpc";
         const result = await admin.rpc("s2t_preview_bolt_identity_review", {

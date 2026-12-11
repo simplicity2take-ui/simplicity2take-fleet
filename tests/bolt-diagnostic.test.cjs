@@ -4,7 +4,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
 function setup({role='admin',status='Ativo',loggedIn=true,response,late=false}={}){
  const nodes={},calls=[],handlers={};let actor=loggedIn?'fixture-admin':null,authChange;
  const node=()=>({hidden:true,disabled:true,textContent:'',children:[],append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},addEventListener(e,fn){this[e]=fn}});
- for(const key of ['status','run','verify','results','metrics','time']) nodes[key]=node();
+ for(const key of ['status','run','verify','results','metrics','time','identity','identity-results','identity-metrics','aggregate-results']) nodes[key]=node();
  let finish;
  const client={auth:{getUser:async()=>({data:{user:actor?{id:actor}:null}}),getSession:async()=>({data:{session:actor?{user:{id:actor},access_token:'fixture-token'}:null}}),onAuthStateChange:fn=>{authChange=fn;if(actor)fn("SIGNED_IN",{user:{id:actor}})}},from(n){assert.equal(n,'profiles');return {select(s){assert.equal(s,'role,status');return {eq(){return {maybeSingle:async()=>({data:{role,status}})}}}}}},functions:{invoke:async(n,p)=>{calls.push(JSON.parse(JSON.stringify({n,p})));if(late)await new Promise(r=>finish=r);return {data:response}}}};
  const document={getElementById:k=>nodes[k],createElement:node};
@@ -18,6 +18,8 @@ const good={ok:true,mode:'reconciliation_preview',source:'bolt',writesPerformed:
  }
  const x=setup({response:good});await flush();assert.equal(x.nodes.run.disabled,false);assert.equal(x.calls.length,0);await x.nodes.run.click();assert.deepEqual(x.calls,[{n:'bolt-fleet-preview',p:{body:{reconciliation_preview:true},headers:{Authorization:'Bearer fixture-token'}}}]);assert.equal(x.nodes.results.hidden,false);assert.equal(x.nodes.metrics.children.length,5);x.loggedOut();assert(x.nodes.results.hidden);assert(x.nodes.run.disabled);
  const retry=setup({loggedIn:false,response:good});await flush();assert(retry.nodes.run.disabled);retry.loggedIn();await retry.nodes.verify.click();assert.equal(retry.nodes.run.disabled,false);assert.equal(retry.calls.length,0);await retry.nodes.run.click();assert.equal(retry.nodes.results.hidden,false);
+ const review=setup({response:{ok:true,mode:'identity_review',source:'bolt',writesPerformed:false,identities:[{kind:'driver',providerLabel:'Synthetic',candidateLabel:'Local',status:'two_fields_review',trips:2}]}});
+ await flush();await review.nodes.identity.click();assert.deepEqual(review.calls[0].p.body,{identity_review:true});assert.equal(review.nodes['identity-results'].hidden,false);assert.equal(review.nodes['identity-metrics'].children.length,1);review.loggedOut();assert(review.nodes['identity-results'].hidden);assert(review.nodes.identity.disabled);
  const wrong=setup({response:{...good,writesPerformed:true}});await flush();await wrong.nodes.run.click();assert(wrong.nodes.results.hidden);
  const stale=setup({response:good,late:true});await flush();const p=stale.nodes.run.click();await flush();stale.loggedOut();stale.finish();await p;assert(stale.nodes.results.hidden);assert(stale.nodes.run.disabled);
  console.log('PASS: anonymous/driver/inactive blocked, explicit read-only request, validated counts, write response rejected and logout invalidates in-flight results.');

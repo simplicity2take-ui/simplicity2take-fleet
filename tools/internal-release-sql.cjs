@@ -23,7 +23,8 @@ module.exports = Object.freeze({
     'supabase/sql/vehicle-transaction-check.sql',
     'supabase/sql/vehicle-maintenance-rules.sql',
     'supabase/sql/vehicle-manual-odometer.sql',
-    'supabase/sql/preserve-bolt-trip-history.sql'
+    'supabase/sql/preserve-bolt-trip-history.sql',
+    'supabase/sql/internal-bolt-catalogue-gap.sql'
   ]),
   candidateMigrations: Object.freeze([
     '20261204170000_internal_fleet_lifecycle.sql',

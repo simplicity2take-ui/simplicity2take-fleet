@@ -5,7 +5,8 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "https://fleet.simplicity2take.com",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Content-Type": "application/json"
+  "Content-Type": "application/json",
+  "Cache-Control": "private, no-store"
 };
 
 const COMPANY_ID = 9360; // Frota interna, tal como bolt-activity-sync e bolt-online-read.
@@ -17,6 +18,7 @@ function json(data: unknown, status = 200) {
 }
 import { assertNoDuplicateExternalIdentity, assertRequiredExternalIdentities, clean, first, normalizeActiveVehicle, normalizeDriverId, normalizePlate, normalizeVehicleId, safeSyncError, statusToPortal, isBoltWriteAllowed, isActiveGlobalAdmin } from "./normalization.ts";
 import { extractBoltCompanies, fetchAllBoltPages } from "./bolt-v2.ts";
+import { exactCatalogueIds } from "./catalogue-gap.ts";
 
 async function getBoltToken() {
   const clientId = Deno.env.get("BOLT_CLIENT_ID") || "";
@@ -130,6 +132,11 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
 
     const requestBody = await req.clone().json().catch(() => ({}));
     const isPreview = previewOnly || requestBody?.dry_run === true;
+    const reconciliation = requestBody?.reconciliation_preview === true;
+    // This diagnostic is deliberately unavailable on the write-capable endpoint.
+    if (reconciliation && (!previewOnly || requestBody?.confirm_write === true)) {
+      return json({ok:false,code:"BOLT_RECONCILIATION_PREVIEW_ONLY",writesPerformed:false},400);
+    }
     if (!isPreview && requestBody?.pending_only === true) {
       const pending = await admin.from("s2t_internal_bolt_operations").select("sync_id,created_at").eq("state","pending").maybeSingle();
       if (pending.error) throw pending.error;
@@ -233,10 +240,29 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
       (vehicle: any) => normalizeVehicleId(vehicle) || normalizePlate(vehicle),
     );
 
-    // Explicit preview mode: validate Bolt responses and identities, then return counts
-    // without querying or writing Fleet tables. This is safe for first credential checks.
+    // Validate the provider snapshot before either preview. The normal dry-run does
+    // not query Fleet business tables; the optional reconciliation reads aggregate counts.
     const snapshot = normalizeSnapshot(boltVehicles, boltDrivers);
     const digest = await snapshotDigest(snapshot);
+    if (reconciliation) {
+      const actorId = authData.user.id;
+      const stillAuthorized = async () => {
+        const session = await admin.auth.getUser(userToken);
+        if(session.error || session.data.user?.id !== actorId) return false;
+        const current = await admin.from("profiles").select("role,status").eq("id",actorId).maybeSingle();
+        return !current.error && isActiveGlobalAdmin(current.data);
+      };
+      if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
+      const result = await admin.rpc("s2t_preview_bolt_catalogue_gap", {
+        p_driver_ids: exactCatalogueIds(boltDrivers, normalizeDriverId),
+        p_vehicle_ids: exactCatalogueIds(boltVehicles, normalizeVehicleId)
+      });
+      if(result.error || !result.data) throw new Error("Bolt reconciliation preview unavailable");
+      if(!await stillAuthorized()) return json({ok:false,writesPerformed:false,error:"Sessão ou autorização alterada."},403);
+      // Counts only. No digest or sync ID: this response cannot authorize a write.
+      return json({ok:true,mode:"reconciliation_preview",source:"bolt",companyId,writesPerformed:false,
+        catalogueGap:result.data,note:"Presença no catálogo não confirma associação histórica. Nenhum registo alterado."});
+    }
     if (isPreview) {
       return json({
         ok: true,
@@ -284,3 +310,4 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     return json({ ok: false, ...safeError }, 500);
   }
 }
+

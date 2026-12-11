@@ -86,7 +86,7 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const postflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-postflight.sql'),'utf8');
   const postflight=async()=> (await db.query(postflightSql)).rows;
   const baselineChecks=await postflight();
-  assert.equal(baselineChecks.length,18);
+  assert.equal(baselineChecks.length,19);
   assert.ok(baselineChecks.every(row=>row.ok===true),JSON.stringify(baselineChecks));
   await db.exec('begin; grant execute on function public.s2t_import_uber_trips(jsonb) to authenticated; drop policy "s2t internal vehicle read boundary" on public.vehicles');
   const failedChecks=(await postflight()).filter(row=>!row.ok).map(row=>row.check_name);

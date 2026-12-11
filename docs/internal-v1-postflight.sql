@@ -13,6 +13,7 @@ with boundaries(table_name,policy_name) as (
          ('public.s2t_cancel_pending_internal_bolt_operation(uuid,uuid,text)'),
          ('public.s2t_import_uber_trips(jsonb)'),
          ('public.s2t_preflight_uber_trips(jsonb)'),
+         ('public.s2t_preview_bolt_catalogue_gap(text[],text[])'),
          ('s2t_bolt_internal.s2t_apply_internal_bolt_snapshot(uuid,jsonb)')
 ), resolved as (
   select signature, to_regprocedure(signature)::oid as function_oid from service_functions

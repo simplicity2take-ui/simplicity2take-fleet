@@ -43,7 +43,7 @@
   }
   client.auth.onAuthStateChange((event,session) => {
     if (event === "INITIAL_SESSION") return;
-    if (event === "SIGNED_OUT" || session?.user?.id !== actor) {
+    if (event === "SIGNED_OUT" || (actor !== null && session?.user?.id !== actor)) {
       ++generation; actor = null; clear(); run.disabled = true;
       message("A sessão mudou. Reabra esta página após iniciar sessão no Fleet.");
     }

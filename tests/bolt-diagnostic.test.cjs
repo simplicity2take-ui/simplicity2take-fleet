@@ -6,7 +6,7 @@ function setup({role='admin',status='Ativo',loggedIn=true,response,late=false}={
  const node=()=>({hidden:true,disabled:true,textContent:'',children:[],append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},addEventListener(e,fn){this[e]=fn}});
  for(const key of ['status','run','results','metrics','time']) nodes[key]=node();
  let finish;
- const client={auth:{getUser:async()=>({data:{user:actor?{id:actor}:null}}),getSession:async()=>({data:{session:actor?{user:{id:actor},access_token:'fixture-token'}:null}}),onAuthStateChange:fn=>{authChange=fn}},from(n){assert.equal(n,'profiles');return {select(s){assert.equal(s,'role,status');return {eq(){return {maybeSingle:async()=>({data:{role,status}})}}}}}},functions:{invoke:async(n,p)=>{calls.push(JSON.parse(JSON.stringify({n,p})));if(late)await new Promise(r=>finish=r);return {data:response}}}};
+ const client={auth:{getUser:async()=>({data:{user:actor?{id:actor}:null}}),getSession:async()=>({data:{session:actor?{user:{id:actor},access_token:'fixture-token'}:null}}),onAuthStateChange:fn=>{authChange=fn;if(actor)fn("SIGNED_IN",{user:{id:actor}})}},from(n){assert.equal(n,'profiles');return {select(s){assert.equal(s,'role,status');return {eq(){return {maybeSingle:async()=>({data:{role,status}})}}}}}},functions:{invoke:async(n,p)=>{calls.push(JSON.parse(JSON.stringify({n,p})));if(late)await new Promise(r=>finish=r);return {data:response}}}};
  const document={getElementById:k=>nodes[k],createElement:node};
  vm.runInNewContext(src,{document,window:{supabase:{createClient:()=>client},addEventListener:(e,f)=>handlers[e]=f},Intl,Date});
  return {nodes,calls,loggedOut(){actor=null;authChange('SIGNED_OUT',null)},finish:()=>finish?.()};

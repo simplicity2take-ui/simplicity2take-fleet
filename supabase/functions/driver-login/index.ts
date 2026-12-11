@@ -3,7 +3,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://fleet.simplicity2take.com",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS"
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "private, no-store"
 };
 
 function json(body: unknown, status = 200) {
@@ -39,16 +40,24 @@ Deno.serve(async (request) => {
     }
 
     const admin = createClient(url, serviceRoleKey);
-    const { data: drivers, error: driverError } = await admin
-      .from("drivers")
-      .select("email,phone,status")
-      .eq("status", "Ativo");
+    const invalid = () => json({ ok: false, error: "Credenciais inválidas." }, 401);
+    async function resolveActiveDriver() {
+      const { data: drivers, error: driverError } = await admin
+        .from("drivers")
+        .select("id,profile_id,email,phone,status")
+        .eq("status", "Ativo");
+      if (driverError || !Array.isArray(drivers)) return null;
+      const matches = drivers.filter((item: any) => normalizePhone(item.phone) === phone);
+      const driver = matches.length === 1 ? matches[0] : null;
+      if (!driver?.id || !driver.profile_id || !driver.email || driver.status !== "Ativo") return null;
+      const { data: profile, error: profileError } = await admin
+        .from("profiles").select("role,status").eq("id", driver.profile_id).maybeSingle();
+      if (profileError || profile?.role !== "driver" || profile.status !== "Ativo") return null;
+      return driver;
+    }
 
-    if (driverError) return json({ ok: false, error: "Não foi possível validar o acesso." }, 500);
-
-    const matches = (drivers || []).filter((item: any) => normalizePhone(item.phone) === phone);
-    const driver = matches.length === 1 ? matches[0] : null;
-    if (!driver?.email) return json({ ok: false, error: "Credenciais inválidas." }, 401);
+    const driver = await resolveActiveDriver();
+    if (!driver) return invalid();
 
     const response = await fetch(`${url}/auth/v1/token?grant_type=password`, {
       method: "POST",
@@ -61,6 +70,11 @@ Deno.serve(async (request) => {
       return json({ ok: false, error: "Credenciais inválidas." }, 401);
     }
 
+    // Do not hand a session to a different Auth identity or one revoked during sign-in.
+    if (authBody.user?.id !== driver.profile_id) return invalid();
+    const current = await resolveActiveDriver();
+    if (!current || current.id !== driver.id || current.profile_id !== driver.profile_id || current.email !== driver.email) return invalid();
+
     return json({
       ok: true,
       access_token: authBody.access_token,
@@ -70,8 +84,8 @@ Deno.serve(async (request) => {
       token_type: authBody.token_type,
       user: authBody.user
     });
-  } catch (error) {
-    console.error(error);
+  } catch {
+    console.error("Driver phone sign-in failed.");
     return json({ ok: false, error: "Não foi possível iniciar sessão." }, 500);
   }
 });

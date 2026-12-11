@@ -1,24 +1,36 @@
-const fs = require('node:fs');
-const vm = require('node:vm');
+const test = require('node:test');
 const assert = require('node:assert/strict');
-(async () => {
-  const scripts = [];
-  const window = {};
-  const context = { window, document: { createElement: () => ({}), head: { appendChild: script => scripts.push(script) } } };
-  vm.createContext(context);
-  vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../smartdocs-reader.js'), 'utf8'), context);
-  const loader = window.FleetDocumentReader.ensurePdfReader;
-  const failed = loader();
-  scripts[0].onerror();
-  await assert.rejects(failed);
-  const first = loader(), concurrent = loader();
-  assert.equal(scripts.length, 2);
-  window.pdfjsLib = { GlobalWorkerOptions: {} };
-  scripts[1].onload();
-  assert.equal(await first, window.pdfjsLib);
-  assert.equal(await concurrent, window.pdfjsLib);
-  assert.match(window.pdfjsLib.GlobalWorkerOptions.workerSrc, /3\.11\.174\/pdf\.worker\.min\.js$/);
-  assert.equal(await loader(), window.pdfjsLib);
-  assert.equal(scripts.length, 2);
-  console.log('PASS: lazy PDF load, shared concurrent load, retry after failure, existing library reuse.');
-})().catch(error => { console.error(error); process.exitCode = 1; });
+const { createPdfLoader } = require('../smartdocs-reader.js');
+const valid = () => ({ version: '4.10.38', getDocument() {}, GlobalWorkerOptions: {} });
+
+test('PDF loader retries a failed import and shares an in-flight load', async () => {
+  const target = {};
+  let calls = 0, finish;
+  const loader = createPdfLoader(target, url => {
+    assert.match(url, /4\.10\.38\/legacy\/build\/pdf\.min\.mjs$/);
+    if (++calls === 1) return Promise.reject(Error('offline'));
+    return new Promise(resolve => { finish = resolve; });
+  });
+  await assert.rejects(loader(), /offline/);
+  const first = loader(), second = loader();
+  assert.equal(first, second);
+  await Promise.resolve();
+  const reader = valid();
+  finish(reader);
+  assert.equal(await first, reader);
+  assert.equal(await second, reader);
+  assert.equal(target.pdfjsLib, reader);
+  assert.match(reader.GlobalWorkerOptions.workerSrc, /4\.10\.38\/legacy\/build\/pdf\.worker\.min\.mjs$/);
+  assert.equal(await loader(), reader);
+  assert.equal(calls, 2);
+});
+
+test('PDF loader refuses an incompatible preloaded or imported version', async () => {
+  const target = {pdfjsLib: {...valid(),version:'3.11.174'}};
+  let calls = 0;
+  const loader = createPdfLoader(target, async () => ++calls === 1 ? {...valid(),version:'4.1.392'} : valid());
+  await assert.rejects(loader(), /incompatível/);
+  assert.equal(target.pdfjsLib.version, '3.11.174');
+  assert.equal((await loader()).version, '4.10.38');
+  assert.equal(calls, 2);
+});

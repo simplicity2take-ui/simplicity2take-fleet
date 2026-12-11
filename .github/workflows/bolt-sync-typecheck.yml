@@ -1,0 +1,35 @@
+name: Bolt sync checks
+
+on:
+  pull_request:
+    paths:
+      - "supabase/functions/bolt-sync/**"
+      - "supabase/functions/bolt-fleet-preview/**"
+      - "supabase/functions/drive-upload/**"
+      - "supabase/functions/document-access/**"
+      - "supabase/functions/cartrack-sync/**"
+      - "supabase/functions/cartrack-history/**"
+      - "supabase/functions/shift-review/**"
+      - ".github/workflows/bolt-sync-typecheck.yml"
+  workflow_dispatch:
+
+jobs:
+  deno-check-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check Bolt sync Edge Function
+        run: deno check supabase/functions/bolt-sync/index.ts supabase/functions/bolt-fleet-preview/index.ts
+      - name: Type-check document Edge Functions
+        run: deno check supabase/functions/drive-upload/index.ts supabase/functions/document-access/index.ts
+      - name: Type-check CarTrack Edge Functions
+        run: deno check supabase/functions/cartrack-sync/index.ts supabase/functions/cartrack-history/index.ts
+      - name: Type-check shift review Edge Function
+        run: deno check supabase/functions/shift-review/index.ts
+      - name: Run Bolt normalization unit tests
+        run: deno test supabase/functions/bolt-sync/*_test.ts

@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { isOrganizationRow, isEligibleUberDriverRow, analyzeUberStatusMatches } from "./status-import-helpers.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -117,9 +118,14 @@ function baseDates(periodStart: string | null, periodEnd: string | null) {
   return { period_start: periodStart || null, period_end: periodEnd || null };
 }
 
+class ImportAuthorizationError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 Deno.serve(async (req) => {
   // Request-local metadata: never retain CSV contents, credentials or contacts in logs.
-  let importTrace: Record<string, unknown> | null = null;
+  const audit: { trace?: Record<string, unknown> } = {};
   const response = await (async () => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204 });
   if (req.method !== "POST") return new Response(JSON.stringify({ ok: false, error: "Método não permitido." }), { status: 405, headers: { "Content-Type": "application/json", Allow: "POST, OPTIONS" } });
@@ -129,13 +135,30 @@ Deno.serve(async (req) => {
     const token = auth.slice(7);
     const me = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` } });
     if (!me.ok) return new Response(JSON.stringify({ error: "Sessão inválida" }), { status: 401, headers: { "Content-Type": "application/json" } });
-
     const authenticatedUser = await me.json();
     if (!authenticatedUser?.id) return new Response(JSON.stringify({ ok: false, error: "Sessão inválida" }), { status: 401, headers: { "Content-Type": "application/json" } });
     const profiles = await getRestRows("profiles?select=role,status&id=eq." + encodeURIComponent(authenticatedUser.id) + "&limit=2");
     if (!Array.isArray(profiles) || profiles.length !== 1 || profiles[0].role !== "admin" || profiles[0].status !== "Ativo") {
       return new Response(JSON.stringify({ ok: false, error: "Apenas um administrador ativo pode importar relatórios Uber." }), { status: 403, headers: { "Content-Type": "application/json" } });
     }
+
+    // The import reads and normalizes data before writing with service-role authority.
+    // Revalidate the original bearer and actor immediately before any write or
+    // private preview response; never substitute a different authenticated actor.
+    const reauthorize = async () => {
+      const current = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` } });
+      if (!current.ok || (await current.json())?.id !== authenticatedUser.id) {
+        throw new ImportAuthorizationError("Sessão inválida ou alterada durante a importação.", 401);
+      }
+      const currentProfiles = await getRestRows("profiles?select=role,status&id=eq." + encodeURIComponent(authenticatedUser.id) + "&limit=2");
+      if (!Array.isArray(currentProfiles) || currentProfiles.length !== 1 || currentProfiles[0].role !== "admin" || currentProfiles[0].status !== "Ativo") {
+        throw new ImportAuthorizationError("A autorização administrativa foi revogada durante a importação.", 403);
+      }
+    };
+    const authorizedRpc = async (name: string, body: unknown) => {
+      await reauthorize();
+      return await rpc(name, body);
+    };
 
     const url = new URL(req.url);
     const requestedType = url.searchParams.get("type") || "status";
@@ -155,14 +178,14 @@ Deno.serve(async (req) => {
     const csv = await req.text();
     if (dryRun !== "true") {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(csv));
-      importTrace = { request_id: crypto.randomUUID(), actor_id: authenticatedUser.id, platform: "uber", type,
+      audit.trace = { request_id: crypto.randomUUID(), actor_id: authenticatedUser.id, platform: "uber", type,
         requested_period_start: periodStart, requested_period_end: periodEnd,
         source_sha256: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join(""),
         started_at: new Date().toISOString(), coverage_verified: false, source_scope: "uploaded_csv_completeness_unverified" };
-      console.info(JSON.stringify({ event: "platform_report_import_started", ...importTrace }));
+      console.info(JSON.stringify({ event: "platform_report_import_started", ...audit.trace }));
     }
     const rows = parseCsv(csv);
-    if (importTrace) importTrace.received_rows = rows.length;
+    if (audit.trace) audit.trace.received_rows = rows.length;
     if (!rows.length) throw new Error("CSV vazio ou sem linhas de dados.");
     const headers = new Set(Object.keys(rows[0] || {}));
     const requireAnyHeader = (names: string[], description: string) => {
@@ -198,6 +221,7 @@ Deno.serve(async (req) => {
       }
       const vehiclesByUuid = new Map(vehicleRows.filter((item: any) => item.uber_vehicle_uuid).map((item: any) => [item.uber_vehicle_uuid, item.id]));
       const vehiclesByPlate = new Map(vehicleRows.filter((item: any) => item.plate).map((item: any) => [String(item.plate).replace(/[^A-Z0-9]/gi, "").toUpperCase(), item.id]));
+      const importObservedAt = new Date().toISOString();
       const normalized = rows.map(r => {
         const tripId = (r["UUID da viagem"] || "").trim();
         const driverUuid = (r["UUID do motorista"] || "").trim();
@@ -210,7 +234,7 @@ Deno.serve(async (req) => {
         const requestedAt = localLisbonTimestamp(r["Hora do pedido de viagem"] || "");
         const arrivedAt = localLisbonTimestamp(r["Hora de chegada da viagem"] || "");
         const completed = status === "completed";
-        return {
+        const record = {
           platform: "uber",
           source_trip_id: tripId,
           driver_id: matchedDriverId,
@@ -224,25 +248,57 @@ Deno.serve(async (req) => {
           dropoff_at: completed ? arrivedAt : null,
           finished_at: completed ? arrivedAt : null,
           ride_distance_km: numberValue(r["Distância da viagem"] || ""),
-          observed_at: arrivedAt || requestedAt || new Date().toISOString()
+          observed_at: arrivedAt || requestedAt || importObservedAt
         };
-      }).filter(r => r.source_trip_id);
+        // Include source facts used for matching even if they are not persisted.
+        // A single report must not choose a driver, vehicle or service time
+        // depending on the order of contradictory rows.
+        const signature = JSON.stringify([record, normalizePersonName(driverName), requestedAt, arrivedAt]);
+        return { record, signature };
+      }).filter(r => r.record.source_trip_id);
       if (!normalized.length) throw new Error("O CSV não contém UUIDs de viagem válidos.");
-      const uniqueTrips = Array.from(new Map(normalized.map((row: any) => [row.source_trip_id, row])).values());
+      const uniqueByReference = new Map<string, (typeof normalized)[number]>();
+      const conflictingReferences = new Set<string>();
+      for (const row of normalized) {
+        const reference = row.record.source_trip_id;
+        const previous = uniqueByReference.get(reference);
+        if (!previous) uniqueByReference.set(reference, row);
+        else if (previous.signature !== row.signature) conflictingReferences.add(reference);
+      }
+      if (conflictingReferences.size) {
+        throw new Error("Importação bloqueada: " + conflictingReferences.size +
+          " referência(s) de viagem repetida(s) com dados contraditórios. Reveja o CSV; nenhum dado foi guardado.");
+      }
+      const uniqueTrips = Array.from(uniqueByReference.values(), row => row.record);
       const duplicateRowsInCsv = normalized.length - uniqueTrips.length;
       const linkedDrivers = uniqueTrips.filter((r: any) => r.driver_id).length;
       const linkedVehicles = uniqueTrips.filter((r: any) => r.vehicle_id).length;
-      const tripIds = uniqueTrips.map((r: any) => String(r.source_trip_id));
-      const validUuidTripIds = tripIds.filter((id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id));
-      // Query existing trip IDs in small batches to avoid excessively long PostgREST URLs.
-      const existingRows: any[] = [];
-      for (let i = 0; i < validUuidTripIds.length; i += 50) {
-        const batch = validUuidTripIds.slice(i, i + 50);
-        const batchRows = await getRestRows("platform_trip_records?select=source_trip_id&platform=eq.uber&source_trip_id=in.(" + batch.join(",") + ")&limit=1000");
-        existingRows.push(...batchRows);
+      // Send exact textual references as JSON parameters, not URL filter syntax.
+      // This stable RPC reads only aggregate counts; the write RPC remains authoritative.
+      const preflightResponse = await fetch(SUPABASE_URL + "/rest/v1/rpc/s2t_preflight_uber_trips", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SERVICE_ROLE_KEY,
+          Authorization: "Bearer " + SERVICE_ROLE_KEY
+        },
+        body: JSON.stringify({ p_trips: uniqueTrips.map(({ source_trip_id, driver_id, vehicle_id, platform_driver_uuid, platform_vehicle_uuid, vehicle_plate }) => ({
+          source_trip_id, driver_id, vehicle_id, platform_driver_uuid, platform_vehicle_uuid, vehicle_plate
+        })) })
+      });
+      if (!preflightResponse.ok) throw new Error("Falha ao consultar o histórico Uber (" + preflightResponse.status + ").");
+      const preflight = await preflightResponse.json();
+      const { alreadyImported, historicalConflicts } = preflight ?? {};
+      if (!Number.isSafeInteger(alreadyImported) || !Number.isSafeInteger(historicalConflicts) ||
+          alreadyImported < 0 || alreadyImported > uniqueTrips.length ||
+          historicalConflicts < 0 || historicalConflicts > alreadyImported) {
+        throw new Error("Resposta inválida da consulta do histórico Uber.");
       }
-      const existingIds = new Set(existingRows.map(row => String(row.source_trip_id)));
-      const alreadyImported = uniqueTrips.filter((row: any) => existingIds.has(String(row.source_trip_id))).length;
+      if (historicalConflicts) {
+        await reauthorize();
+        throw new Error("Importação bloqueada: " + historicalConflicts +
+          " referência(s) Uber com atribuição histórica contraditória. Reveja o relatório; nenhum dado foi guardado.");
+      }
       const newTrips = uniqueTrips.length - alreadyImported;
       const unlinkedDrivers = uniqueTrips.length - linkedDrivers;
       const unlinkedVehicles = uniqueTrips.length - linkedVehicles;
@@ -260,22 +316,28 @@ Deno.serve(async (req) => {
         completedTrips: uniqueTrips.filter((row: any) => row.order_status === "completed").length
       };
       if (url.searchParams.get("dry_run") === "true") {
+        await reauthorize();
         return new Response(JSON.stringify({ ok: true, type, dry_run: true, result: preview }), {
           headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
         });
       }
-      const response = await fetch(SUPABASE_URL + "/rest/v1/platform_trip_records?on_conflict=platform,source_trip_id", {
+      await reauthorize();
+      const response = await fetch(SUPABASE_URL + "/rest/v1/rpc/s2t_import_uber_trips", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           apikey: SERVICE_ROLE_KEY,
-          Authorization: "Bearer " + SERVICE_ROLE_KEY,
-          Prefer: "resolution=merge-duplicates,return=minimal"
+          Authorization: "Bearer " + SERVICE_ROLE_KEY
         },
-        body: JSON.stringify(uniqueTrips)
+        body: JSON.stringify({ p_trips: uniqueTrips })
       });
       const responseText = await response.text();
-      if (!response.ok) throw new Error("Falha ao guardar viagens Uber (" + response.status + "): " + responseText);
+      if (!response.ok) {
+        if (responseText.includes("UBER_TRIP_IDENTITY_CONFLICT")) {
+          throw new Error("Importação bloqueada: referência Uber com atribuição histórica contraditória. Reveja o relatório; nenhum dado foi guardado.");
+        }
+        throw new Error("Falha ao guardar viagens Uber (" + response.status + ").");
+      }
       return new Response(JSON.stringify({
         ok: true, type, rows: uniqueTrips.length,
         result: { saved: uniqueTrips.length, skipped: rows.length - uniqueTrips.length, linkedDrivers, linkedVehicles, duplicateRowsInCsv, alreadyImported, newTrips }
@@ -283,58 +345,15 @@ Deno.serve(async (req) => {
     }
 
     if (type === "status") {
-      const normalizeIdentity = (value: string) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleUpperCase("pt-PT").replace(/[^A-Z0-9]+/g, " ").trim();
-      const normalizePhone = (value: string) => String(value || "").replace(/\D/g, "");
-      const isOrganizationRow = (r: any) => {
-        const name = normalizeIdentity(r["Nome do motorista"] || "");
-        const organization = normalizeIdentity(r["Nome da organização"] || "");
-        return Boolean(name && organization && name === organization);
-      };
       const organizationRowsSkipped = rows.filter(isOrganizationRow).length;
       const driverRows = rows.filter((r: any) => !isOrganizationRow(r));
       if (url.searchParams.get("dry_run") === "true") {
-        const eligibleRows = driverRows.filter((r: any) =>
-          String(r["UUID do motorista"] || "").trim() &&
-          ["ACTIVE", "ACCEPTED"].includes(String(r["Estado"] || "").trim().toUpperCase())
-        );
+        const eligibleRows = driverRows.filter(isEligibleUberDriverRow);
         const skippedRows = driverRows.length - eligibleRows.length;
-        const seenUuids = new Set<string>();
-        const seenEmails = new Map<string, string>();
-        const seenPhones = new Map<string, string>();
-        const matchedDriverIds = new Set<string>();
-        let duplicateUuidRows = 0, matchedExisting = 0, wouldCreate = 0, ambiguousMatches = 0;
         const existingDrivers = await getRestRows("drivers?select=id,email,phone,uber_driver_uuid&limit=1000");
-        for (const row of eligibleRows as any[]) {
-          const uuid = String(row["UUID do motorista"] || "").trim();
-          if (seenUuids.has(uuid)) duplicateUuidRows++;
-          seenUuids.add(uuid);
-          const email = String(row["E-mail do motorista"] || "").trim().toLowerCase();
-          const phone = normalizePhone(row["Telemóvel"] || "");
-          if (email && seenEmails.has(email) && seenEmails.get(email) !== uuid) ambiguousMatches++;
-          if (phone && seenPhones.has(phone) && seenPhones.get(phone) !== uuid) ambiguousMatches++;
-          if (email) seenEmails.set(email, uuid);
-          if (phone) seenPhones.set(phone, uuid);
-          const candidates = (existingDrivers as any[]).filter(driver =>
-            (uuid && driver.uber_driver_uuid === uuid) ||
-            (email && String(driver.email || "").trim().toLowerCase() === email) ||
-            (phone && normalizePhone(driver.phone || "") === phone)
-          );
-          const candidateIds = new Set(candidates.map(driver => String(driver.id)));
-          // A UUID match does not make conflicting email/phone matches safe.
-          // Also prevent two distinct report rows from claiming the same internal driver.
-          if (candidateIds.size > 1) {
-            ambiguousMatches++;
-          } else if (candidateIds.size === 1) {
-            const matchedId = Array.from(candidateIds)[0];
-            if (matchedDriverIds.has(matchedId)) ambiguousMatches++;
-            else {
-              matchedDriverIds.add(matchedId);
-              matchedExisting++;
-            }
-          } else {
-            wouldCreate++;
-          }
-        }
+        const matchAnalysis = analyzeUberStatusMatches(eligibleRows, existingDrivers as any[]);
+        const { matchedExisting, wouldCreate, ambiguousMatches, duplicateUuidRows } = matchAnalysis;
+        await reauthorize();
         return new Response(JSON.stringify({
           ok: true, type, dry_run: true, rows: rows.length,
           result: {
@@ -351,49 +370,21 @@ Deno.serve(async (req) => {
       }
       // Enforce the same safety checks on the server, not only in the UI.
       // Authenticated clients must not be able to bypass the preview/confirmation guard.
-      const eligibleForImport = driverRows.filter((r: any) =>
-        String(r["UUID do motorista"] || "").trim() &&
-        ["ACTIVE", "ACCEPTED"].includes(String(r["Estado"] || "").trim().toUpperCase())
-      );
+      const eligibleForImport = driverRows.filter(isEligibleUberDriverRow);
       const existingForImport = await getRestRows("drivers?select=id,email,phone,uber_driver_uuid&limit=1000");
-      const seenImportUuids = new Set<string>();
-      const seenImportEmails = new Map<string, string>();
-      const seenImportPhones = new Map<string, string>();
-      const seenImportDriverIds = new Set<string>();
-      let importDuplicateUuidRows = 0;
-      let importAmbiguousMatches = 0;
-      for (const row of eligibleForImport as any[]) {
-        const uuid = String(row["UUID do motorista"] || "").trim();
-        if (seenImportUuids.has(uuid)) importDuplicateUuidRows++;
-        seenImportUuids.add(uuid);
-        const email = String(row["E-mail do motorista"] || "").trim().toLowerCase();
-        const phone = normalizePhone(row["Telemóvel"] || "");
-        if (email && seenImportEmails.has(email) && seenImportEmails.get(email) !== uuid) importAmbiguousMatches++;
-        if (phone && seenImportPhones.has(phone) && seenImportPhones.get(phone) !== uuid) importAmbiguousMatches++;
-        if (email) seenImportEmails.set(email, uuid);
-        if (phone) seenImportPhones.set(phone, uuid);
-        const candidates = (existingForImport as any[]).filter(driver =>
-          (uuid && driver.uber_driver_uuid === uuid) ||
-          (email && String(driver.email || "").trim().toLowerCase() === email) ||
-          (phone && normalizePhone(driver.phone || "") === phone)
-        );
-        const candidateIds = new Set(candidates.map(driver => String(driver.id)));
-        if (candidateIds.size > 1) {
-          importAmbiguousMatches++;
-        } else if (candidateIds.size === 1) {
-          const matchedId = Array.from(candidateIds)[0];
-          if (seenImportDriverIds.has(matchedId)) importAmbiguousMatches++;
-          else seenImportDriverIds.add(matchedId);
-        }
-      }
+      const importMatchAnalysis = analyzeUberStatusMatches(eligibleForImport, existingForImport as any[]);
+      const importDuplicateUuidRows = importMatchAnalysis.duplicateUuidRows;
+      const importAmbiguousMatches = importMatchAnalysis.ambiguousMatches;
       if (importAmbiguousMatches > 0 || importDuplicateUuidRows > 0) {
         throw new Error("Importação bloqueada no servidor: " + importAmbiguousMatches +
           " correspondências ambíguas e " + importDuplicateUuidRows +
           " linhas com UUID repetido. Reveja o CSV e corrija os conflitos antes de voltar a tentar.");
       }
-      const normalized = driverRows.map(r => ({
-        uber_driver_uuid: r["UUID do motorista"],
-        status: r["Estado"],
+      // Send only rows that passed the exact same eligibility checks as the preview.
+      // Non-active Uber states remain untouched in Fleet and are counted as skipped.
+      const normalized = eligibleForImport.map(r => ({
+        uber_driver_uuid: String(r["UUID do motorista"] || "").trim(),
+        status: String(r["Estado"] || "").trim().toUpperCase(),
         realtime_status: r["Tempo real"],
         full_name: r["Nome do motorista"],
         email: r["E-mail do motorista"],
@@ -402,11 +393,16 @@ Deno.serve(async (req) => {
         observed_at: new Date().toISOString(),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_status", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_status", { p_rows: normalized });
       return new Response(JSON.stringify({
-        ok: true, type, rows: driverRows.length,
-        result: { ...(result || {}), organizationRowsSkipped }
-      }), { headers: { "Content-Type": "application/json" } });
+        ok: true, type, rows: eligibleForImport.length,
+        result: {
+          ...(result || {}),
+          organizationRowsSkipped,
+          eligibleRows: eligibleForImport.length,
+          skippedRows: driverRows.length - eligibleForImport.length
+        }
+      }), { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
     }
 
     if (type === "activity") {
@@ -419,7 +415,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_activity", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_activity", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -445,7 +441,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_vehicle_performance", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_vehicle_performance", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -464,7 +460,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_vehicle_time_distance", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_vehicle_time_distance", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -483,7 +479,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_time_distance", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_time_distance", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -508,7 +504,7 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_quality", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_quality", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
@@ -528,22 +524,22 @@ Deno.serve(async (req) => {
         ...baseDates(periodStart, periodEnd),
         raw: r
       }));
-      const result = await rpc("sync_uber_driver_payments", { p_rows: normalized });
+      const result = await authorizedRpc("sync_uber_driver_payments", { p_rows: normalized });
       return new Response(JSON.stringify({ ok: true, type, rows: rows.length, result }), { headers: { "Content-Type": "application/json" } });
     }
 
     throw new Error("Tipo de relatório inválido");
   } catch (e) {
-    return new Response(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }), { status: 400, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }), { status: e instanceof ImportAuthorizationError ? e.status : 400, headers: { "Content-Type": "application/json" } });
   }
   })();
-  if (importTrace) {
+  if (audit.trace) {
     let outcome: any = null;
     try { outcome = await response.clone().json(); } catch {}
     const succeeded = response.ok && outcome?.ok === true;
     // A successful write and a declared period do not prove complete platform coverage.
     console.info(JSON.stringify({ event: succeeded ? "platform_report_import_succeeded" : "platform_report_import_failed",
-      ...importTrace, finished_at: new Date().toISOString(), http_status: response.status,
+      ...audit.trace, finished_at: new Date().toISOString(), http_status: response.status,
       response_rows: Number.isSafeInteger(outcome?.rows) ? outcome.rows : null,
       coverage_verified: false }));
   }

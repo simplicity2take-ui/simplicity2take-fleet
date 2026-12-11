@@ -1,0 +1,118 @@
+# Homologação V1 interna — ambiente isolado
+
+## Estado e âmbito
+Candidata PR #117. Uma empresa, sem onboarding multiempresa, sem EV Parts. O ensaio integrado existente usa PGlite e dados fictícios; não prova Auth/PostgREST ou recuperação de bytes alojados. Este roteiro complementa, e não usa, o roteiro anterior de migrações multiempresa.
+
+## 1. Gate antes de qualquer escrita
+- Confirmar projeto/ramo isolado, sem dados ou segredos reais; anotar identificador, região, commit e responsável. O projeto de produção e os projetos inativos existentes não são destinos de ensaio.
+- Confirmar custo zero ou autorização explícita de custo; não criar projeto/ramo com encargos sem aprovação.
+- Alternativa: stack Supabase local descartável, com CLI e runtime suportado, rede de fornecedores bloqueada e credenciais de teste. Não ligar o CLI à produção.
+- Manter agendamentos, envios e gates de escrita Bolt/recuperação desligados. Não copiar chaves Bolt, Cartrack ou Drive de produção.
+- A ausência de ambiente confirmado bloqueia a homologação alojada; não bloqueia testes sintéticos.
+
+## 2. Baseline e instalação controlada
+- Identificar esquema inicial compatível e dependências reais (tabelas, colunas, funções, grants). Criar dados fictícios exclusivamente. Confirmar quais objetos já existem antes de instalar; não reaplicar SQL não idempotente.
+- Após confirmar a baseline e antes de instalar o SQL revisto, executar `docs/internal-v1-preflight.sql` numa sessão de leitura: as 55 verificações devem ser verdadeiras. Tipos diferentes dos esperados exigem revisão explícita, não conversões automáticas.
+- Se o catálogo passar, executar `docs/internal-v1-data-preflight.sql` na mesma baseline autorizada, sem RLS a ocultar registos (operador de base autorizado, não JWT de motorista). As 19 linhas são exclusivamente contagens: `block` deve ser zero, `review` exige decisão documentada e `inventory` serve para reconciliação. Não corrigir dados automaticamente. Guardar a evidência sem identificadores, nomes ou URLs.
+- Rever a ordem de referência em `tools/internal-release-sql.cjs`; utilizar apenas as migrações base, SQL revistos e migrações internas identificadas. O manifesto é inerte, não é uma ordem de deployment universal.
+- Excluir migrações de ativação de cron, propostas multiempresa e qualquer integração real.
+- Executar o ensaio integrado `node --test tests/internal-release-db.test.cjs` após instalar a dependência lockada em tools/driver-lifecycle-tests.
+- No ambiente isolado, após instalação revista, executar `docs/internal-v1-postflight.sql` numa sessão de leitura. As 18 verificações têm de devolver true. Qualquer false bloqueia a passagem; investigar, não conceder privilégios indiscriminadamente.
+- Verificar também, na configuração da Data API, que s2t_bolt_internal e fleet_private não estão expostos. O catálogo não demonstra a configuração efetiva de PostgREST.
+
+## 3. Evidência de comportamento (ainda pendente em infraestrutura alojada)
+| Ensaio | Critério de aprovação |
+|---|---|
+| Auth | Admin ativo, admin inativo, motorista atribuído e motorista alheio; autenticação real com contas fictícias e tokens distintos. Inativo ou sessão inválida é recusado. |
+| Data API | Com cada JWT, listar fichas, documentos, viagens e turnos; perfil alheio não vê registos; anon não invoca RPC de serviço; confirmar também acesso direto por ID. |
+| Turnos | Iniciar e terminar um turno com QR fictício; impedir arquivo/desativação enquanto aberto; testar encerramento pelo administrador com motivo. |
+| Bolt/Uber | Testar RPC com snapshot/CSV fictícios, conflitos e rollback; não contactar fornecedores, não ativar gravações reais. |
+| Documentos | Usar conta/pasta Drive de teste explicitamente autorizada; PDF e imagem fictícios. Upload, hash SHA-256, leitura, expiração, revogação, recuperação da resposta perdida e ausência de acesso a outra viatura. Não confiar apenas em metadados. |
+| Recuperação | Restaurar cópia de base e ficheiros fictícios num segundo ambiente isolado; verificar registos, autorizações e SHA-256 dos bytes originais/restaurados. |
+| Navegador | Ensaiar portal administrativo e motorista em desktop e móvel; mudança de sessão e consulta por QR fictício. |
+
+Guardar resultados por teste: commit, data, ambiente, papel, esperado, observado e aprovação. Nunca guardar tokens, passwords, dados pessoais ou conteúdo de documentos reais nos artefactos.
+
+## 4. Decisão
+Só considerar a V1 apta para piloto após todas as verificações e a revisão humana das lacunas. Não publicar, migrar produção, ativar integrações nem enviar pedidos externos sem autorização separada.
+
+### Regressão do login por telemóvel
+
+O handler candidato exige ficha e perfil de motorista explicitamente ativos, identidade Auth igual ao profile_id da ficha, e revalida o mesmo vínculo e unicidade do telemóvel depois da autenticação. Respostas sem cache e sem tokens quando negadas. Casos sintéticos: desativação, papel alterado, perfil ausente, identidade diferente, alteração da ficha e duplicação durante autenticação. Não cancela tokens já emitidos pelo fornecedor nem elimina a janela entre a última leitura e a resposta; as políticas e funções protegidas continuam indispensáveis. A homologação com Auth alojado e a revisão de fichas antigas sem profile_id continuam pendentes. Sem chamadas reais.
+
+### Regressão da associação documental na importação Drive
+
+Os dois handlers passam a usar o mesmo classificador de nomes. Tipo reconhecido no início, identidade integral e única (matrícula de seis caracteres portuguesa ou nome completo de motorista), data final opcional e válida no calendário. Matrículas vazias, nomes parciais, referências múltiplas, duplicados, tipos desconhecidos e datas inválidas não atribuem titular. O documento permanece por rever; os cadastros incompletos suspendem a operação. O ensaio sintético cobre formatos válidos, colisões, documentos privados com matrícula, datas inválidas e ordem dos registos. O nome de ficheiro não comprova o conteúdo, a identidade ou a validade; revisão administrativa continua necessária. Não foram lidos ficheiros reais nem efetuada sincronização. Homologação alojada e autorização das funções de importação por rever.
+
+### Revalidação de autorização na importação e sincronização Drive
+
+A importação manual exige sempre a mesma sessão e identidade, com perfil de administrador explicitamente ativo; revalida antes das consultas externas, depois das respostas, antes da gravação e antes de devolver o comprovativo. O serviço agendado revalida a mesma chave configurada antes e depois das consultas paginadas e de cada gravação; se a revogação for visível ao runtime, termina sem devolver resultados privados e não inicia novas gravações. Erros de pesquisa de duplicados impedem inserções. As respostas não são armazenáveis e os erros internos não devolvem mensagens do fornecedor ou SQL. Foram reproduzidas as falhas antes das correções e ensaiados 35 cenários de alteração de autorização, bem como fluxos autorizados, duplicados e falhas do cadastro de documentos. Uma gravação já transmitida pode concluir e o lote não é atómico; a atualização de variáveis de ambiente em processos em curso depende da infraestrutura. A homologação alojada continua pendente; nenhum serviço real foi chamado ou ativado.
+
+### Consistência e recuperação das importações Drive
+
+A proposta SQL revista acrescenta uma restrição de unicidade física ao identificador do ficheiro Drive (NULL continua permitido). Antes de aplicar, verificar os índices existentes e contar grupos duplicados, incluindo identificadores vazios; se houver colisões, interromper e rever manualmente, sem apagar ou fundir registos. O manifesto inclui a proposta e o postflight verifica o índice. Se uma inserção falhar ou a resposta se perder, os dois serviços consultam novamente o identificador exato, com autorização revalidada; só devolvem confirmação de documento existente se a consulta for inequívoca. Não repetem a gravação, não substituem o titular e não confundem um resultado incerto com sucesso. O ensaio de duas sessões PostgreSQL verifica a rejeição concorrente e conservação do primeiro titular. Isto não deduplica ficheiros diferentes com bytes iguais nem corrige documentos históricos. O esquema real e a recuperação alojada ainda têm de ser homologados. Sem dados reais ou aplicação em produção.
+
+### Proposta transacional para edição de documentos e visualizadores
+
+O SQL revisto `supabase/sql/document-atomic-save.sql` acrescenta uma RPC invoker, exclusivamente para utilizadores autenticados com perfil administrativo explicitamente ativo, que grava metadados e diferenças de permissões numa única transação. Não aceita dois titulares, visualizadores inexistentes ou concessões explícitas em documentos pessoais. A autoria é obtida de auth.uid(); a substituição não conserva um URL direto antigo. O ensaio PGlite isolado injeta falha de concessão depois de editar os metadados e revogar acessos, verifica rollback integral, criação sem efeitos parciais e rejeição de papéis não autorizados. A RPC não está ainda ligada aos portais nem ao manifesto de instalação V1: é necessário validar a integração, recuperação de resposta perdida e concorrência entre editores, bem como confirmar o esquema real e restringir caminhos de escrita legados. Não inclui a escrita externa no Drive na transação. Nenhum SQL foi aplicado em produção.
+
+### Integração da gravação documental transacional nos portais
+
+Os dois portais passam a gravar metadados e visualizadores exclusivamente pela RPC `s2t_save_internal_document`. Não existe fallback para as anteriores gravações separadas. A proposta SQL integra o manifesto revisto e a verificação de catálogo confirma que a RPC é invoker e não está disponível a anon ou service_role. Para novos documentos, o identificador da tentativa de upload é utilizado também como UUID estável da criação SQL; se a resposta se perder, a recuperação por drive_file_id só pode confirmar esse mesmo identificador, sem atualizar um documento de outra operação. Os testes dos portais foram adaptados à reversão integral e incluem troca de sessão, resposta perdida, nova seleção, substituição e tentativa de recuperação de registo alheio. A recuperação continua em memória no formulário e uma gravação já transmitida pode concluir; edições concorrentes de documentos existentes ainda não têm controlo otimista de versão. A homologação alojada deve instalar e testar o SQL antes de disponibilizar estes portais; sem fallback ou aplicação em produção.
+
+
+### Proteção contra edição desatualizada
+
+O manifesto instala a coluna `documents.edit_revision` e o trigger que incrementa a versão em cada atualização. A RPC compara a versão recebida com a versão da linha bloqueada antes de modificar metadados ou permissões. Os dois portais guardam a versão no momento da abertura do formulário; se o estado for entretanto atualizado, não iniciam outro upload a partir do formulário antigo. Uma recuperação de criação usa exclusivamente a versão inicial 1, nunca adota automaticamente a versão atual de um documento entretanto modificado. A migração deve preceder o portal. Uma rejeição de edição não apaga ficheiros Drive já carregados; a recuperação e os caminhos legados de escrita direta em visualizadores, bem como a consistência das consultas separadas ao abrir o portal, ainda requerem homologação e revisão. Nenhuma gravação alojada foi realizada.
+
+### Leitura consistente das autorizações documentais
+
+Os portais passam a obter documento, versão e lista de visualizadores autorizados pela RPC de leitura `s2t_list_internal_documents`, num único snapshot SQL. Esta função é STABLE e SECURITY INVOKER, respeita RLS nas duas tabelas e não permite execução anónima nem pela role service_role. Uma resposta sem versão ou lista de visualizadores é rejeitada. O ensaio integrado verifica a mudança simultânea de versão e permissões, acesso apenas pelo motorista autorizado e isolamento de terceiros. Escritas legadas diretas, fora da RPC de gravação, ainda requerem revisão da base alojada. Sem aplicação em produção.
+
+### Escritas legadas de permissões e concorrência
+
+O trigger `s2t_document_viewer_revision` incrementa a versão do documento na mesma transação que uma inserção, atualização ou eliminação de visualizador, mesmo através de um caminho legado autorizado. Uma alteração de titular do visualizador invalida ambos os documentos. Não são eliminadas concessões existentes na instalação. O portal memoriza a versão inicial esperada (1 mais o número de visualizadores distintos da criação original) para recuperação de resposta perdida; não adota a versão mais recente. O catálogo verifica o trigger e os ensaios incluem rollback, recuperação e rejeição de edição desatualizada. O ensaio PostgreSQL concorrente usa dois processos num cluster local descartável. Conflitos de bloqueio podem provocar rejeição de uma transação, sem sobrescrita silenciosa. O esquema e grants reais continuam sujeitos a revisão e homologação antes de produção.
+
+### Gate de leitura antes da instalação
+
+Os dois ficheiros preflight da V1 verificam dependências de catálogo (incluindo unicidade de pares de visualizadores) e devolvem exclusivamente contagens agregadas de conflitos, anomalias a rever e inventário. Os ensaios sintéticos executam a baseline em transação de leitura, simulam coluna ausente, duplicação de ID Drive, titularidade dupla e concessão explícita a terceiro num documento pessoal e confirmam rollback do cenário de teste. Estes gates não provam a segurança de um projeto alojado, nem instalam ou corrigem dados. Uma discrepância bloqueante impede avançar; uma coluna de tipo compatível mas diferente precisa de revisão. O operador deve confirmar o alvo isolado antes de executar qualquer SQL.
+
+### Estado da homologação alojada — 10/12/2026
+
+A consulta de metadados da conta identificou apenas o projeto de produção do Fleet e nenhum ramo de desenvolvimento. Outros projetos inativos não foram utilizados. No executor atual não estavam disponíveis Supabase CLI, Docker/Podman nem PostgreSQL local de sistema. O ensaio PGlite continua disponível e foi executado isoladamente. Não foi criado nem alterado nenhum recurso alojado e não foram consultados registos reais. O próximo gate exige um ambiente descartável comprovadamente isolado, com custo zero ou autorização explícita de custo, antes dos ensaios Auth/Data API/Drive. A aprovação dos testes automatizados não substitui esse gate.
+
+### Alternativa sem projeto pago: Supabase descartável no runner público
+
+A revisão inclui `.github/workflows/internal-local-supabase.yml`: runner Ubuntu padrão do repositório público, CLI fixada com SHA-256, stack nova numa pasta temporária sem migrações automáticas do repositório nem credenciais alojadas. A rede é limitada a loopback e o ensaio rejeita URLs de API/base de dados que não sejam locais. Apenas a baseline fictícia e o manifesto revisto são instalados. O ensaio cria quatro utilizadores Auth fictícios, autentica com JWT reais, testa a Data API, RLS de documentos, acesso por ID, revogação/atribuição de visualizadores e rejeição de edição desatualizada. O cleanup é obrigatório e não guarda backups nem publica chaves. A execução não cria projeto/ramo Supabase alojado. O resultado deve ser confirmado no GitHub antes de considerar esta etapa aprovada. Não substitui a validação de Drive/Edge Functions reais nem prova que o esquema de produção é igual à baseline.
+
+### Expansão da homologação Auth/Data API: turnos e ciclo de vida
+
+O ensaio local gratuito passa a abranger, com JWT reais e dados fictícios, autorização explícita de turnos, QR, exclusividade da viatura, acesso direto a turnos, repetição idempotente, encerramento administrativo auditado, fim pelo motorista, edição de fichas, bloqueio de manutenção/arquivo/desativação enquanto existe turno aberto e preservação do histórico após o encerramento. Verifica também a criação de uma viatura. Não ativa turnos nem altera registos da empresa. A aprovação depende da execução do novo commit no runner descartável.
+
+### Expansão da homologação: Bolt e Uber sem chamadas aos fornecedores
+
+O ensaio local verifica através da Data API real a execução exclusiva pelas credenciais de serviço de teste, preflight Uber, importação repetida, colisões de identidade, rollback integral e isolamento do histórico. Para Bolt verifica reserva obrigatória, rejeição de operação concorrente, aplicação transacional, recuperação de comprovativo, cancelamento e preservação do estado inativo. Os snapshots e referências são fictícios. Não usa tokens ou endpoints dos fornecedores e não prova a compatibilidade das APIs externas.
+
+### Ensaio de backup e recuperação sem custo
+
+O runner descartável cria um dump lógico PostgreSQL dos schemas public, fleet_private e s2t_bolt_internal, com checksum SHA-256, e restaura numa segunda base vazia do mesmo cluster local. Compara 19 tabelas de aplicação, executa novamente as 18 verificações de catálogo e confirma RLS e versões documentais após restauro. Os grants dos objetos existentes são preservados; as ACLs por defeito da plataforma são excluídas do restauro, pois pertencem à role gerida supabase_admin. Os identificadores Auth fictícios são recriados numa tabela mínima; passwords, tokens e serviço Auth integral não são recuperados. Dois ficheiros sintéticos são copiados para arquivo temporário com manifesto SHA-256, removidos na origem, recuperados e reconciliados com os metadados SQL; uma cópia corrompida deve ser rejeitada. O dump, ficheiros e base de restauro são eliminados no fim. A aprovação depende da execução do commit no runner. O ensaio não é um backup de produção, não valida recuperação integral de Auth ou Google Drive e não cobre perda do cluster inteiro.
+
+### Circuito integrado de documentos (Google simulado, Auth/Data API reais)
+
+O runner descartável executa os handlers reais drive-upload e document-access num contexto Node isolado, com um adaptador REST para Auth e PostgREST locais. O simulador Google verifica a assinatura RSA de uma credencial criada em memória, a pasta de destino, o conteúdo multipart e o SHA-256. Simula uma resposta de upload perdida após gravação; a recuperação confirma o mesmo ID sem novo upload. A RPC guarda metadados e permissões; os handlers leem os bytes apenas para utilizadores autorizados e recusam a entrega se a autorização for retirada no decorrer da transferência. O teste não comunica com Google nem valida a conta de serviço, a quota, as permissões reais das pastas ou o runtime Deno alojado. O resultado depende da execução do commit no runner.
+
+### Compatibilidade da baseline com esquema de datas e papel enumerado
+
+A candidata passa a homologar uma baseline fictícia com public.app_role (admin, driver) e vehicle_assignments sem coluna active. O gate de catálogo admite text ou exatamente esse enum; não converte o tipo de produção. A preparação revista em supabase/sql/internal-assignment-compatibility.sql adiciona active boolean NOT NULL DEFAULT true apenas quando ausente, depois de confirmar as colunas date e a ausência de intervalos inválidos. True significa ausência de revogação explícita, não atribuição corrente: as datas continuam a determinar o período. Não altera titulares, datas, partilhas de viatura nem histórico. Se a coluna boolean já existir, preserva todo o seu estado e default, incluindo false e NULL. Um tipo incompatível ou anomalia bloqueia a preparação. O manifesto coloca esta ponte antes das dependências no ensaio descartável; isso não autoriza a sua aplicação alojada. Ensaios específicos verificam períodos anteriores, futuros, partilhados, revogação explícita, repetição e rejeição de tipos incompatíveis. A baseline de Auth/PostgREST também utiliza o enum e a ponte, sem copiar dados do sistema alojado.
+
+A Bolt Fleet Integration API v2 é a integração existente. O código candidato conserva os endpoints v2 de empresa, motoristas, viaturas e atividade, e os gates de escrita e de recuperação continuam desligados até autorização. Não criar nova integração, substituir credenciais, reativar serviços nem importar dados reais como parte desta correção. A reconciliação de viagens em falta é uma etapa separada; referências desconhecidas não devem receber titulares inferidos.
+
+### Reconciliação de referências de viagens Bolt v2
+
+Dois relatórios SQL exclusivamente de leitura: `docs/internal-bolt-trip-reconciliation-preview.sql` classifica viagens incompletas por igualdade exata e unicidade da identidade externa de motorista e viatura; ambos os lados devem ser comprovados para marcar um candidato para revisão. Um conflito com associação existente ou matrícula informada bloqueia a proposta. `docs/internal-bolt-identity-gap-preview.sql` agrupa referências ausentes no cadastro e verifica testemunhos de histórico e comparação de matrícula, apenas como evidência para revisão. Ambos devolvem contagens agregadas, sem identificadores, e não escrevem ou atribuem viagens. Os ensaios fictícios cobrem referências desconhecidas, ambas ausentes, duplicadas, conflitos, espaços indevidos, matrícula incompatível, histórico e exclusão de Uber/registos completos. A reconciliação não muda estado de motorista, histórico, atribuição atual ou quilometragem.
+
+A revisão de compatibilidade deve inventariar a versão efetivamente instalada de cada função Bolt: a presença de atividade/estado online em v2 não demonstra que o cadastro também usa v2. A candidata usa Fleet Integration v2 para listar empresa, motoristas e viaturas. Não executar uma sincronização legada para colmatar lacunas; pode gravar alterações e não constitui pré-visualização segura. Comparar apenas um catálogo v2 autorizado, com a empresa confirmada, antes de propor novas associações. Não inferir identidade por nome, matrícula isolada, motorista atual ou turno presumido. Uma associação com referência não confirmada continua por rever. A publicação e novas gravações exigem aprovação separada; os números operacionais da revisão real ficam fora do repositório.
+
+### Diagnóstico de catálogo Bolt v2 (candidato, sem gravações)
+
+O endpoint dedicado `bolt-fleet-preview` aceita opcionalmente `reconciliation_preview: true`. O endpoint de sincronização rejeita esta opção, mesmo com dry-run. Depois de validar a empresa e completar a paginação v2, o diagnóstico cruza os identificadores exatos do catálogo com referências de viagens ainda sem associação interna. A RPC é STABLE, SECURITY INVOKER e exclusiva do service_role; o administrador ativo é revalidado antes e após a leitura. A resposta contém contagens, sem identificadores, nomes, matrículas, digest ou sync_id. Não confirma associações e não altera registos. O modo dry-run original permanece disponível. A ausência no catálogo atual não demonstra que o identificador nunca existiu, e a presença não prova uma associação histórica. O manifesto de homologação inclui a nova RPC e o postflight passa a 19 verificações. A validação real exige disponibilização autorizada da versão candidata; não ativar a sincronização de escrita para obter estas contagens.

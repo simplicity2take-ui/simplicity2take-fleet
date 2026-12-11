@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.105.4";
 
-const headers = {"Access-Control-Allow-Origin":"https://fleet.simplicity2take.com","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Content-Type":"application/json"};
+const headers = {"Access-Control-Allow-Origin":"https://fleet.simplicity2take.com","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Content-Type":"application/json","Cache-Control":"private, no-store"};
 const COMPANY_ID = 9360;
 const BASE = "https://node.bolt.eu/fleet-integration-gateway-v2/fleetIntegration/v2";
 const messages:Record<string,string> = {
@@ -26,9 +26,21 @@ Deno.serve(async(req:Request)=>{
   if(user.error||!user.data.user) return reply({ok:false,error:"Sessão inválida."},401);
   const profile=await admin.from("profiles").select("role,status").eq("id",user.data.user.id).maybeSingle();
   if(profile.error||profile.data?.role!=="admin"||profile.data?.status!=="Ativo") return reply({ok:false,error:"Consulta exclusiva do administrador."},403);
+  const actorId=user.data.user.id;
+  async function revalidate():Promise<Response|null>{
+    try {
+      const current=await admin.auth.getUser(token!);
+      if(current.error||current.data.user?.id!==actorId) return reply({ok:false,error:"Sessão inválida."},401);
+      const currentProfile=await admin.from("profiles").select("role,status").eq("id",actorId).maybeSingle();
+      if(currentProfile.error||currentProfile.data?.role!=="admin"||currentProfile.data?.status!=="Ativo") return reply({ok:false,error:"Consulta exclusiva do administrador."},403);
+      return null;
+    } catch { return reply({ok:false,error:"Não foi possível confirmar a autorização."},403); }
+  }
   try {
     const id=Deno.env.get("BOLT_CLIENT_ID"),secret=Deno.env.get("BOLT_CLIENT_SECRET");
     const body=await req.json().catch(()=>({}));
+    const bodyDenied=await revalidate();
+    if(bodyDenied) return bodyDenied;
     if(body.mode==="configuration") {
       const suffix=String(body.expectedClientIdSuffix||"");
       if(!/^[A-Za-z0-9_-]{6}$/.test(suffix)) return reply({ok:false,error:"Indica os 6 caracteres finais do ID do cliente."},400);
@@ -41,12 +53,16 @@ Deno.serve(async(req:Request)=>{
     if(!id||!secret) return reply({ok:false,stage:"configuration",error:"As credenciais Bolt não estão configuradas."});
     const auth=await fetch("https://oidc.bolt.eu/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:id,client_secret:secret,grant_type:"client_credentials",scope:"fleet-integration:api"}),signal:AbortSignal.timeout(15000)});
     const credentials=await auth.json().catch(()=>({}));
+    const tokenDenied=await revalidate();
+    if(tokenDenied) return tokenDenied;
     if(!auth.ok||typeof credentials.access_token!=="string"||!credentials.access_token) {
       const allowed = ["invalid_client","invalid_scope","unauthorized_client","unsupported_grant_type","invalid_request","invalid_grant"];
       return reply({ok:false,stage:"authentication",code:allowed.includes(credentials.error)?credentials.error:"BOLT_TOKEN_FAILED_HTTP_"+auth.status,httpStatus:auth.status,error:"Não foi possível obter autenticação na API Bolt."});
     }
     const response=await fetch(BASE+(rides?"/getRideHistory":"/getOnlineDrivers"),{method:"POST",headers:{Authorization:"Bearer "+credentials.access_token,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(rides?{company_id:COMPANY_ID,start_datetime:start!.replace(/\.\d{3}Z$/,"+00:00"),end_datetime:new Date(Math.min(Date.parse(end!),Date.now())).toISOString().replace(/\.\d{3}Z$/,"+00:00"),limit:1000,offset}:{company_id:COMPANY_ID}),signal:AbortSignal.timeout(20000)});
     const payload=await response.json().catch(()=>({}));
+    const dataDenied=await revalidate();
+    if(dataDenied) return dataDenied;
     if(!response.ok||payload.code!==0) return reply({ok:false,stage:rides?"rides":"online",invalidFields:rides&&payload.validation_errors&&typeof payload.validation_errors==="object"?Object.keys(payload.validation_errors).filter(k=>["company_id","start_datetime","end_datetime","limit","offset","driver_uuids","order_states"].includes(k)):[],code:Number.isFinite(Number(payload.code))?Number(payload.code):null,error:(messages[String(payload.code)]||"A Bolt não disponibilizou os dados nesta consulta.")+(rides&&payload.validation_errors&&typeof payload.validation_errors==="object"?" Campos: "+Object.keys(payload.validation_errors).filter(k=>["company_id","start_datetime","end_datetime","limit","offset","driver_uuids","order_states"].includes(k)).join(", "):"")});
     if(rides) {
       const orders=payload.data?.orders,total=payload.data?.total;

@@ -1,45 +1,18 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolveDriveDocumentOwner } from "../drive-document-owner.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-s2t-sync-secret",
-  "Access-Control-Allow-Methods": "POST, OPTIONS"
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "private, no-store"
 };
 
-const TYPES = ["DUA", "Seguro", "Carta Verde", "IPO", "Licença TVDE", "Carta de Condução", "Cartão de Cidadão", "Contrato", "Outros"];
-
-function normalize(value: string) {
-  return String(value || "").toLowerCase().normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s-]/g, " ")
-    .replace(/\s+/g, " ").trim();
-}
-function plate(value: string) {
-  return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-}
 function b64(value: ArrayBuffer | string) {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : new Uint8Array(value);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function classify(name: string) {
-  const text = normalize(name);
-  const type =
-    TYPES.find(item => text.includes(normalize(item))) ||
-    (text.includes("ipo") ? "IPO" :
-     text.includes("seguro") || text.includes("apolice") ? "Seguro" :
-     text.includes("carta verde") ? "Carta Verde" :
-     text.includes("licenca") || text.includes("tvde") ? "Licença TVDE" :
-     text.includes("cartao cidadao") ? "Cartão de Cidadão" :
-     text.includes("carta conducao") ? "Carta de Condução" :
-     text.includes("dua") || text.includes("livrete") ? "DUA" : "Outros");
-
-  const ymd = name.match(/(?:^|[^0-9])(20\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?:[^0-9]|$)/);
-  const dmy = name.match(/(?:^|[^0-9])(0[1-9]|[12]\d|3[01])[-_](0[1-9]|1[0-2])[-_](20\d{2})(?:[^0-9]|$)/);
-  const expiryDate = ymd ? `${ymd[1]}-${ymd[2]}-${ymd[3]}` :
-    dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : null;
-  return { type, expiryDate };
 }
 
 async function googleToken(serviceAccount: any) {
@@ -77,10 +50,11 @@ async function driveGet(accessToken: string, url: string) {
   return response.json();
 }
 
-async function listDriveFiles(accessToken: string, folderId: string) {
+async function listDriveFiles(accessToken: string, folderId: string, requireAuthorization: () => void) {
   const files: any[] = [];
   let pageToken = "";
   do {
+    requireAuthorization();
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`,
       fields: "nextPageToken,files(id,name,mimeType,webViewLink,modifiedTime)",
@@ -88,24 +62,28 @@ async function listDriveFiles(accessToken: string, folderId: string) {
     });
     if (pageToken) params.set("pageToken", pageToken);
     const data = await driveGet(accessToken, "https://www.googleapis.com/drive/v3/files?" + params.toString());
+    requireAuthorization();
     files.push(...(data.files || []));
     pageToken = data.nextPageToken || "";
   } while (pageToken);
   return files;
 }
 
+class SyncAuthorizationError extends Error {}
+function reply(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+
 Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (request.method !== "POST") return reply({ ok: false, error: "Método não permitido." }, 405);
   try {
-    if (request.method !== "POST") throw new Error("Método não permitido.");
-
-    const expected = Deno.env.get("DRIVE_SYNC_SECRET");
-    if (!expected) throw new Error("DRIVE_SYNC_SECRET ainda não está configurado.");
-    if (request.headers.get("x-s2t-sync-secret") !== expected) {
-      return new Response(JSON.stringify({ ok: false, error: "Não autorizado." }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" }
-      });
+    const candidate = request.headers.get("x-s2t-sync-secret");
+    function requireAuthorization() {
+      const expected = Deno.env.get("DRIVE_SYNC_SECRET");
+      if (!candidate || !expected || candidate !== expected) throw new SyncAuthorizationError();
     }
+    requireAuthorization();
 
     const serviceAccountJson = Deno.env.get("GOOGLE_SERVICE_ACCOUNT_JSON");
     const inboxId = Deno.env.get("GOOGLE_DRIVE_INBOX_FOLDER_ID");
@@ -116,71 +94,84 @@ Deno.serve(async request => {
 
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceRoleKey);
     const accessToken = await googleToken(JSON.parse(serviceAccountJson));
-    const files = await listDriveFiles(accessToken, inboxId);
+    requireAuthorization();
+    const files = await listDriveFiles(accessToken, inboxId, requireAuthorization);
 
-    const [{ data: vehicles, error: vehicleError }, { data: drivers, error: driverError }] = await Promise.all([
-      supabase.from("vehicles").select("id,plate"),
-      supabase.from("drivers").select("id,full_name,name")
+    const [{ data: vehicles, count: vehicleCount, error: vehicleError }, { data: drivers, count: driverCount, error: driverError }] = await Promise.all([
+      supabase.from("vehicles").select("id,plate", { count: "exact" }),
+      supabase.from("drivers").select("id,full_name,name", { count: "exact" })
     ]);
     if (vehicleError) throw vehicleError;
     if (driverError) throw driverError;
+    if (!Array.isArray(vehicles) || !Array.isArray(drivers) ||
+        vehicleCount !== vehicles.length || driverCount !== drivers.length) {
+      throw new Error("Cadastro de viaturas ou motoristas incompleto; importação suspensa.");
+    }
 
     let imported = 0, duplicates = 0, unmatched = 0, failed = 0;
     const results: any[] = [];
 
     for (const file of files) {
+      requireAuthorization();
       try {
-        const { data: existing } = await supabase.from("documents").select("id").eq("drive_file_id", file.id).maybeSingle();
+        if (typeof file.id !== "string" || !file.id || file.id.trim() !== file.id) throw new Error("Identificador inválido.");
+        const { data: existing, error: existenceError } = await supabase.from("documents").select("id").eq("drive_file_id", file.id).maybeSingle();
+        if (existenceError) throw existenceError;
+        requireAuthorization();
         if (existing?.id) {
           duplicates++;
           continue;
         }
 
-        const classification = classify(file.name);
-        const normalizedName = plate(file.name);
-        const vehicle = (vehicles || []).find((item: any) => normalizedName.includes(plate(item.plate)));
-        const normalizedText = normalize(file.name);
-        const driver = (drivers || [])
-          .filter((item: any) => item.full_name || item.name)
-          .sort((a: any, b: any) => String(b.full_name || b.name).length - String(a.full_name || a.name).length)
-          .find((item: any) => normalizedText.includes(normalize(item.full_name || item.name)));
+        const classification = resolveDriveDocumentOwner(file.name, vehicles || [], drivers || []);
+        const { vehicleId, driverId } = classification;
+        const matched = Boolean(vehicleId || driverId);
 
-        const privateKeywords = ["contrato", "contratacao", "prestacao", "cartao cidadao", "carta conducao"];
-        const isPrivate = Boolean(driver && (classification.type === "Contrato" || privateKeywords.some(k => normalizedText.includes(k))));
-        const vehicleId = isPrivate ? null : vehicle?.id || null;
-        const driverId = isPrivate ? driver?.id || null : null;
-
-        if (!vehicle && !driver) unmatched++;
-
-        const { data: saved, error } = await supabase.from("documents").insert({
-          name: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
-          document_type: classification.type,
-          expiry_date: classification.expiryDate,
-          original_file_name: file.name,
-          mime_type: file.mimeType,
-          drive_file_id: file.id,
-          drive_web_view_link: file.webViewLink || null,
-          vehicle_id: vehicleId,
-          driver_id: driverId,
-          uploaded_by: null
-        }).select("id").single();
-
-        if (error) throw error;
+        requireAuthorization();
+        let saved: { id?: string } | null = null;
+        let error: unknown;
+        try {
+          ({ data: saved, error } = await supabase.from("documents").insert({
+            name: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
+            document_type: classification.type,
+            expiry_date: classification.expiryDate,
+            original_file_name: file.name,
+            mime_type: file.mimeType,
+            drive_file_id: file.id,
+            drive_web_view_link: file.webViewLink || null,
+            vehicle_id: vehicleId,
+            driver_id: driverId,
+            uploaded_by: null
+          }).select("id").single());
+        } catch (writeError) {
+          error = writeError;
+        }
+        requireAuthorization();
+        if (error || !saved?.id) {
+          const { data: recovered, error: recoveryError } = await supabase.from("documents").select("id").eq("drive_file_id", file.id).maybeSingle();
+          requireAuthorization();
+          if (recoveryError || !recovered?.id) throw new Error("Gravação não confirmada.");
+          duplicates++;
+          continue;
+        }
         imported++;
-        results.push({ file: file.name, documentId: saved.id, type: classification.type, vehicleId, driverId, matched: Boolean(vehicle || driver) });
+        if (!matched) unmatched++;
+        results.push({ file: file.name, documentId: saved.id, type: classification.type, vehicleId, driverId, matched });
       } catch (error) {
+        if (error instanceof SyncAuthorizationError) throw error;
+        requireAuthorization();
         failed++;
-        results.push({ file: file.name, error: error?.message || "Erro" });
+        results.push({ file: file.name, error: "Erro na importação do ficheiro." });
       }
     }
 
+    requireAuthorization();
     return new Response(JSON.stringify({ ok: true, scanned: files.length, imported, duplicates, unmatched, failed, results }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" }
     });
   } catch (error) {
-    console.error(error);
-    return new Response(JSON.stringify({ ok: false, error: error?.message || "Erro na sincronização." }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" }
-    });
+    if (error instanceof SyncAuthorizationError) return reply({ ok: false, error: "Não autorizado." }, 401);
+    console.error("Document sync failed.");
+    return reply({ ok: false, error: "Erro na sincronização." }, 500);
   }
 });

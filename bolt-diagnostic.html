@@ -9,13 +9,14 @@
 <title>Diagnóstico Bolt v2 | SIMPLICITY2TAKE FLEET</title>
 <link rel="stylesheet" href="./bolt-diagnostic.css">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script defer src="./bolt-diagnostic.js"></script>
+<script defer src="./bolt-diagnostic.js?v=3"></script>
 </head>
 <body>
 <main>
 <header><p class="eyebrow">SIMPLICITY2TAKE FLEET · ADMINISTRAÇÃO</p><h1>Diagnóstico Bolt v2</h1><p>Consulta do cadastro Bolt e comparação de referências de viagens ainda sem associação. Esta página não permite sincronizar, editar ou criar registos.</p></header>
 <section class="panel" aria-labelledby="access-title"><h2 id="access-title">Consulta de leitura</h2><p id="status" role="status" aria-live="polite">A verificar a sessão do Fleet…</p>
 <button id="run" disabled>Executar diagnóstico</button>
+<button id="verify" type="button">Verificar sessão</button>
 <a href="./">Voltar ao Fleet / iniciar sessão</a>
 <p class="hint">Apenas administradores ativos. Nenhuma consulta à Bolt é iniciada automaticamente ao abrir esta página.</p></section>
 <section class="panel" id="results" hidden aria-labelledby="result-title"><h2 id="result-title">Resultado da comparação</h2><p id="time"></p>

@@ -4,6 +4,7 @@
   const KEY = "sb_publishable_8NuXQQp9sef-eTwGMItD0Q_GyD1GBVS";
   const status = document.getElementById("status");
   const run = document.getElementById("run");
+  const verify = document.getElementById("verify");
   const results = document.getElementById("results");
   const metrics = document.getElementById("metrics");
   const time = document.getElementById("time");
@@ -15,6 +16,7 @@
     ["tripsWithAbsentIdentifier","Viagens com referência ausente"]
   ];
   let generation = 0, busy = false, actor = null;
+  verify.disabled = false;
   function clear() { results.hidden = true; metrics.replaceChildren(); time.textContent = ""; }
   function message(s) { status.textContent = s; }
   if (!window.supabase) { message("Não foi possível carregar a autenticação. Reabra a página."); return; }
@@ -22,9 +24,13 @@
   const allowed = p => String(p?.role ?? "").trim().toLowerCase() === "admin" &&
     String(p?.status ?? "").trim().toLowerCase() === "ativo";
   async function authorized() {
-    const {data, error} = await client.auth.getUser();
+    const initial = await client.auth.getSession();
+    const token = initial.data?.session?.access_token;
+    if (initial.error || !token) return null;
+    const {data, error} = await client.auth.getUser(token);
     if (error || !data?.user?.id) return null;
     const id = data.user.id;
+    if (initial.data.session.user?.id !== id) return null;
     const profile = await client.from("profiles").select("role,status").eq("id",id).maybeSingle();
     if (profile.error || !allowed(profile.data)) return null;
     const session = await client.auth.getSession();
@@ -32,7 +38,9 @@
     return {id,token:session.data.session.access_token};
   }
   async function refresh() {
-    const version = ++generation; clear(); run.disabled = true;
+    if (busy) return;
+    const version = ++generation; actor = null; clear(); run.disabled = true;
+    message("A verificar a sessão do Fleet…");
     try {
       const current = await authorized();
       if (version !== generation) return;
@@ -45,16 +53,17 @@
     if (event === "INITIAL_SESSION") return;
     if (event === "SIGNED_OUT" || (actor !== null && session?.user?.id !== actor)) {
       ++generation; actor = null; clear(); run.disabled = true;
-      message("A sessão mudou. Reabra esta página após iniciar sessão no Fleet.");
+      message("A sessão mudou. Inicie sessão no Fleet e selecione Verificar sessão.");
     }
   });
+  verify.addEventListener("click", refresh);
   const number = n => Number.isSafeInteger(n) && n >= 0;
   const valid = value => value && typeof value === "object" &&
     fields.every(([key]) => number(value[key])) &&
     value.missingIdentifiers === value.presentInCatalogue + value.absentFromCatalogue;
   run.addEventListener("click", async () => {
     if (busy || !actor) return;
-    busy = true; run.disabled = true; clear();
+    busy = true; run.disabled = true; verify.disabled = true; clear();
     const version = ++generation, id = actor;
     message("A consultar a Bolt v2. Aguarde…");
     try {
@@ -84,7 +93,7 @@
       message("Diagnóstico concluído. Não foram efetuadas gravações.");
     } catch {
       if(version === generation){clear();message("Não foi possível concluir o diagnóstico. Confirme a sessão e a disponibilidade da integração. Nenhum resultado foi apresentado.");}
-    } finally { busy=false; if(version===generation && actor===id) run.disabled=false; }
+    } finally { busy=false; verify.disabled=false; if(version===generation && actor===id) run.disabled=false; }
   });
   window.addEventListener("pagehide",()=>{++generation;actor=null;clear();run.disabled=true;});
   window.addEventListener("pageshow",event=>{if(event.persisted)refresh();});

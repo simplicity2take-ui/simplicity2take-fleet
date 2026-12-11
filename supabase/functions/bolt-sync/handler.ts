@@ -116,7 +116,7 @@ async function snapshotDigest(snapshot: unknown) {
 }
 const validSyncId = (id: unknown) => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 
-export async function handleFleetSync(req: Request, previewOnly = false) {
+export async function handleFleetSync(req: Request, previewOnly = false, reviewDiscoveryOnly = false) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ ok: false, error: "Método não permitido." }, 405);
   let diagnosticStage = "session";
@@ -140,6 +140,43 @@ export async function handleFleetSync(req: Request, previewOnly = false) {
     }
 
     const requestBody = await req.clone().json().catch(() => ({}));
+    // Distinct endpoint; never transform the existing read-only preview into a write path.
+    if(reviewDiscoveryOnly) {
+      if(previewOnly || Deno.env.get("BOLT_REVIEW_DISCOVERY_ENABLED")!=="true")
+        return json({ok:false,code:"DRIVER_REVIEW_DISABLED"},409);
+      if(!requestBody || requestBody.discover!==true || Object.keys(requestBody).length!==1)
+        return json({ok:false,code:"INVALID_DRIVER_REVIEW_REQUEST"},400);
+      diagnosticStage="review_provider_token";
+      const token=await getBoltToken();
+      const companies=extractBoltCompanies(await boltPost("/fleetIntegration/v2/getCompanies",token));
+      if(companies.length!==1||companies[0].company_id!==COMPANY_ID)
+        return json({ok:false,code:"DRIVER_REVIEW_WRONG_FLEET"},409);
+      diagnosticStage="review_provider_drivers";
+      const rows=await fetchBoltDrivers(token,COMPANY_ID);
+      const ids=exactCatalogueIds(rows,normalizeDriverId,true);
+      if(!ids.length) return json({ok:false,code:"DRIVER_REVIEW_EMPTY_ROSTER"},502);
+      const actorId=authData.user.id;
+      const session=await admin.auth.getUser(userToken);
+      const current=await admin.from("profiles").select("role,status").eq("id",actorId).maybeSingle();
+      if(session.error||session.data.user?.id!==actorId||current.error||!isActiveGlobalAdmin(current.data))
+        return json({ok:false,code:"DRIVER_REVIEW_AUTH_CHANGED"},403);
+      diagnosticStage="review_queue_rpc";
+      const result=await admin.rpc("s2t_queue_driver_identity_reviews",{
+        p_platform:"bolt",p_actor_id:actorId,p_roster:rows.map((d:any)=>({
+          external_id:normalizeDriverId(d),
+          name:[clean(first(d,["first_name","firstName"])),clean(first(d,["last_name","lastName"]))].join(" ").trim(),
+          email:clean(first(d,["email"])),phone:clean(first(d,["phone","phone_number"]))
+        }))
+      });
+      const counts=result.data;
+      if(result.error||!counts||counts.rosterCount!==ids.length||
+         ![counts.queuedCount,counts.unchangedCount].every(n=>Number.isSafeInteger(n)&&n>=0)||
+         counts.queuedCount+counts.unchangedCount!==counts.rosterCount)
+        return json({ok:false,code:"DRIVER_REVIEW_OUTCOME_UNCERTAIN"},502);
+      // A retry is idempotent. Return only counts, never external identifiers or contacts.
+      return json({ok:true,mode:"driver_review_discovery",source:"bolt",rosterCount:counts.rosterCount,queuedCount:counts.queuedCount,unchangedCount:counts.unchangedCount,canonicalWritesPerformed:false});
+    }
+    if(requestBody?.discover!==undefined) return json({ok:false,code:"DRIVER_REVIEW_SEPARATE_ENDPOINT"},400);
     const isPreview = previewOnly || requestBody?.dry_run === true;
     const identityReview = requestBody?.identity_review === true;
     const crossRequested = requestBody?.cross_platform_reference !== undefined;

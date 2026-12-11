@@ -1,0 +1,38 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const {PGlite}=require('../tools/driver-lifecycle-tests/node_modules/@electric-sql/pglite');
+test('confirmed alias resolves future trips; pending, rejected, other platform and ambiguous references cannot assign',async t=>{
+  const db=new PGlite(); t.after(()=>db.close());
+  const a='00000000-0000-4000-8000-000000000001', b='00000000-0000-4000-8000-000000000002';
+  await db.exec(`create role anon;create role authenticated;create role service_role;
+    create table drivers(id uuid primary key,bolt_driver_uuid text);
+    create table driver_identity_reviews(platform text,external_id text,decision text,driver_id uuid,decided_at timestamptz,decided_by uuid);
+    create table vehicles(id uuid primary key,bolt_vehicle_uuid text,plate text);
+    create table platform_trip_records(platform text,source_trip_id text,driver_id uuid,vehicle_id uuid,platform_driver_uuid text,platform_vehicle_uuid text,vehicle_plate text,
+      order_status text,accepted_at timestamptz,pickup_at timestamptz,dropoff_at timestamptz,finished_at timestamptz,ride_distance_km numeric,observed_at timestamptz,unique(platform,source_trip_id));
+    create table platform_activity_events(platform text,driver_id uuid,vehicle_id uuid,platform_driver_uuid text,platform_vehicle_uuid text,status text,observed_at timestamptz,event_key text unique);
+    insert into drivers values('${a}','original'),('${b}','other');
+    insert into driver_identity_reviews values('bolt','alias','confirmed','${a}',now(),'${a}'),('bolt','pending','pending',null,null,null),('bolt','rejected','rejected',null,now(),'${a}'),('uber','uber-alias','confirmed','${a}',now(),'${a}'),('bolt','other','confirmed','${a}',now(),'${a}');
+    grant select on drivers,driver_identity_reviews to service_role;
+  `);
+  await db.exec(await fs.readFile('supabase/sql/internal-confirmed-bolt-driver-resolver.sql','utf8'));
+  await db.exec(await fs.readFile('supabase/sql/internal-confirmed-bolt-activity-import.sql','utf8'));
+  await db.exec('revoke all on function public.sync_bolt_activity(jsonb,jsonb) from public,anon,authenticated;grant execute on function public.sync_bolt_activity(jsonb,jsonb) to service_role');
+  const resolve=async(id)=>(await db.query('select public.s2t_resolve_confirmed_bolt_driver($1) id',[id])).rows[0].id;
+  await db.exec('set role authenticated');await assert.rejects(resolve('alias'),/permission denied/);
+  await db.exec('reset role;set role service_role');
+  for(const id of ['original','alias','ALIAS'])assert.equal(await resolve(id),a);
+  for(const id of ['pending','rejected','uber-alias','missing',' alias'])assert.equal(await resolve(id),null);
+  await assert.rejects(resolve('other'),/BOLT_DRIVER_IDENTITY_AMBIGUOUS/);
+  const sync=async(trips,events=[])=>db.query('select public.sync_bolt_activity($1::jsonb,$2::jsonb)',[JSON.stringify(events),JSON.stringify(trips)]);
+  await sync([{source_trip_id:'one',driver_uuid:'alias',order_status:'completed'},{source_trip_id:'two',driver_uuid:'pending'}],[{event_key:'event',driver_uuid:'ALIAS',created_at:'2026-01-01T00:00:00Z'}]);
+  await assert.rejects(sync([{source_trip_id:'three',driver_uuid:'other'}]),/BOLT_DRIVER_IDENTITY_AMBIGUOUS/);
+  await db.exec('reset role');
+  const records=(await db.query('select source_trip_id,driver_id from platform_trip_records order by source_trip_id')).rows;
+  assert.deepEqual(records,[{source_trip_id:'one',driver_id:a},{source_trip_id:'two',driver_id:null}]);
+  assert.equal((await db.query('select driver_id from platform_activity_events')).rows[0].driver_id,a);
+  await db.exec(`update platform_trip_records set driver_id='${b}' where source_trip_id='one';set role service_role`);
+  await assert.rejects(sync([{source_trip_id:'one',driver_uuid:'alias'}]),/BOLT_TRIP_IDENTITY_CONFLICT/);
+  await db.exec('reset role');assert.equal((await db.query("select driver_id from platform_trip_records where source_trip_id='one'")).rows[0].driver_id,b);
+});

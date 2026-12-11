@@ -5,12 +5,12 @@ const vm=require('node:vm');
 const {stripTypeScriptTypes}=require('node:module');
 const base='../supabase/functions/bolt-sync/';
 const code=stripTypeScriptTypes(fs.readFileSync(require.resolve(base+'handler.ts'),'utf8').replace(/^import .*;$/gm,'').replace('export async function','async function'));
-function fixture({enabled=true,company=9360,status='Ativo',revoke=false,rows=[{uuid:'synthetic',first_name:'Test',email:'synthetic@example.test',phone:'912000003'}]}={}){
+function fixture({enabled=true,dbEnabled=true,company=9360,status='Ativo',revoke=false,rows=[{uuid:'synthetic',first_name:'Test',email:'synthetic@example.test',phone:'912000003'}]}={}){
  const calls=[];let checks=0;
  const admin={
   auth:{getUser:async()=>({data:{user:{id:'fixture-admin'}}})},
   from(table){assert.equal(table,'profiles');return {select(){return this},eq(){return this},maybeSingle:async()=>({data:{role:'admin',status:revoke&&++checks>1?'Inativo':status}})}},
-  rpc:async(name,args)=>{calls.push(['rpc',name,JSON.parse(JSON.stringify(args))]);return {data:{rosterCount:rows.length,queuedCount:rows.length,unchangedCount:0,unexpected:'never returned'}}}
+  rpc:async(name,args)=>{if(name==='s2t_driver_review_discovery_enabled')return {data:dbEnabled};calls.push(['rpc',name,JSON.parse(JSON.stringify(args))]);return {data:{rosterCount:rows.length,queuedCount:rows.length,unchangedCount:0,unexpected:'never returned'}}}
  };
  const handle=vm.runInNewContext(code+'\nhandleFleetSync',{...require(base+'bolt-v2.ts'),...require(base+'catalogue-gap.ts'),...require(base+'cross-platform.ts'),...require(base+'normalization.ts'),Deno:{env:{get:k=>k==='BOLT_REVIEW_DISCOVERY_ENABLED'?String(enabled):'fixture'}},createClient:()=>admin,fetch:async url=>{
    const name=new URL(url).pathname.split('/').pop();calls.push(name);
@@ -22,6 +22,7 @@ function fixture({enabled=true,company=9360,status='Ativo',revoke=false,rows=[{u
 test('queue endpoint is gated, separate, verifies company and fresh admin, returns counts only',async()=>{
  for(const [opts,body,preview,discovery,status,expect] of [
   [{enabled:false},{discover:true},false,true,409,[]],
+  [{dbEnabled:false},{discover:true},false,true,409,[]],
   [{status:'Inativo'},{discover:true},false,true,403,[]],
   [{},{discover:true,other:true},false,true,400,[]],
   [{},{discover:true},true,false,400,[]],

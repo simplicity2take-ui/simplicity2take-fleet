@@ -7,14 +7,14 @@ test('confirmed alias resolves future trips; pending, rejected, other platform a
   const a='00000000-0000-4000-8000-000000000001', b='00000000-0000-4000-8000-000000000002';
   await db.exec(`create role anon;create role authenticated;create role service_role;
     create table drivers(id uuid primary key,bolt_driver_uuid text);
-    create table driver_identity_reviews(platform text,external_id text,decision text,driver_id uuid,decided_at timestamptz,decided_by uuid);
+    create table driver_identity_reviews(platform text,external_id text,decision text,driver_id uuid,decided_at timestamptz,decided_by uuid,check(decision<>'confirmed' or (driver_id is not null and decided_at is not null and decided_by is not null)));
     create table vehicles(id uuid primary key,bolt_vehicle_uuid text,plate text);
     create table platform_trip_records(platform text,source_trip_id text,driver_id uuid,vehicle_id uuid,platform_driver_uuid text,platform_vehicle_uuid text,vehicle_plate text,
       order_status text,accepted_at timestamptz,pickup_at timestamptz,dropoff_at timestamptz,finished_at timestamptz,ride_distance_km numeric,observed_at timestamptz,unique(platform,source_trip_id));
     create table platform_activity_events(platform text,driver_id uuid,vehicle_id uuid,platform_driver_uuid text,platform_vehicle_uuid text,status text,observed_at timestamptz,event_key text unique);
     insert into drivers values('${a}','original'),('${b}','other');
     insert into driver_identity_reviews values('bolt','alias','confirmed','${a}',now(),'${a}'),('bolt','pending','pending',null,null,null),('bolt','rejected','rejected',null,now(),'${a}'),('uber','uber-alias','confirmed','${a}',now(),'${a}'),('bolt','other','confirmed','${a}',now(),'${a}');
-    grant select on drivers,driver_identity_reviews to service_role;
+    grant select on drivers to service_role; grant select(platform,external_id,decision,driver_id) on driver_identity_reviews to service_role;
   `);
   await db.exec(await fs.readFile('supabase/sql/internal-confirmed-bolt-driver-resolver.sql','utf8'));
   await db.exec(await fs.readFile('supabase/sql/internal-confirmed-bolt-activity-import.sql','utf8'));

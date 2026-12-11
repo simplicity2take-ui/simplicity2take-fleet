@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
-  const status = $("status"), workspace = $("workspace"), pending = $("pending"), form = $("proposal"), refresh = $("refresh");
+  const status = $("status"), workspace = $("workspace"), pending = $("pending"), form = $("proposal"), refresh = $("refresh"), discover = $("discover");
   const clear = () => { workspace.hidden=true; pending.replaceChildren(); $("count").textContent=""; form.reset(); };
   const msg = text => {status.textContent=text;};
   if (!window.supabase) {msg("Autenticação indisponível."); return;}
@@ -23,7 +23,7 @@
   const el=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
   const maskEmail=v=>v?v.slice(0,1)+"***@"+(v.split("@")[1]||"***"):"Não disponível";
   const maskPhone=v=>v?"***"+v.replace(/[^0-9]/g,"").slice(-3):"Não disponível";
-  function disable(value){refresh.disabled=value;form.querySelectorAll("input,select,button").forEach(x=>x.disabled=value);pending.querySelectorAll("select,button").forEach(x=>x.disabled=value);}
+  function disable(value){refresh.disabled=discover.disabled=value;form.querySelectorAll("input,select,button").forEach(x=>x.disabled=value);pending.querySelectorAll("select,button").forEach(x=>x.disabled=value);}
   async function run(task){
     if(busy)return;
     const previous=actor, version=++generation;busy=true;disable(true);
@@ -77,6 +77,19 @@
       if(r.error?.code==="23505"){await load(version,id,"Já existe uma proposta ou associação para este identificador.");return;}
       if(r.error)throw Error("write");
       await load(version,id,"Proposta guardada. Aguarda confirmação.");
+    });
+  });
+  discover.addEventListener("click",()=>{
+    if(!window.confirm("Consultar o cadastro Bolt v2 e guardar apenas novas propostas pendentes?"))return;
+    run(async(version,id)=>{
+      await guard(version,id);
+      const r=await client.functions.invoke("bolt-driver-review",{body:{discover:true}});
+      await guard(version,id);
+      const v=r.data;
+      if(r.error||!v||v.ok!==true||v.mode!=="driver_review_discovery"||v.source!=="bolt"||v.canonicalWritesPerformed!==false||
+        ![v.rosterCount,v.queuedCount,v.unchangedCount].every(n=>Number.isSafeInteger(n)&&n>=0)||v.rosterCount!==v.queuedCount+v.unchangedCount)
+        throw Error("discovery");
+      await load(version,id,v.queuedCount+" nova(s) proposta(s) de "+v.rosterCount+" motoristas consultados. Aguarda confirmação.");
     });
   });
   refresh.addEventListener("click",()=>run(load));

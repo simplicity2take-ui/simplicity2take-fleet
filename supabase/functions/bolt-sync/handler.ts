@@ -142,10 +142,12 @@ export async function handleFleetSync(req: Request, previewOnly = false, reviewD
     const requestBody = await req.clone().json().catch(() => ({}));
     // Distinct endpoint; never transform the existing read-only preview into a write path.
     if(reviewDiscoveryOnly) {
-      if(previewOnly || Deno.env.get("BOLT_REVIEW_DISCOVERY_ENABLED")!=="true")
+      if(previewOnly || Deno.env.get("BOLT_REVIEW_DISCOVERY_ENABLED")==="false")
         return json({ok:false,code:"DRIVER_REVIEW_DISABLED"},409);
       if(!requestBody || requestBody.discover!==true || Object.keys(requestBody).length!==1)
         return json({ok:false,code:"INVALID_DRIVER_REVIEW_REQUEST"},400);
+      const gate=await admin.rpc("s2t_driver_review_discovery_enabled");
+      if(gate.error||gate.data!==true) return json({ok:false,code:"DRIVER_REVIEW_DISABLED"},409);
       diagnosticStage="review_provider_token";
       const token=await getBoltToken();
       const companies=extractBoltCompanies(await boltPost("/fleetIntegration/v2/getCompanies",token));

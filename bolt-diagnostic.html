@@ -9,7 +9,7 @@
 <title>Diagnóstico Bolt v2 | SIMPLICITY2TAKE FLEET</title>
 <link rel="stylesheet" href="./bolt-diagnostic.css">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script defer src="./bolt-diagnostic.js?v=4"></script>
+<script defer src="./bolt-diagnostic.js?v=5"></script>
 </head>
 <body>
 <main>
@@ -17,11 +17,17 @@
 <section class="panel" aria-labelledby="access-title"><h2 id="access-title">Consulta de leitura</h2><p id="status" role="status" aria-live="polite">A verificar a sessão do Fleet…</p>
 <button id="run" disabled>Executar diagnóstico</button>
 <button id="identity" disabled>Identificar referências pendentes</button>
+<section aria-labelledby="cross-title"><h3 id="cross-title">Comparar cadastro Uber com Bolt v2</h3>
+<label for="cross-kind">Tipo</label><select id="cross-kind"><option value="vehicle">Viatura</option><option value="driver">Motorista</option></select>
+<label for="cross-a" id="cross-a-label">Matrícula Uber</label><input id="cross-a" autocomplete="off" maxlength="200">
+<label for="cross-b" id="cross-b-label">VIN Uber</label><input id="cross-b" autocomplete="off" maxlength="200">
+<button id="cross" disabled>Comparar dados Uber/Bolt</button><p class="hint">Introduza dados confirmados no portal Uber. Apenas contagens serão devolvidas; não são guardados no Fleet.</p></section>
 <button id="verify" type="button">Verificar sessão</button>
 <a href="./">Voltar ao Fleet / iniciar sessão</a>
 <p class="hint">Apenas administradores ativos. Nenhuma consulta à Bolt é iniciada automaticamente ao abrir esta página.</p></section>
 <section class="panel" id="results" hidden aria-labelledby="result-title"><h2 id="result-title">Resultado da comparação</h2><p id="time"></p>
 <div class="table-wrap" id="aggregate-results"><table><thead><tr><th scope="col">Indicador</th><th scope="col">Motoristas</th><th scope="col">Viaturas</th></tr></thead><tbody id="metrics"></tbody></table></div>
 <div id="identity-results" hidden><h3>Identidades para revisão</h3><div class="table-wrap"><table><thead><tr><th>Tipo</th><th>Bolt</th><th>Viagens</th><th>Resultado</th><th>Candidato Fleet</th></tr></thead><tbody id="identity-metrics"></tbody></table></div></div>
+<div id="cross-results" hidden><h3>Comparação Uber/Bolt</h3><div id="cross-metrics"></div></div>
 <p class="hint">A presença no catálogo atual não comprova uma associação histórica. A ausência não significa que a referência nunca existiu. Não foi realizado qualquer ajuste.</p></section>
 </main></body></html>

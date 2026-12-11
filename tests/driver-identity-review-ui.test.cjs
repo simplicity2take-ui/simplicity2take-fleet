@@ -8,9 +8,9 @@ function setup(role='admin',status='Ativo'){
   let actor='admin',authChange,confirm=true;
   const calls=[],nodes={};
   const node=()=>({children:[],hidden:true,disabled:false,textContent:'',value:'',append(...children){this.children.push(...children)},replaceChildren(){this.children=[]},addEventListener(e,fn){this[e]=fn},querySelectorAll(){return []},reset(){}});
-  for(const key of ['status','workspace','pending','proposal','refresh','count','platform','external','name','email','phone'])nodes[key]=node();
+  for(const key of ['status','workspace','pending','proposal','refresh','discover','count','platform','external','name','email','phone'])nodes[key]=node();
   const data={driver_identity_reviews:[{id:'review',platform:'bolt',provider_name:'Synthetic',email:'alternate@example.test',phone:'912000003',suggested_driver_id:'d1'}],drivers:[{id:'d1',full_name:'Local',email:'primary@example.test',phone:'912000002'}]};
-  const client={auth:{getSession:async()=>({data:{session:actor?{access_token:'token',user:{id:actor}}:null}}),getUser:async()=>({data:{user:actor?{id:actor}:null}}),onAuthStateChange(fn){authChange=fn}},from(table){
+  const client={functions:{invoke:async(name,body)=>{calls.push(['discover',name,JSON.parse(JSON.stringify(body))]);return {data:{ok:true,mode:'driver_review_discovery',source:'bolt',rosterCount:5,queuedCount:2,unchangedCount:3,canonicalWritesPerformed:false}}}},auth:{getSession:async()=>({data:{session:actor?{access_token:'token',user:{id:actor}}:null}}),getUser:async()=>({data:{user:actor?{id:actor}:null}}),onAuthStateChange(fn){authChange=fn}},from(table){
     const chain={select(){return chain},eq(){return chain},order(){return chain},limit(){calls.push(['list',table]);return Promise.resolve({data:data[table]});},maybeSingle(){return Promise.resolve({data:table==='profiles'?{role,status}:{id:'review',decision:'confirmed'}})},update(payload){calls.push(['update',JSON.parse(JSON.stringify(payload))]);return chain},insert(payload){calls.push(['insert',JSON.parse(JSON.stringify(payload))]);return Promise.resolve({error:null})}};
     return chain;
   }};
@@ -30,5 +30,8 @@ test('review UI masks contacts, requires explicit confirmation, clears on logout
   assert.equal(c[3].value,'d1');x.cancel();c[4].click();await flush();assert.equal(x.calls.filter(y=>y[0]==='update').length,0);
   x.allow();c[4].click();await flush();
   assert.deepEqual(x.calls.filter(y=>y[0]==='update'),[['update',{decision:'confirmed',driver_id:'d1'}]]);
+  x.cancel();x.nodes.discover.click();await flush();assert.equal(x.calls.filter(y=>y[0]==='discover').length,0);
+  x.allow();x.nodes.discover.click();await flush();assert.deepEqual(x.calls.filter(y=>y[0]==='discover'),[['discover','bolt-driver-review',{body:{discover:true}}]]);
+  assert.match(x.nodes.status.textContent,/2 nova/);
   x.logout();assert.equal(x.nodes.workspace.hidden,true);assert.equal(x.nodes.pending.children.length,0);
 });

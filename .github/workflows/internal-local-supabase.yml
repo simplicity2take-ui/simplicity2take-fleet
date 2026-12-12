@@ -7,6 +7,8 @@ on:
       - 'tests/internal-local-supabase.cjs'
       - 'tests/internal-drive-roundtrip.cjs'
       - 'tests/internal-driver-auth.cjs'
+      - 'tests/internal-driver-deno.cjs'
+      - 'tests/internal-driver-deno-entry.ts'
       - 'supabase/functions/admin-create-driver/**'
       - 'supabase/functions/admin-reset-driver-password/**'
       - 'supabase/functions/driver-login/**'
@@ -26,6 +28,8 @@ jobs:
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    env:
+      DENO_DIR: ${{ runner.temp }}/fleet-deno-cache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -33,6 +37,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Precache handler SDK dependencies (no test credentials)
+        run: |
+          deno cache --no-lock tests/internal-driver-deno-entry.ts supabase/functions/admin-create-driver/index.ts supabase/functions/admin-reset-driver-password/index.ts supabase/functions/driver-login/index.ts
       - name: Fetch pinned Supabase CLI
         shell: bash
         run: |

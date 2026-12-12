@@ -305,6 +305,7 @@ async function main(){
   assert.equal(sql("select count(*) from public.vehicles where bolt_vehicle_uuid='fixture-bolt-car'"),'1');
   await exerciseRecovery([admin,inactive,driver,other],companyId,doc);
   await require('./internal-driver-auth.cjs')({api,anonKey:config.ANON_KEY,serviceKey:config.SERVICE_ROLE_KEY,sql,newUser,admin,inactive,driver});
+  await require('./internal-driver-deno.cjs')({api,anonKey:config.ANON_KEY,serviceKey:config.SERVICE_ROLE_KEY,sql,newUser,admin,inactive,driver,request});
   console.log('PASS real Data API: Bolt service-only reservation/apply, busy state, receipt recovery, rollback, cancellation and inactive driver preservation.');
   console.log('PASS real Data API: shift allowlist, QR recognition, idempotent start/end, exclusivity, isolation, administrative closure, lifecycle restrictions, archive/history and new vehicle.');
   console.log('PASS disposable local Supabase: 55 catalogue, 19 data and 19 postflight checks; real Auth tokens, RLS, direct ID isolation, grant reassignment and stale-save rejection.');

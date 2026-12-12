@@ -17,7 +17,7 @@ Candidata PR #117. Uma empresa, sem onboarding multiempresa, sem EV Parts. O ens
 - Rever a ordem de referência em `tools/internal-release-sql.cjs`; utilizar apenas as migrações base, SQL revistos e migrações internas identificadas. O manifesto é inerte, não é uma ordem de deployment universal.
 - Excluir migrações de ativação de cron, propostas multiempresa e qualquer integração real.
 - Executar o ensaio integrado `node --test tests/internal-release-db.test.cjs` após instalar a dependência lockada em tools/driver-lifecycle-tests.
-- No ambiente isolado, após instalação revista, executar `docs/internal-v1-postflight.sql` numa sessão de leitura. As 18 verificações têm de devolver true. Qualquer false bloqueia a passagem; investigar, não conceder privilégios indiscriminadamente.
+- No ambiente isolado, após instalação revista, executar `docs/internal-v1-postflight.sql` numa sessão de leitura. As 19 verificações têm de devolver true. Qualquer false bloqueia a passagem; investigar, não conceder privilégios indiscriminadamente.
 - Verificar também, na configuração da Data API, que s2t_bolt_internal e fleet_private não estão expostos. O catálogo não demonstra a configuração efetiva de PostgREST.
 
 ## 3. Evidência de comportamento (ainda pendente em infraestrutura alojada)
@@ -168,3 +168,24 @@ API via HTTP. O login por email do GoTrue é independente do estado Fleet;
 as permissões da aplicação têm de impedir acesso a funcionalidades protegidas.
 Não há chamadas a provedores externos, contas empresariais ou alteração de
 migrações de produção. A aprovação depende do resultado do runner.
+
+
+### Validação Deno/SDK real dos acessos (runner descartável)
+
+O ensaio adicional `tests/internal-driver-deno.cjs` inicia os handlers em
+servidores HTTP Deno locais e usa o SDK Supabase importado pelos handlers,
+sem adaptador REST. O runner carrega as dependências de código antes da
+criação da stack; os subprocessos executam com cache obrigatória, sem
+credenciais herdadas e permissão de rede apenas para a API local e a porta
+de teste. A entrada de ensaio só muda a interface e porta do listener.
+A reposição é testada no código original (negação) e numa cópia temporária
+com o único email da lista de acesso substituído por um identificador fictício;
+não modifica o original nem o mecanismo de autorização.
+
+Os pedidos HTTP confirmam a criação de acesso, associação de perfil,
+login por telefone, bloqueios, duplicados, substituição da password
+e associação condicional de uma ficha inativa. O teste exige a aprovação
+das verificações anteriores, não substitui os testes de falha injetada.
+Os subprocessos e ficheiros temporários são eliminados no fim. Não valida
+o gateway/runtime Edge alojado, o esquema real, a configuração externa
+ou contas da empresa. A evidência depende da execução da revisão no runner.

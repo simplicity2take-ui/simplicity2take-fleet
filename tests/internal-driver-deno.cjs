@@ -4,50 +4,14 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {pathToFileURL}=require('node:url');
-const {spawn}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const root=path.resolve(__dirname,'..');
 const functions=path.join(root,'supabase','functions');
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const denoServers=require('./internal-deno-server.cjs');
 
 module.exports=async function runtime({api,anonKey,serviceKey,sql,newUser,admin,inactive,driver,request}){
-  assert.ok(api.protocol==='http:'&&['127.0.0.1','localhost'].includes(api.hostname)&&api.port==='54321');
-  assert.ok(process.env.DENO_DIR,'Explicit disposable Deno cache required');
-  const localApi='http://127.0.0.1:54321';
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-deno-fixture-'));
-  const servers=[];
-  // Only known local test credentials; no inherited provider secrets.
-  const env={PATH:process.env.PATH,HOME:process.env.HOME,DENO_DIR:process.env.DENO_DIR,
-    SUPABASE_URL:localApi,SUPABASE_ANON_KEY:anonKey,SUPABASE_SERVICE_ROLE_KEY:serviceKey,NO_COLOR:'1',DENO_NO_PROMPT:'1'};
-  async function start(name,port,source=path.join(functions,name,'index.ts')){
-    const listener='127.0.0.1:'+port;
-    const child=spawn('deno',['run','--no-lock','--cached-only','--no-prompt',
-      '--allow-net=127.0.0.1:54321,'+listener,
-      '--allow-import=esm.sh',
-      '--allow-env',
-      '--allow-read='+functions+','+dir+','+path.join(root,'tests'),
-      path.join(root,'tests','internal-driver-deno-entry.ts'),pathToFileURL(source).href,String(port)],
-      {cwd:dir,env,stdio:['ignore','ignore','pipe']});
-    const instance={child,stderr:'',spawnError:null,base:'http://'+listener};
-    servers.push(instance);
-    child.stderr.on('data',b=>{instance.stderr=(instance.stderr+b.toString()).slice(-4000);});
-    child.on('error',e=>{instance.spawnError=e;});
-    for(let n=0;n<100;n++){
-      if(instance.spawnError)throw instance.spawnError;
-      if(child.exitCode!==null||child.signalCode!==null){
-        // Do not print credential values, even though these are synthetic.
-        const msg=instance.stderr.replaceAll(anonKey,'[anon]').replaceAll(serviceKey,'[service]');
-        throw new Error(name+' Deno exited before readiness: '+msg.slice(-1600));
-      }
-      try{
-        const response=await fetch(instance.base,{method:'OPTIONS',redirect:'error',signal:AbortSignal.timeout(500)});
-        if(response.status===200&&response.headers.get('cache-control')==='private, no-store')return instance;
-      }catch{}
-      await sleep(100);
-    }
-    throw new Error(name+' local Deno readiness timeout');
-  }
+  const {start,stop}=denoServers({api,anonKey,serviceKey,dir});
   async function invoke(server,actor,body,expected,label){
     const response=await fetch(server.base,{method:'POST',headers:{'Content-Type':'application/json',
       ...(actor?{Authorization:'Bearer '+actor.token}:{})},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)});
@@ -105,11 +69,7 @@ module.exports=async function runtime({api,anonKey,serviceKey,sql,newUser,admin,
     console.log('PASS real Deno HTTP runtime + Supabase SDK + disposable Auth/PostgREST: create, duplicate, phone login, allowlist denial, password reset and conditional inactive association.');
   }finally{
     // Never retain the local credentials or fixture copies.
-    await Promise.all(servers.map(({child})=>new Promise(resolve=>{
-      if(child.exitCode!==null||child.signalCode!==null||!child.pid)return resolve();
-      child.once('exit',resolve);child.kill('SIGTERM');
-      const timer=setTimeout(()=>{child.kill('SIGKILL');resolve();},3000);timer.unref();
-    })));
+    await stop();
     fs.rmSync(dir,{recursive:true,force:true});
   }
 };

@@ -189,3 +189,29 @@ das verificações anteriores, não substitui os testes de falha injetada.
 Os subprocessos e ficheiros temporários são eliminados no fim. Não valida
 o gateway/runtime Edge alojado, o esquema real, a configuração externa
 ou contas da empresa. A evidência depende da execução da revisão no runner.
+
+### Circuito de documentos com HTTP Deno real e SDK real
+
+O ensaio `tests/internal-drive-deno.cjs` inicia os handlers de upload e
+consulta originais através do runtime Deno, com o SDK Supabase verdadeiro
+e Auth/PostgREST do runner descartável. O lançador comum limita cada
+processo à porta de teste, API local e (apenas nos documentos) porta da
+API Google fictícia. A entrada de ensaio encaminha somente as duas origens
+Google exatas para HTTP loopback, preservando método, headers e corpo.
+Não há service_role no processo documental, credencial Google real,
+comunicação com Google, escrita em pasta alojada ou alteração dos handlers.
+
+O fornecedor fictício confirma assinatura OAuth RSA e os bytes multipart
+do PDF/PNG. Simula perda de resposta após gravação, ausência de checksum
+(obriga a verificar bytes na recuperação), tentativa com conteúdo
+diferente, revogação durante OAuth e durante transmissão, resposta parcial
+e formato incompatível. O teste guarda metadados pela RPC real,
+confirma o SHA-256 dos ficheiros devolvidos, nome Unicode, private/no-store,
+nosniff, expiração e ausência de chamadas ao fornecedor para terceiros.
+Conserva o acesso administrativo a um documento expirado e elimina as
+linhas fictícias antes dos ensaios independentes de recuperação.
+
+A aprovação depende da revisão exata executada no runner. Este ensaio não
+certifica o Google Drive real, permissões herdadas, quota, gateway Edge
+alojado ou schema de produção. Esses gates e a aceitação do gestor
+continuam pendentes; não autoriza publicação.

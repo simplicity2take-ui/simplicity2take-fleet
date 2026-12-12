@@ -6,6 +6,8 @@ on:
       - '.github/workflows/internal-local-supabase.yml'
       - 'tests/internal-local-supabase.cjs'
       - 'tests/internal-drive-roundtrip.cjs'
+      - 'tests/internal-drive-deno.cjs'
+      - 'tests/internal-deno-server.cjs'
       - 'tests/internal-driver-auth.cjs'
       - 'tests/internal-driver-deno.cjs'
       - 'tests/internal-driver-deno-entry.ts'
@@ -42,7 +44,7 @@ jobs:
         run: |
           export DENO_DIR="$RUNNER_TEMP/fleet-deno-cache"
           echo "DENO_DIR=$DENO_DIR" >> "$GITHUB_ENV"
-          deno cache --no-lock tests/internal-driver-deno-entry.ts supabase/functions/admin-create-driver/index.ts supabase/functions/admin-reset-driver-password/index.ts supabase/functions/driver-login/index.ts
+          deno cache --no-lock tests/internal-driver-deno-entry.ts supabase/functions/admin-create-driver/index.ts supabase/functions/admin-reset-driver-password/index.ts supabase/functions/driver-login/index.ts supabase/functions/drive-upload/index.ts supabase/functions/document-access/index.ts
       - name: Fetch pinned Supabase CLI
         shell: bash
         run: |

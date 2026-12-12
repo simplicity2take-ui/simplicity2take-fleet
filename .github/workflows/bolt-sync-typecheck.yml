@@ -10,6 +10,10 @@ on:
       - "supabase/functions/cartrack-sync/**"
       - "supabase/functions/cartrack-history/**"
       - "supabase/functions/shift-review/**"
+      - "supabase/functions/admin-create-driver/**"
+      - "supabase/functions/admin-reset-driver-password/**"
+      - "supabase/functions/internal-admin-auth.ts"
+      - "supabase/functions/driver-login/**"
       - ".github/workflows/bolt-sync-typecheck.yml"
   workflow_dispatch:
 
@@ -31,5 +35,7 @@ jobs:
         run: deno check supabase/functions/cartrack-sync/index.ts supabase/functions/cartrack-history/index.ts
       - name: Type-check shift review Edge Function
         run: deno check supabase/functions/shift-review/index.ts
+      - name: Type-check driver access Edge Functions
+        run: deno check supabase/functions/admin-create-driver/index.ts supabase/functions/admin-reset-driver-password/index.ts supabase/functions/driver-login/index.ts
       - name: Run Bolt normalization unit tests
         run: deno test supabase/functions/bolt-sync/*_test.ts

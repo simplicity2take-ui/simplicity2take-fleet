@@ -21,5 +21,6 @@ test('password reset requires the allowlisted account and an active admin profil
   assert.ok(profileCheck > 0 && profileCheck < bodyRead, 'authorization must happen before reading reset parameters');
   assert.match(source, /isActiveInternalAdmin\(callerProfile\)/);
   assert.match(source, /adminEmails\.has\(caller\.email\.toLowerCase\(\)\)/);
-  assert.match(source, /if \(driverUpdateError\) \{\s*await admin\.from\("profiles"\)\.delete\(\)\.eq\("id", profileId\);/);
+  assert.match(source, /if \(driverUpdateError\) return uncertain\(\)/, 'uncertain writes must not delete a potentially linked profile');
+  assert.match(source, /\.is\("profile_id",null\)/, 'conditional link protects an existing association');
 });

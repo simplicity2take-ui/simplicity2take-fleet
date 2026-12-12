@@ -116,3 +116,33 @@ A revisão de compatibilidade deve inventariar a versão efetivamente instalada 
 ### Diagnóstico de catálogo Bolt v2 (candidato, sem gravações)
 
 O endpoint dedicado `bolt-fleet-preview` aceita opcionalmente `reconciliation_preview: true`. O endpoint de sincronização rejeita esta opção, mesmo com dry-run. Depois de validar a empresa e completar a paginação v2, o diagnóstico cruza os identificadores exatos do catálogo com referências de viagens ainda sem associação interna. A RPC é STABLE, SECURITY INVOKER e exclusiva do service_role; o administrador ativo é revalidado antes e após a leitura. A resposta contém contagens, sem identificadores, nomes, matrículas, digest ou sync_id. Não confirma associações e não altera registos. O modo dry-run original permanece disponível. A ausência no catálogo atual não demonstra que o identificador nunca existiu, e a presença não prova uma associação histórica. O manifesto de homologação inclui a nova RPC e o postflight passa a 19 verificações. A validação real exige disponibilização autorizada da versão candidata; não ativar a sincronização de escrita para obter estas contagens.
+
+### Segurança das operações de acesso de motoristas (12 de dezembro)
+
+As funções candidatas de criação de motorista e reposição/criação de acesso
+revalidam a identidade original, o perfil administrativo explicitamente ativo
+e, na reposição, a lista de contas autorizadas, imediatamente antes de cada
+nova escrita privilegiada. A reposição de uma conta existente confirma uma
+associação única a um perfil de motorista, recusa papéis indevidos e não muda
+o estado administrativo. A criação de acesso para ficha inativa conserva
+esse estado; um update condicional compara a associação e os campos da ficha
+que foram lidos, sem substituir um acesso criado por outra operação.
+
+Uma consulta de duplicados por email que falhe bloqueia a criação; o estado
+aceita apenas Ativo/Inativo. As respostas não são armazenáveis e falhas não
+expõem mensagens brutas de Auth/PostgREST. Se uma revogação ou incompatibilidade
+for observada antes da inserção/associação, a compensação restringe-se ao novo
+acesso que ainda não está associado, e falhas da compensação exigem revisão.
+Uma resposta incerta de uma escrita já enviada não prova rollback: o serviço
+devolve estado por confirmar e não elimina automaticamente a conta. Podem
+existir acessos incompletos que o gestor terá de reconciliar antes de repetir.
+
+Os 16 testes Node locais usam exclusivamente contas, credenciais e respostas
+fictícias. Foram reproduzidos os defeitos antes das correções, incluindo a
+mudança do papel da conta de destino durante a última leitura e uma associação
+concorrente depois dessa leitura. O CI passa a verificar os tipos Deno das três
+funções de acesso. Não é uma transação entre Auth e PostgREST; uma operação
+já transmitida não é cancelada, e a revalidação/compensação não é atómica com
+o serviço Auth. A homologação de criação/restauro de contas com Auth real
+em ambiente descartável permanece obrigatória. Sem deploy, dados reais,
+criação de acessos, migrações ou custos.

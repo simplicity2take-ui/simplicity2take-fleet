@@ -39,9 +39,10 @@ jobs:
           node --check app.js
           node --check teste/app.js
           node --check document-upload-recovery.js
-      - name: Run isolated document recovery and modal checks
-        run: |
-          node --test tests/document-upload-retry.test.cjs tests/document-upload-recovery-journal.test.cjs tests/document-modal-concurrency.test.cjs
+      - name: Install locked isolated test runtime
+        run: npm ci --prefix tools/driver-lifecycle-tests
+      - name: Run complete isolated portal and worker regressions
+        run: node --test tests/*.test.cjs
       - name: Verify real Chromium session, reload and cross-tab isolation
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -49,10 +50,14 @@ jobs:
           set -eu
           BROWSER="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           test -x "$BROWSER"
-          npm install --prefix "$RUNNER_TEMP/recovery-browser" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          npm install --prefix "$RUNNER_TEMP/recovery-browser" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1 pdfjs-dist@4.10.38
           export FLEET_PLAYWRIGHT_MODULE="$RUNNER_TEMP/recovery-browser/node_modules/playwright"
           export FLEET_CHROMIUM_PATH="$BROWSER"
+          export FLEET_PDFJS_BUILD="$RUNNER_TEMP/recovery-browser/node_modules/pdfjs-dist/legacy/build"
           node tests/document-upload-journal-browser.cjs
+          node tests/account-switch-browser.cjs
+          node tests/document-preview-browser.cjs
+          node tests/internal-preview-browser.cjs
       - name: Confirm this workflow never publishes the applied patch
         run: |
           echo "Validation only: changes were applied to the disposable runner checkout."

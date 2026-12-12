@@ -41,8 +41,36 @@ const {chromium}=require(process.env.FLEET_PLAYWRIGHT_MODULE||'playwright');
    assert.equal(await page.locator('.fleet-overview-metrics .metric-card').count(),8);
    await noPageOverflow(page,width,'dashboard');
    if(width===1440||width===390)await capture(page,'dashboard-'+width);
-   await page.locator('#sideNav [data-view="vehicles"]').click();
+   const quick=page.getByRole('button',{name:'Pesquisar matrícula',exact:true});
+   await quick.waitFor();
+   assert.equal(await page.locator('#headerAction').isVisible(),false);
+   await quick.click();
+   const search=page.getByRole('searchbox',{name:'Pesquisar matrícula',exact:true});
+   await search.waitFor();
+   assert.equal(await search.evaluate(el=>el===document.activeElement),true,'quick search focuses real filter');
+   assert.equal(await quick.isVisible(),false);
+   await search.fill('aa 00 aa');
    await page.locator('tbody tr').filter({hasText:'AA-00-AA'}).waitFor();
+   await search.fill('ZZ-99-ZZ');
+   await page.getByText('Sem veículos para apresentar.',{exact:true}).waitFor();
+   assert.equal(await page.locator('tbody tr').filter({hasText:'AA-00-AA'}).count(),0);
+   await search.fill('');
+   await page.locator('tbody tr').filter({hasText:'AA-00-AA'}).waitFor();
+   const card=page.locator('.fleet-vehicle-list tbody tr').filter({hasText:'AA-00-AA'});
+   assert.equal(await card.locator('td[data-fleet-label]').count(),8);
+   if(width<=640){
+     const fits=await card.evaluate(row=>{
+       const bounds=row.getBoundingClientRect();
+       return getComputedStyle(row).display==='grid' &&
+        [...row.querySelectorAll('button')].every(button=>{
+          const b=button.getBoundingClientRect();
+          return b.height>=44 && b.x>=bounds.x-1 && b.right<=bounds.right+1;
+        });
+     });
+     assert.ok(fits,'all vehicle actions visible inside mobile card');
+   }else{
+     assert.equal(await card.evaluate(el=>getComputedStyle(el).display),'table-row');
+   }
    assert.equal(await page.locator('#sideNav [aria-current="page"]').getAttribute('data-view'),'vehicles');
    await noPageOverflow(page,width,'vehicles');
    if(width===1440||width===390)await capture(page,'viaturas-'+width);
@@ -52,6 +80,10 @@ const {chromium}=require(process.env.FLEET_PLAYWRIGHT_MODULE||'playwright');
    const box=await dialog.boundingBox();
    assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,'dialog must fit: '+JSON.stringify(box));
    if(width===390)await capture(page,'editar-viatura-390');
+   await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+   await page.locator('#sideNav [data-view="settings"]').click();
+   await page.getByRole('button',{name:'Alterar palavra-passe',exact:true}).waitFor();
+   await quick.waitFor();
    assert.deepEqual(requests,[]); assert.deepEqual(errors,[]);
    await page.close();
    console.log('Fleet layout: '+width+'px aprovado.');
@@ -70,6 +102,8 @@ const {chromium}=require(process.env.FLEET_PLAYWRIGHT_MODULE||'playwright');
   await page.getByRole('heading',{name:'Pronto para começar'}).waitFor();
   assert.equal(await page.locator('#sideNav [aria-current="page"]').getAttribute('data-view'),'shift');
   await noPageOverflow(page,390,'driver');
+  assert.equal(await page.getByRole('button',{name:'Pesquisar matrícula',exact:true}).count(),0);
+  assert.equal(await page.locator('#globalSearch').isVisible(),false);
   await capture(page,'motorista-390');
   assert.deepEqual(requests,[]);
   await page.close();

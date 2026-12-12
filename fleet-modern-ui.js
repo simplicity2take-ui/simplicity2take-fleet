@@ -47,7 +47,66 @@
     strip.classList.add("fleet-overview-metrics");
     strip.insertAdjacentHTML("beforebegin", HERO);
   }
-  function enhance() { enhanceNavigation(); enhanceDashboard(); }
+  // Root administrator portal already owns normalized matrícula search and
+  // navigation. Reuse those event handlers; do not query or duplicate records.
+  const headerAction = document.getElementById("headerAction");
+  const search = document.getElementById("globalSearch");
+  function enhanceHeader() {
+    if (!search) return;
+    const admin = !!nav.querySelector('[data-view="dashboard"]');
+    const view = nav.querySelector(".nav-item.active")?.dataset.view;
+    const supportsVehicleSearch = !!headerAction;
+    const inVehicles = admin && view === "vehicles" && supportsVehicleSearch;
+    search.hidden = !inVehicles;
+    if (search.parentElement) search.parentElement.hidden = !inVehicles;
+    if (!headerAction) return; // Pilot route has no existing search handler.
+    search.placeholder = "Pesquisar matrícula";
+    search.setAttribute("aria-label", "Pesquisar matrícula");
+    let quick = document.getElementById("fleetQuickPlate");
+    if (!quick) {
+      quick = document.createElement("button");
+      quick.id = "fleetQuickPlate";
+      quick.type = "button";
+      quick.className = "secondary-button fleet-quick-plate";
+      quick.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4 4"/></svg><span>Pesquisar matrícula</span>';
+      quick.addEventListener("click", () => {
+        const vehicleNav = nav.querySelector('[data-view="vehicles"]');
+        if (!nav.querySelector('[data-view="dashboard"]') || !vehicleNav) return;
+        vehicleNav.click();
+        // renderApp updates the existing search synchronously.
+        search.focus();
+        search.select();
+      });
+      headerAction.before(quick);
+    }
+    quick.hidden = !admin || inVehicles;
+    // Password remains available in Configurações; driver actions stay intact.
+    headerAction.hidden = admin && !inVehicles && view !== "settings";
+  }
+  function enhanceVehicleTable() {
+    const active = nav.querySelector(".nav-item.active");
+    if (!nav.querySelector('[data-view="dashboard"]') || active?.dataset.view !== "vehicles") return;
+    const expected = ["Matrícula","Marca / Modelo","Ano","VIN","Estado","Motoristas","Documentos","Ações"];
+    for (const wrap of content.querySelectorAll(".table-wrap")) {
+      const table = wrap.querySelector("table");
+      if (!table || wrap.classList.contains("fleet-vehicle-list")) continue;
+      const headings = [...table.querySelectorAll("thead th")];
+      if (headings.length !== expected.length || headings.some((h,i) => h.textContent.trim() !== expected[i])) continue;
+      wrap.classList.add("fleet-vehicle-list");
+      // Keep actual table semantics even when the narrow layout uses CSS grid.
+      table.setAttribute("role", "table");
+      table.querySelectorAll("thead,tbody").forEach(el => el.setAttribute("role","rowgroup"));
+      table.querySelectorAll("tr").forEach(el => el.setAttribute("role","row"));
+      headings.forEach(el => { el.setAttribute("role","columnheader"); el.setAttribute("scope","col"); });
+      for (const row of table.querySelectorAll("tbody tr")) {
+        const cells = [...row.querySelectorAll(":scope > td")];
+        cells.forEach(cell => cell.setAttribute("role","cell"));
+        if (cells.length !== expected.length) continue; // Empty-state colspan.
+        cells.forEach((cell,i) => { cell.dataset.fleetLabel = expected[i]; });
+      }
+    }
+  }
+  function enhance() { enhanceNavigation(); enhanceDashboard(); enhanceHeader(); enhanceVehicleTable(); }
   // Both portals replace only their own navigation and content during rendering.
   // Observe their direct child changes, not the whole document.
   const observer = new MutationObserver(enhance);

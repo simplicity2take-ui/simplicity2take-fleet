@@ -1,8 +1,21 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isActiveInternalAdmin } from "../internal-admin-auth.ts";
 
+// One exact HTTPS origin per deployment. The default preserves existing clients;
+// a deliberately invalid setting omits CORS rather than allowing any origin.
+const configuredOrigin = Deno.env.get("FLEET_ALLOWED_ORIGIN") ?? "https://fleet.simplicity2take.com";
+const fleetCorsOrigin = (() => {
+  try {
+    const url = new URL(configuredOrigin);
+    if (url.protocol === "https:" && !url.hostname.includes("*") && url.origin === configuredOrigin) {
+      return { "Access-Control-Allow-Origin": configuredOrigin };
+    }
+  } catch { /* Fail closed for invalid origin settings. */ }
+  return {};
+})();
+
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "https://fleet.simplicity2take.com",
+  ...fleetCorsOrigin,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Cache-Control": "private, no-store"

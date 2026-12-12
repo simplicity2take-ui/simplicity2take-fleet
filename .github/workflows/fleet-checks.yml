@@ -48,6 +48,7 @@ jobs:
         run: |
           node --check app.js
           node --check teste/app.js
+          node --check document-upload-recovery.js
           node --check native-shift-ui.js
       - name: Verify shared shift modules
         run: |
@@ -78,6 +79,7 @@ jobs:
           export FLEET_CHROMIUM_PATH="$BROWSER"
           node tests/internal-bolt-recovery-browser.cjs
           node tests/account-switch-browser.cjs
+          node tests/document-upload-journal-browser.cjs
           node tests/document-preview-browser.cjs
           node tests/native-shifts-browser.cjs
           node tests/trip-conference-browser.cjs

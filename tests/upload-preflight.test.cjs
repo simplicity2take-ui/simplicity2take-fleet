@@ -1,7 +1,10 @@
+const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 (async()=>{for(const file of ['app.js','teste/app.js']){
  const s=fs.readFileSync(path.join(__dirname,'..',file),'utf8');let chosen,reads=0;
  const c={state:{documents:[],vehicles:[{id:'vehicle',plate:'AA-00-AA'}],drivers:[],documentContext:'vehicle',smartPreview:{vehicleId:'stale',driverId:'stale'}},selectors:{modalFields:{querySelector:()=>({files:chosen?[chosen]:[]})}},fileToBase64:async()=>{reads++;throw Error('Reached file read')}};
+ c.state.sessionUserId="preflight-admin";
+ c.window=documentRecoveryWindow();
  vm.createContext(c);
  vm.runInContext(s.slice(s.indexOf('function validateDocumentFile('),s.indexOf('\nlet documentAnalysisRun')),c);
  vm.runInContext(s.slice(s.indexOf('function matchesPendingDocumentUpload('),s.indexOf('\nfunction fileToBase64(')),c);

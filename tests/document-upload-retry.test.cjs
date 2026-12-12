@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const recovery = require('../document-upload-recovery.js');
 
 function harness(portalPath, failurePoint) {
   const code = fs.readFileSync(path.join(__dirname, '..', portalPath), 'utf8');
@@ -75,7 +76,18 @@ function harness(portalPath, failurePoint) {
       }
     }
   };
+  const storage = new Map();
+  const locks = {async request(_key, _opts, body) { return body({}); }};
+  const journalApi = recovery.create({
+    storage: () => ({
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key)
+    }),
+    locks, crypto: require('node:crypto').webcrypto
+  });
   const sandbox = {
+    window: {FleetDocumentRecovery: journalApi},
     state, supabaseClient: db, documentBlobCache: new Map(), showToast() {},
     validateDocumentFile() {}, fileToBase64: async file => Buffer.from(file.bytes || 'file-A').toString('base64'),
     TextEncoder, crypto: { subtle: require('node:crypto').webcrypto.subtle, randomUUID: require('node:crypto').randomUUID },
@@ -89,7 +101,7 @@ function harness(portalPath, failurePoint) {
     };
   `, sandbox, { timeout: 1000 });
   const values = { name: 'Seguro', type: 'Carta Verde', expiryDate: '2027-01-01' };
-  return { ...sandbox.testApi, sandbox, values, file, events, state, setFile: nextFile => { selectedFile = nextFile; } };
+  return { ...sandbox.testApi, sandbox, values, file, events, state, storage, setFile: nextFile => { selectedFile = nextFile; } };
 }
 
 for (const portalPath of ['app.js', 'teste/app.js']) {
@@ -397,5 +409,76 @@ for (const portalPath of ['app.js', 'teste/app.js']) {
     await h.saveDocument(h.values,[],'');
     assert.equal(h.events.updatedPayload.edit_revision,3);
     assert.equal(h.events.inserts,1);
+  });
+}
+
+for (const portalPath of ['app.js', 'teste/app.js']) {
+  const reload = h => {
+    h.state.pendingDriveUploadRequest = null;
+    h.state.pendingDocumentUpload = null;
+    h.state.sessionGeneration = (h.state.sessionGeneration || 0) + 1;
+    h.setFile({...h.file});
+  };
+  test(portalPath + ': a page reload resumes the original Drive reservation, not a second upload', async () => {
+    const h = harness(portalPath, 'upload-response-lost');
+    await assert.rejects(h.saveDocument(h.values, [], ''), /Prima Guardar novamente/);
+    const receipt = JSON.parse([...h.storage.values()][0]);
+    assert.equal(receipt.phase, 'drive');
+    assert.equal(receipt.uploadId, h.events.uploadCalls[0].uploadId);
+    assert.deepEqual(Object.keys(receipt).sort(), ['v','uploadId','creationId','scopeHash','editRevision','phase','intentHash','sqlRevision'].sort());
+    assert.doesNotMatch(JSON.stringify(receipt), /insurance|file-A|Seguro|Carta Verde/);
+    reload(h);
+    await h.saveDocument(h.values, [], '');
+    assert.equal(h.events.uploadCalls[1].uploadId, receipt.uploadId);
+    assert.equal(h.events.uploadCalls[1].recoverOnly, true);
+    assert.equal(h.events.driveWrites, 1);
+    assert.equal(h.events.inserts, 1);
+    assert.equal(h.storage.size, 0);
+  });
+
+  test(portalPath + ': a different file after reload cannot initiate another upload', async () => {
+    const h = harness(portalPath, 'upload-response-lost');
+    await assert.rejects(h.saveDocument(h.values, [], ''));
+    reload(h);
+    h.setFile({...h.file, bytes:'file-B'});
+    await assert.rejects(h.saveDocument(h.values, [], ''), /mesmo ficheiro/);
+    assert.equal(h.events.uploads, 1);
+    assert.equal(h.storage.size, 1);
+  });
+
+  test(portalPath + ': a committed SQL save after reload is acknowledged without rewriting it', async () => {
+    const h = harness(portalPath, 'response-lost');
+    await assert.rejects(h.saveDocument(h.values, ['driver-1'], ''));
+    reload(h);
+    await h.saveDocument({...h.values, name:'changed'}, ['different-viewer'], '');
+    assert.equal(h.events.driveWrites, 1);
+    assert.equal(h.events.inserts, 1);
+    assert.equal(h.events.updates, 0);
+    assert.equal(h.storage.size, 0);
+  });
+
+  test(portalPath + ': an uncommitted SQL save resumes only with identical metadata and recipients', async () => {
+    const h = harness(portalPath, 'document');
+    await assert.rejects(h.saveDocument(h.values, ['driver-1','driver-2'], ''));
+    reload(h);
+    await assert.rejects(h.saveDocument({...h.values, name:'different'}, ['driver-1'], ''), /mesmos dados e destinatários/);
+    assert.equal(h.events.inserts, 1);
+    assert.equal(h.events.driveWrites, 1);
+    await h.saveDocument(h.values, ['driver-2','driver-1'], '');
+    assert.equal(h.events.inserts, 2);
+    assert.equal(h.events.driveWrites, 1);
+    assert.equal(h.storage.size, 0);
+  });
+
+  test(portalPath + ': failure to persist a receipt prevents the first Drive upload', async () => {
+    const h = harness(portalPath);
+    h.sandbox.window.FleetDocumentRecovery = recovery.create({
+      storage: () => ({getItem:()=>null,setItem:()=>{throw new Error('quota');}}),
+      locks:{async request(_key,_opts,body){return body({});}},
+      crypto:require('node:crypto').webcrypto
+    });
+    await assert.rejects(h.saveDocument(h.values, [], ''), /registo de recuperação/);
+    assert.equal(h.events.uploads, 0);
+    assert.equal(h.events.inserts, 0);
   });
 }

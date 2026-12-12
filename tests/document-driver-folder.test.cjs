@@ -1,3 +1,4 @@
+const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -45,6 +46,7 @@ function harness(portalPath) {
     validateDocumentFile() {}, fileToBase64: async () => 'JVBERi0=',
     selectors: { modalFields: { querySelector: () => ({ files: [file] }) } }
   };
+  env.window = documentRecoveryWindow();
   vm.createContext(env);
   vm.runInContext(source.slice(start, end), env);
   return { env, drivers, uploads, saves };

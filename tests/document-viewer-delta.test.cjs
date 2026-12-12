@@ -1,3 +1,4 @@
+const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -41,6 +42,7 @@ function makeHarness(portal, initialViewers, options = {}) {
     selectors: { modalFields: { querySelector: () => ({ files: [] }) } },
     validateDocumentFile() {}, showToast() {}
   };
+  sandbox.window = documentRecoveryWindow();
   vm.createContext(sandbox);
   vm.runInContext(code.slice(start, end), sandbox);
   const save = selected => sandbox.saveDocument({ name: 'Seguro', type: 'Carta Verde', driverId: options.context === 'driver' ? 'driver-owner' : undefined }, selected, doc.id);

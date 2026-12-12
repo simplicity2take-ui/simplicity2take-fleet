@@ -2580,7 +2580,7 @@ function openDriverDocumentModal(driverId, docType = "") {
 
 function hasUnresolvedDocumentSave() {
   // Both the Drive response-loss receipt and a confirmed Drive upload whose
-  // database/viewer save has not finished are recoverable only in this form.
+  // database/viewer save has not finished also have a browser-local receipt.
   return Boolean(state.pendingDriveUploadRequest?.uploadAttempted ||
     state.pendingDocumentUpload?.driveData?.fileId);
 }
@@ -2592,13 +2592,13 @@ function allowAdminModalClose(event) {
   }
   if (hasUnresolvedDocumentSave()) {
     const abandon = window.confirm(
-      "Existe um carregamento de documento por confirmar. Sair agora perde a recuperação automática desta tentativa e pode originar duplicados. Quer mesmo sair?"
+      "Existe um carregamento de documento por confirmar. Se sair, terá de selecionar novamente o mesmo ficheiro, destino e dados para verificar a tentativa. Quer mesmo sair?"
     );
     if (!abandon) {
       event?.preventDefault();
       return false;
     }
-    // The administrator explicitly accepts losing the in-memory receipts.
+    // Only the in-memory receipts are discarded; the browser journal remains.
     state.pendingDriveUploadRequest = null;
     state.pendingDocumentUpload = null;
   }
@@ -2611,7 +2611,7 @@ function openModal(type, id = "", options = {}) {
   if (!allowAdminModalClose()) return false;
   state.editing = { type, id };
   state.pendingDocumentUpload = null; // A new form must not reuse a previous upload receipt.
-  state.pendingDriveUploadRequest = null; // An ambiguous upload is confined to its original form.
+  state.pendingDriveUploadRequest = null; // The browser journal can recover an ambiguous upload in a new form.
   if (type === "document") {
     const existing = state.documents.find(item => item.id === id);
     state.editing.documentRevision = existing?.editRevision;
@@ -3079,6 +3079,19 @@ async function documentContentHash(base64) {
 }
 
 async function saveDocument(values, viewerDriverIds, id) {
+  const generation = state.sessionGeneration;
+  const actor = state.sessionUserId;
+  if (!window.FleetDocumentRecovery) throw new Error("A recuperação segura dos documentos não está disponível. Recarregue a página.");
+  return window.FleetDocumentRecovery.run(actor, journal => {
+    if (generation !== state.sessionGeneration || actor !== state.sessionUserId) {
+      throw new Error("A sessão mudou durante a gravação do documento.");
+    }
+    return saveDocumentWithJournal(values, viewerDriverIds, id, journal);
+  });
+}
+
+async function saveDocumentWithJournal(values, viewerDriverIds, id, journal) {
+  let durable = journal.read();
   const file = selectors.modalFields.querySelector('[name="file"]')?.files?.[0];
   const generation = state.sessionGeneration;
   const checkSession = () => {
@@ -3092,7 +3105,7 @@ async function saveDocument(values, viewerDriverIds, id) {
     throw new Error("O documento foi alterado entretanto ou não tem uma versão confirmada. Reabra o formulário.");
   }
 
-  if (!file && (state.pendingDriveUploadRequest || state.pendingDocumentUpload)) {
+  if (!file && (durable || state.pendingDriveUploadRequest || state.pendingDocumentUpload)) {
     throw new Error("Existe um carregamento anterior por confirmar. A edição sem ficheiro está bloqueada enquanto essa tentativa estiver pendente.");
   }
   validateDocumentFile(file);
@@ -3132,7 +3145,7 @@ async function saveDocument(values, viewerDriverIds, id) {
         ? driveDriverFolderName(state.drivers.find(driver => driver.id === finalDriverId), finalDriverId)
         : "";
 
-    const previousRequest = state.pendingDriveUploadRequest;
+    let previousRequest = state.pendingDriveUploadRequest;
     const pending = previousRequest || previousAttempt;
     const matches = hash => matchesPendingDocumentUpload(
       pending, file, context, finalVehicleId, finalDriverId, id, folderName, hash
@@ -3142,8 +3155,32 @@ async function saveDocument(values, viewerDriverIds, id) {
     const base64 = reuseConfirmedFile ? null : await fileToBase64(file);
     const contentHash = reuseConfirmedFile ? pending.contentHash : await documentContentHash(base64);
     checkSession();
-    const sameUpload = matches(contentHash);
-    if (previousRequest?.uploadAttempted && !sameUpload) {
+    const scopeHash = await journal.hash([context, finalVehicleId, finalDriverId, id || null,
+      folderName, values.type, file.name, file.type, file.size, contentHash]);
+    checkSession();
+    if (durable && !previousRequest && !previousAttempt) {
+      if (durable.scopeHash !== scopeHash) {
+        throw new Error("Existe um carregamento por confirmar. Selecione o mesmo ficheiro, tipo e destino.");
+      }
+      if (durable.phase === "drive" && durable.editRevision !== (id ? expectedRevision : null)) {
+        throw new Error("A versão do documento mudou. Não foi iniciada outra operação.");
+      }
+      previousRequest = {editingId:id, file, contentHash, context, vehicleId:finalVehicleId,
+        driverId:finalDriverId, folderName, uploadId:durable.uploadId, uploadAttempted:true,
+        restoredFromJournal:true};
+      state.pendingDriveUploadRequest = previousRequest;
+    }
+    const sameUpload = previousRequest?.restoredFromJournal
+      ? durable?.scopeHash === scopeHash
+      : matches(contentHash);
+    if ((previousRequest || previousAttempt) && (!durable ||
+        durable.uploadId !== (previousRequest || previousAttempt).uploadId)) {
+      throw new Error("Não foi possível confirmar o registo de recuperação do carregamento.");
+    }
+    if (sameUpload && durable?.scopeHash !== scopeHash) {
+      throw new Error("Confirme primeiro o carregamento anterior com o mesmo tipo de documento.");
+    }
+    if ((previousRequest?.uploadAttempted || previousAttempt?.restoredFromJournal) && !sameUpload) {
       throw new Error("Confirme primeiro o carregamento anterior com o mesmo ficheiro e destino.");
     }
     const reusingUpload = !previousRequest && sameUpload;
@@ -3175,6 +3212,12 @@ async function saveDocument(values, viewerDriverIds, id) {
         uploadId: crypto.randomUUID(), uploadAttempted: false
       };
       const recoverOnly = uploadRequest.uploadAttempted;
+      if (!recoverOnly) {
+        durable = journal.write({v:1, uploadId:uploadRequest.uploadId, scopeHash,
+          creationId:previousAttempt?.creationId || uploadRequest.uploadId,
+          editRevision:id ? expectedRevision : null, phase:"drive", intentHash:null,
+          sqlRevision:previousAttempt?.savedDocumentId ? previousAttempt.creationRevision : null});
+      }
       state.pendingDriveUploadRequest = uploadRequest;
       uploadRequest.uploadAttempted = true;
       const { data, error } = await supabaseClient.functions.invoke("drive-upload", {
@@ -3201,9 +3244,10 @@ async function saveDocument(values, viewerDriverIds, id) {
       state.pendingDocumentUpload = {
         editingId: id, file, contentHash, context,
         vehicleId: finalVehicleId, driverId: finalDriverId, folderName,
-        driveData, creationId: previousAttempt?.creationId || uploadRequest.uploadId,
-        savedDocumentId: previousAttempt?.savedDocumentId || null,
-        creationRevision: previousAttempt?.savedDocumentId ? previousAttempt.creationRevision : null
+        driveData, uploadId:uploadRequest.uploadId, creationId:durable.creationId,
+        restoredFromJournal:uploadRequest.restoredFromJournal === true,
+        savedDocumentId: previousAttempt?.savedDocumentId || (!id && durable.sqlRevision !== null ? durable.creationId : null),
+        creationRevision: !id ? durable.sqlRevision : null
       };
     }
   }
@@ -3234,6 +3278,28 @@ async function saveDocument(values, viewerDriverIds, id) {
   // On retry, look up the unique Drive file ID before attempting another insert.
   const pendingSave = state.pendingDocumentUpload?.editingId === id ? state.pendingDocumentUpload : null;
   let targetDocumentId = pendingSave?.savedDocumentId || id;
+  if (pendingSave?.restoredFromJournal && durable?.phase === "sql") {
+    const {data:recovered, error:recoveryError} = await supabaseClient.from("documents")
+      .select("id").eq("drive_file_id", driveData.fileId).maybeSingle();
+    checkSession();
+    if (recoveryError) throw new Error("Não foi possível verificar a gravação anterior. Tente novamente.");
+    if (recovered?.id) {
+      if (recovered.id !== (id || durable.creationId)) throw new Error("O ficheiro pertence a outro documento. Reveja a associação.");
+      journal.clear(durable.uploadId);
+      state.pendingDocumentUpload = null;
+      documentBlobCache.delete(recovered.id);
+      showToast("O documento anterior já estava guardado. Reabra-o para verificar os dados.");
+      return;
+    }
+    if (id && durable.sqlRevision !== expectedRevision) {
+      throw new Error("A versão do documento mudou. Reveja a gravação anterior.");
+    }
+    if (!id && durable.sqlRevision !== null) {
+      targetDocumentId = durable.creationId;
+      pendingSave.savedDocumentId = targetDocumentId;
+      pendingSave.creationRevision = durable.sqlRevision;
+    }
+  }
   if (!targetDocumentId && pendingSave?.insertAttempted && pendingSave.driveData?.fileId === driveData.fileId) {
     const { data: recovered, error: recoveryError } = await supabaseClient.from("documents")
       .select("id").eq("drive_file_id", driveData.fileId).maybeSingle();
@@ -3263,6 +3329,15 @@ async function saveDocument(values, viewerDriverIds, id) {
     payload.edit_revision = revision;
   }
   checkSession();
+  if (file && pendingSave) {
+    const intentHash = await journal.hash([targetDocumentId || null, payload, [...requestedViewerIds].sort()]);
+    checkSession();
+    if (pendingSave.restoredFromJournal && durable.phase === "sql" && durable.intentHash !== intentHash) {
+      throw new Error("Confirme primeiro a tentativa anterior com os mesmos dados e destinatários.");
+    }
+    durable = journal.write({...durable, phase:"sql", intentHash,
+      sqlRevision:targetDocumentId ? payload.edit_revision : null});
+  }
   const { data: savedId, error } = await supabaseClient.rpc("s2t_save_internal_document", {
     p_document_id: targetDocumentId || null,
     p_payload: payload,
@@ -3276,6 +3351,7 @@ async function saveDocument(values, viewerDriverIds, id) {
   }
 
   const documentId = savedId;
+  if (file && pendingSave) journal.clear(durable.uploadId);
   if (state.pendingDocumentUpload?.editingId === id) state.pendingDocumentUpload.savedDocumentId = documentId;
   documentBlobCache.delete(documentId);
   if (context === "driver") state.requestedDriverId = finalDriverId;

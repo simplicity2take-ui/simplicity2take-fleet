@@ -191,7 +191,7 @@ for (const portal of ['app.js', 'teste/app.js']) {
     assert.equal(cancelled, true, 'Escape should stay open if the administrator declines');
     assert.strictEqual(h.state.pendingDriveUploadRequest, receipt);
     assert.equal(h.events.confirms.length, 1);
-    assert.match(h.events.confirms[0], /originar duplicados/);
+    assert.match(h.events.confirms[0], /selecionar novamente o mesmo ficheiro/);
     h.context.openModal('vehicle');
     assert.equal(h.events.opens, 0, 'Changing forms must not drop the receipt');
     assert.strictEqual(h.state.pendingDriveUploadRequest, receipt);

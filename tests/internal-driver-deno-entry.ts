@@ -3,7 +3,7 @@
 // map the two exact Google origins to a disposable loopback HTTP double.
 const modulePath = Deno.args[0];
 const port = Number(Deno.args[1]);
-if (!modulePath?.startsWith("file:") || ![18321, 18322, 18323, 18324, 18325, 18326].includes(port)) {
+if (!modulePath?.startsWith("file:") || ![18321, 18322, 18323, 18324, 18325, 18326, 18328].includes(port)) {
   throw new Error("Invalid local Deno fixture");
 }
 const url = new URL(Deno.env.get("SUPABASE_URL") || "");
@@ -11,7 +11,7 @@ if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.port !== "54
   throw new Error("Refusing nonlocal Supabase endpoint");
 }
 const google = Deno.env.get("FLEET_TEST_GOOGLE_MOCK");
-if ([18325,18326].includes(port)) {
+if ([18325,18326,18328].includes(port)) {
   if (google !== "http://127.0.0.1:18327") throw new Error("Missing local Google fixture");
   const nativeFetch = globalThis.fetch;
   globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {

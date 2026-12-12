@@ -86,11 +86,15 @@ test('internal release recovers a single vehicle, its documents, shift and restr
   const postflightSql=await fs.readFile(path.join(__dirname,'../docs/internal-v1-postflight.sql'),'utf8');
   const postflight=async()=> (await db.query(postflightSql)).rows;
   const baselineChecks=await postflight();
-  assert.equal(baselineChecks.length,19);
+  assert.equal(baselineChecks.length,21);
   assert.ok(baselineChecks.every(row=>row.ok===true),JSON.stringify(baselineChecks));
   await db.exec('begin; grant execute on function public.s2t_import_uber_trips(jsonb) to authenticated; drop policy "s2t internal vehicle read boundary" on public.vehicles');
   const failedChecks=(await postflight()).filter(row=>!row.ok).map(row=>row.check_name);
   assert.deepEqual(failedChecks,['restrictive_read:vehicles','service_only:public.s2t_import_uber_trips(jsonb)']);
+  await db.exec('rollback');
+  assert.deepEqual(await postflight(),baselineChecks);
+  await db.exec('begin; grant select on fleet_private.document_upload_reservations to authenticated; grant execute on function public.s2t_reserve_internal_document_upload(uuid,text,boolean) to service_role');
+  assert.deepEqual((await postflight()).filter(row=>!row.ok).map(row=>row.check_name),['document_upload_reservation_rpc','private_document_upload_reservations']);
   await db.exec('rollback');
   assert.deepEqual(await postflight(),baselineChecks);
 

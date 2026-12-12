@@ -115,7 +115,7 @@ async function findFolder(token: string, name: string, parentId: string) {
 // Reserve a provider-generated ID before each create. A transport may replay
 // a POST after Drive has committed it but before we receive its response.
 // Drive rejects repeated creates with the same reserved ID (HTTP 409).
-// This does not serialize separate concurrent requests for the same uploadId.
+// Independent requests for the same uploadId are gated by the database reservation.
 async function generateDriveFileId(token: string, requireAdmin: () => Promise<void>): Promise<string> {
   await requireAdmin();
   const response = await driveRequest(token, "https://www.googleapis.com/drive/v3/files/generateIds?count=1&space=drive&type=files");
@@ -305,13 +305,12 @@ Deno.serve(async request => {
     const base64 = typeof body.base64 === "string" ? body.base64 : "";
     const folderType = typeof body.folderType === "string" ? body.folderType : "";
     const folderName = typeof body.folderName === "string" ? body.folderName.trim() : "";
-    const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
+    const uploadId = typeof body.uploadId === "string" ? body.uploadId.toLowerCase() : "";
     const recoverOnly = body.recoverOnly === true;
     if (body.recoverOnly !== undefined && typeof body.recoverOnly !== "boolean") {
       return json({ ok: false, error: "Pedido de recuperação inválido." }, 400);
     }
-    if ((body.uploadId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(uploadId)) ||
-        (recoverOnly && !uploadId)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uploadId)) {
       return json({ ok: false, error: "Identificador de carregamento inválido." }, 400);
     }
 
@@ -361,6 +360,30 @@ Deno.serve(async request => {
     }
 
     const serviceAccount = JSON.parse(serviceAccountJson);
+    // Bind the operation to the exact normalized destination, filename, media
+    // type and content. Only the hash (not the name, bytes or path) is stored.
+    const fingerprint = await sha256(new TextEncoder().encode(JSON.stringify([
+      "fleet-drive-v1", rootFolderId, folderType, folderName, fileName, mimeType,
+      binary.byteLength, checksum
+    ])));
+    await requireAdmin();
+    const {data: reservation, error: reservationError} = await supabase.rpc(
+      "s2t_reserve_internal_document_upload", {
+        p_upload_id: uploadId, p_fingerprint: fingerprint, p_recover_only: recoverOnly
+      }
+    );
+    // Fail closed on missing migration, lost DB response or unrecognized state.
+    // Do not call the provider unless the database authorized this exact action.
+    if (reservationError) {
+      return json({ ok: false, error: "Não foi possível confirmar a reserva do carregamento. Reveja a tentativa antes de repetir." }, 503);
+    }
+    if (reservation === "pending" || reservation === "conflict") {
+      return json({ ok: false, error: "Carregamento já iniciado ou incompatível. Confirme o resultado antes de repetir." }, 409);
+    }
+    if (recoverOnly ? !["recover", "recover_legacy"].includes(reservation) : reservation !== "reserved") {
+      return json({ ok: false, error: "Não foi possível validar a reserva do carregamento." }, 503);
+    }
+    await requireAdmin();
     const token = await googleAccessToken(serviceAccount);
 
     const folderNames: Record<string, string> = { drivers: "Motoristas", vehicles: "Veículos", documents: "Empresa" };
@@ -381,7 +404,7 @@ Deno.serve(async request => {
       return json({ ok: false, error: "Não foi possível confirmar o carregamento anterior. Contacte o administrador." }, 409);
     }
     await requireAdmin();
-    if (uploadId) {
+    {
       const recovered = await findUploadedFile(token, targetFolderId, uploadId,
         fileName, mimeType, binary.byteLength, checksum);
       await requireAdmin();
@@ -400,7 +423,7 @@ Deno.serve(async request => {
       name: fileName,
       mimeType,
       parents: [targetFolderId],
-      ...(uploadId ? { appProperties: { s2tUploadId: uploadId } } : {})
+      appProperties: { s2tUploadId: uploadId }
     };
     const boundary = "s2t_" + crypto.randomUUID();
     const metadataPart = new TextEncoder().encode(

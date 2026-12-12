@@ -152,19 +152,37 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
   }
   try{
     await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(18327,'127.0.0.1',resolve);});
-    const [upload,access]=await Promise.all([start('drive-upload',18325),start('document-access',18326)]);
+    const [upload,access,parallelUpload]=await Promise.all([start('drive-upload',18325),start('document-access',18326),start('drive-upload',18328)]);
     const p=body('Carta Verde – verão 🚗.pdf','application/pdf',pdf,{loseResponse:true,omitHash:true});
     for(const actor of [driver,inactive])await uploaded(upload,actor,p,403);
     await uploaded(upload,null,p,401);assert.equal(oauthCalls,0);
     await uploaded(upload,admin,{...p,mimeType:'image/png'},400);assert.equal(oauthCalls,0);
-    await uploaded(upload,admin,p,500);assert.equal(uploads,1);
+    // Keep the first independent process waiting for OAuth AFTER its DB
+    // reservation, then send a second request to a different Deno runtime.
+    let observedOAuth,releaseOAuth;
+    const entered=new Promise(resolve=>{observedOAuth=resolve;});
+    const release=new Promise(resolve=>{releaseOAuth=resolve;});
+    afterOAuth=async()=>{observedOAuth();await release;};
+    const first=uploaded(upload,admin,p,500);
+    try{
+      await Promise.race([entered,first.then(()=>{throw Error('first upload ended before OAuth gate');}),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('OAuth gate timeout')),5000);timer.unref();})]);
+      const before=oauthCalls;
+      await uploaded(parallelUpload,admin,p,409);
+      await uploaded(parallelUpload,admin,{...p,fileName:'Conflicting fixture.pdf'},409);
+      assert.equal(oauthCalls,before,'concurrent request must not contact provider');
+      assert.equal(uploads,0);
+    }finally{releaseOAuth();}
+    await first;assert.equal(uploads,1);
+    await uploaded(parallelUpload,admin,p,409);assert.equal(uploads,1);
     assert.equal(reservations.size,1);assert.equal(attempts,1+replayedConflicts);
     console.log('Drive transport replay: '+attempts+' POST attempt(s), '+replayedConflicts+' same-ID conflict(s), one stored file.');
     const recovered=await uploaded(upload,admin,{...p,recoverOnly:true},200);
     assert.equal(recovered.fileId,byUpload.get(p.uploadId).meta.id);
     assert.equal(uploads,1);assert.equal(reservations.size,1);assert.equal(mediaReads,1,'missing checksum required verified media read');
     const changed=Buffer.from(pdf);changed[10]^=1;
-    await uploaded(upload,admin,{...p,recoverOnly:true,base64:changed.toString('base64')},500);
+    const beforeConflict=oauthCalls;
+    await uploaded(upload,admin,{...p,recoverOnly:true,base64:changed.toString('base64')},409);
+    assert.equal(oauthCalls,beforeConflict);
     assert.equal(uploads,1);
     const payload={id:p.uploadId,name:'Synthetic runtime PDF',document_type:'Outros',original_file_name:p.fileName,mime_type:p.mimeType,drive_file_id:recovered.fileId};
     await save(payload,[d]);
@@ -200,7 +218,7 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
     await denied(await read(image.uploadId,driver),'expired document');
     assert.equal(mediaReads,beforeExpired);assert.equal(oauthCalls,oauthExpired);
     await binary(await read(image.uploadId,admin),png,image.mimeType,image.fileName);
-    console.log('PASS real Deno HTTP runtime + Supabase SDK + local Drive HTTP fixture: signed OAuth, multipart PDF/PNG, lost upload and checksum fallback, private Unicode delivery, expiry, revocation during OAuth/stream and partial/type rejection.');
+    console.log('PASS real Deno HTTP runtime + Supabase SDK + local Drive HTTP fixture: signed OAuth, multipart PDF/PNG, parallel runtime reservation, lost upload and checksum fallback, private Unicode delivery, expiry, revocation during OAuth/stream and partial/type rejection.');
   }finally{
     try{
       await stop();

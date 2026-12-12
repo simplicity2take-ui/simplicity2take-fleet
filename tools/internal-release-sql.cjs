@@ -39,7 +39,8 @@ module.exports = Object.freeze({
     '20261210150000_internal_uber_trip_preflight.sql',
     '20261210160000_internal_platform_read_boundary.sql',
     '20261210170000_internal_active_admin_boundary.sql',
-    '20261210180000_internal_shift_admin_boundary.sql'
+    '20261210180000_internal_shift_admin_boundary.sql',
+    '20261212190000_internal_document_upload_reservations.sql'
   ])
 });
 

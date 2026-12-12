@@ -40,7 +40,8 @@ assert(source.includes('item.sha256Checksum.toLowerCase() === checksum'), 'Uploa
 assert(!source.includes('webViewLink'), 'Upload service must not request or expose direct Google Drive links');
 assert(source.includes('O Google Drive não confirmou o identificador do documento.'), 'Missing file identifier must be treated as failure');
 assert(source.includes('appProperties has { key=\'s2tUploadId\''), 'Recovery searches Drive private app property');
-assert(source.includes('recoverOnly && !uploadId'), 'Recovery requires a valid upload operation token');
+assert(source.includes('body.uploadId.toLowerCase()') && source.includes('Identificador de carregamento inválido.'), 'Every upload requires a normalized operation UUID');
+assert(source.indexOf('s2t_reserve_internal_document_upload') < source.indexOf('googleAccessToken(serviceAccount)'), 'Atomic database reservation precedes provider access');
 assert(source.includes('if (recoverOnly)'), 'Recovery cannot trigger a second upload');
 assert(source.includes('appProperties: { s2tUploadId: uploadId }'), 'New Drive files must be tagged with the operation identifier');
 assert(source.includes('["drivers", "vehicles", "documents"].includes(folderType)'), 'Only known destinations accepted');

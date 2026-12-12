@@ -23,7 +23,9 @@ module.exports=async function roundtrip({request,rpc,admin,inactive,driver,other
     return {auth:{async getUser(){
       const r=await request('/auth/v1/user',{token});
       return {data:{user:r.status===200?r.data:null},error:r.status===200?null:r.data};
-    }},from(table){
+    }},async rpc(name,body){
+      const r=await rpc(name,token,body);return {data:r.status===200?r.data:null,error:r.status===200?null:r.data};
+    },from(table){
       assert.ok(['profiles','documents','drivers','vehicle_assignments','document_viewers'].includes(table));
       const params=new URLSearchParams();
       const chain={select(fields){params.set('select',fields);return chain;},

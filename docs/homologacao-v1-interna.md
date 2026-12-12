@@ -17,7 +17,7 @@ Candidata PR #117. Uma empresa, sem onboarding multiempresa, sem EV Parts. O ens
 - Rever a ordem de referência em `tools/internal-release-sql.cjs`; utilizar apenas as migrações base, SQL revistos e migrações internas identificadas. O manifesto é inerte, não é uma ordem de deployment universal.
 - Excluir migrações de ativação de cron, propostas multiempresa e qualquer integração real.
 - Executar o ensaio integrado `node --test tests/internal-release-db.test.cjs` após instalar a dependência lockada em tools/driver-lifecycle-tests.
-- No ambiente isolado, após instalação revista, executar `docs/internal-v1-postflight.sql` numa sessão de leitura. As 19 verificações têm de devolver true. Qualquer false bloqueia a passagem; investigar, não conceder privilégios indiscriminadamente.
+- No ambiente isolado, após instalação revista, executar `docs/internal-v1-postflight.sql` numa sessão de leitura. As 21 verificações têm de devolver true. Qualquer false bloqueia a passagem; investigar, não conceder privilégios indiscriminadamente.
 - Verificar também, na configuração da Data API, que s2t_bolt_internal e fleet_private não estão expostos. O catálogo não demonstra a configuração efetiva de PostgREST.
 
 ## 3. Evidência de comportamento (ainda pendente em infraestrutura alojada)
@@ -242,3 +242,41 @@ para o mesmo uploadId ou pasta. As consultas continuam a rejeitar
 resultados ambíguos. O comportamento do fornecedor real e a concorrência
 entre pedidos separados não ficam demonstrados pelo simulador. Nenhuma
 pasta/ficheiro real foi criado.
+
+
+### Reserva atómica de carregamentos concorrentes (V1 candidata)
+
+A migração `20261212190000_internal_document_upload_reservations.sql`
+introduz uma tabela privada de reservas e uma RPC pública invoker, com
+implementação definer apenas em fleet_private. A chave primária upload_id
+e INSERT ON CONFLICT DO NOTHING elegem um único vencedor. O administrador
+ativo é validado na base de dados a partir de auth.uid(), além das
+revalidações no handler. Guarda-se apenas UUID, ID interno do ator,
+SHA-256 da descrição canónica do destino/nome/MIME/tamanho/bytes (não
+armazena nomes, caminhos, ficheiros ou credenciais) e data de reserva.
+RLS e ausência de grants impedem acesso direto a utilizadores e
+service_role; a função exposta devolve apenas o estado.
+
+O uploadId UUID v4 é obrigatório (ambos os portais já o enviam).
+Uma reserva existente impede novo POST no fornecedor para a mesma
+operação, mesmo a partir de outro runtime. A recuperação com os mesmos
+ator e hash não cria pastas, ficheiros ou reservas; a recuperação de
+operações anteriores à migração é igualmente apenas de leitura.
+Incompatibilidade, RPC ausente ou resultado incerto bloqueiam novas
+escritas. Não existe expiração automática nem tomada de posse:
+uma tentativa pode ficar por confirmar mesmo quando ainda não escrevia
+no Drive. Nestes casos é necessária reconciliação administrativa; não
+apagar a reserva nem iniciar novo UUID sem confirmar o resultado.
+As reservas não serializam operações de UUIDs diferentes que partilhem
+a mesma pasta; a verificação de ambiguidade existente continua a atuar.
+Não disponibilizar o handler sem a migração compatível instalada
+e validada previamente. A publicação, dados reais e reconciliação Drive
+continuam fora deste ensaio.
+
+O runner verifica oito RPCs concorrentes reais (um vencedor), nega
+utilizadores indevidos, confirma vinculação ao ator/conteúdo e ausência
+de escrita na recuperação legada. Dois processos Deno independentes
+partilham a mesma base, enquanto o OAuth do primeiro está bloqueado:
+o segundo não pode contactar o fornecedor. A nova tabela integra o
+backup sintético e as 21 verificações pós-instalação. O resultado
+depende da revisão exata no runner.

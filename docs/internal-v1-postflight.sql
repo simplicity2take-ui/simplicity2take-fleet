@@ -90,4 +90,25 @@ select 'document_viewer_revision_trigger', exists (
     and t.tgfoid=to_regprocedure('public.s2t_bump_document_viewer_revision()')
     and not t.tgisinternal and t.tgtype=29
 )
+union all
+select 'private_document_upload_reservations', exists (
+  select 1 from pg_catalog.pg_class c
+  where c.oid=to_regclass('fleet_private.document_upload_reservations') and c.relrowsecurity
+    and exists(select 1 from pg_catalog.pg_constraint k where k.conrelid=c.oid and k.contype='p')
+    and not has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    and not has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    and not has_table_privilege('service_role',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+)
+union all
+select 'document_upload_reservation_rpc',
+  exists(select 1 from pg_catalog.pg_proc p where p.oid=to_regprocedure('public.s2t_reserve_internal_document_upload(uuid,text,boolean)')
+    and not p.prosecdef and p.provolatile='v'
+    and has_function_privilege('authenticated',p.oid,'EXECUTE')
+    and not has_function_privilege('anon',p.oid,'EXECUTE')
+    and not has_function_privilege('service_role',p.oid,'EXECUTE'))
+  and exists(select 1 from pg_catalog.pg_proc p where p.oid=to_regprocedure('fleet_private.reserve_document_upload(uuid,text,boolean)')
+    and p.prosecdef and p.provolatile='v'
+    and has_function_privilege('authenticated',p.oid,'EXECUTE')
+    and not has_function_privilege('anon',p.oid,'EXECUTE')
+    and not has_function_privilege('service_role',p.oid,'EXECUTE'))
 order by 1;

@@ -47,7 +47,7 @@ async function callUpload(profile, { user = { id: 'admin-profile' }, body = {} }
   const response = await handler(new Request('https://fixture.example.test/drive-upload', {
     method: 'POST',
     headers: { authorization: 'Bearer fixture-user', 'content-type': 'application/json' },
-    body: JSON.stringify(body)
+    body: JSON.stringify({uploadId:'a6f2fd31-d9ad-477a-9b90-3275be44fc34',...body})
   }));
   return { response, profileReads };
 }

@@ -42,8 +42,18 @@ async function run(options = {}) {
     pathToFileURL(path.join(__dirname, '..', 'supabase/functions/drive-upload/read-bounded-upload.mjs')).href
   );
   let revoked = false;
-  const events = { reservations: [], list: [], uploadLookups: [], folderCreates: [], fileUploads: [], mediaReads: [], logs: [] };
+  const operationId=options.omitUploadId?undefined:(options.uploadId??uploadId);
+  const events = { ledger: [], reservations: [], list: [], uploadLookups: [], folderCreates: [], fileUploads: [], mediaReads: [], logs: [] };
   const createClient = () => ({
+    async rpc(name,body){
+      assert.equal(name,'s2t_reserve_internal_document_upload');
+      assert.equal(body.p_upload_id,operationId);
+      assert.match(body.p_fingerprint,/^[0-9a-f]{64}$/);
+      assert.equal(body.p_recover_only,options.recoverOnly===true);
+      events.ledger.push(body);
+      if(options.revokeAt==='ledger')revoked=true;
+      return {data:options.ledgerState??(body.p_recover_only?'recover':'reserved'),error:options.ledgerError??null};
+    },
     auth: { async getUser() { return { data: { user: revoked && options.revokeSession ? null : { id: 'admin-user' } }, error: null }; } },
     from(table) {
       assert.equal(table, 'profiles');
@@ -91,7 +101,7 @@ async function run(options = {}) {
         id: 'UploadedFile1234567890', name: 'seguro.pdf', mimeType: 'application/pdf',
         parents: [target], size: String(Buffer.from(pdf, 'base64').byteLength),
         sha256Checksum: checksum,
-        ...(options.uploadId ? { appProperties: { s2tUploadId: options.uploadId } } : {})
+        ...(operationId ? { appProperties: { s2tUploadId: operationId } } : {})
       };
       return new Response(JSON.stringify(data), { status: options.uploadStatus || 200 });
     }
@@ -154,7 +164,7 @@ async function run(options = {}) {
     body: JSON.stringify({
       fileName: 'seguro.pdf', mimeType: 'application/pdf',
       folderType: 'drivers', folderName: name, base64: options.base64 ?? pdf,
-      ...(options.uploadId !== undefined ? { uploadId: options.uploadId } : {}),
+      ...(operationId !== undefined ? { uploadId: operationId } : {}),
       ...(options.recoverOnly !== undefined ? { recoverOnly: options.recoverOnly } : {})
     })
   });
@@ -367,7 +377,8 @@ test('full Edge Function: stale or mismatched recovery markers fail closed', asy
 test('full Edge Function: malformed recovery tokens are rejected before Drive access', async () => {
   for (const options of [
     { uploadId: 'not-a-uuid' },
-    { recoverOnly: true },
+    { recoverOnly: true, omitUploadId:true },
+    { omitUploadId:true },
     { uploadId, recoverOnly: 'yes' }
   ]) {
     const result = await run(options);
@@ -450,6 +461,7 @@ test('revocation during Drive lookup prevents subsequent writes and confirmation
     { revokeAt:'lookup', uploadId, writes:0, folders:0 },
     { revokeAt:'upload', uploadId, writes:1, folders:0 },
     { revokeAt:'generate', uploadId, writes:0, folders:0 },
+    { revokeAt:'ledger', uploadId, writes:0, folders:0 },
     { revokeAt:'target', revokeSession:true, writes:0, folders:0, status:401 }
   ];
   for (const fixture of cases) {
@@ -487,4 +499,36 @@ test('recovery-only never reserves a new provider ID', async()=>{
   const result=await run({uploadId,recoverOnly:true,recoveredList:{files:[recoveredFile()]}});
   assert.equal(result.response.status,200);
   assert.deepEqual(result.events.reservations,[]);
+});
+
+
+test('reservation conflict, missing RPC or unexpected state fail before any Drive request',async()=>{
+  for(const fixture of [
+    {ledgerState:'pending',status:409},{ledgerState:'conflict',status:409},
+    {ledgerError:{message:'unconfirmed write'},status:503},{ledgerState:'recover',status:503},
+    {recoverOnly:true,ledgerState:'reserved',status:503},
+    {recoverOnly:true,ledgerState:'conflict',status:409}
+  ]){
+    const result=await run(fixture);
+    assert.equal(result.response.status,fixture.status);
+    assert.equal(result.events.ledger.length,1);
+    assert.equal(result.events.list.length,0);
+    assert.equal(result.events.reservations.length,0);
+    assert.equal(result.events.fileUploads.length,0);
+  }
+});
+
+test('a legacy recovery may read a verified prior file but must never reserve a provider ID',async()=>{
+  const result=await run({recoverOnly:true,ledgerState:'recover_legacy',recoveredList:{files:[recoveredFile()]}});
+  assert.equal(result.response.status,200);
+  assert.equal(result.events.reservations.length,0);
+  assert.equal(result.events.fileUploads.length,0);
+});
+
+test('ledger fingerprint represents exact bytes and destination, not the recovery mode',async()=>{
+  const initial=await run();
+  const retry=await run({recoverOnly:true,recoveredList:{files:[recoveredFile()]}});
+  assert.equal(initial.events.ledger[0].p_fingerprint,retry.events.ledger[0].p_fingerprint);
+  const different=await run({base64:Buffer.from('%PDF-1.7\nfixture contenX').toString('base64')});
+  assert.notEqual(initial.events.ledger[0].p_fingerprint,different.events.ledger[0].p_fingerprint);
 });

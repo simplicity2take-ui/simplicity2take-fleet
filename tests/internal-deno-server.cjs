@@ -23,7 +23,7 @@ module.exports=function denoServers({api,anonKey,serviceKey,dir,google}){
     env.FLEET_TEST_GOOGLE_MOCK='http://127.0.0.1:18327';
   }
   async function start(name,port,source=path.join(functions,name,'index.ts')){
-    assert.ok(google?[18325,18326].includes(port):[18321,18322,18323,18324].includes(port));
+    assert.ok(google?[18325,18326,18328].includes(port):[18321,18322,18323,18324].includes(port));
     const listener='127.0.0.1:'+port;
     const allowed='127.0.0.1:54321,'+listener+(google?',127.0.0.1:18327':'');
     const child=spawn('deno',['run','--no-lock','--cached-only','--no-prompt',

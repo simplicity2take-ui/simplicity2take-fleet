@@ -33,13 +33,13 @@ function ok(r,label){assert.ok(r.status>=200&&r.status<300,label+' HTTP '+r.stat
 function denied(r,label){assert.ok(r.status===401||r.status===403||r.status===404,label+' unexpected HTTP '+r.status);}
 const rpc=(name,token,body={})=>request('/rest/v1/rpc/'+name,{token,body});
 const list=async token=>ok(await rpc('s2t_list_internal_documents',token),'document snapshot');
-async function newUser(role,status){
-  const email=randomUUID()+'@fixture.invalid', password=randomUUID()+'!aA9';
+async function newUser(role,status,email=randomUUID()+'@fixture.invalid'){
+  const password=randomUUID()+'!aA9';
   const user=ok(await request('/auth/v1/admin/users',{key:config.SERVICE_ROLE_KEY,body:{email,password,email_confirm:true}}),'create synthetic user');
   const id=user.id;uuid(id);
   const auth=ok(await request('/auth/v1/token?grant_type=password',{body:{email,password}}),'synthetic sign in');
   assert.equal(auth.user.id,id);assert.ok(auth.access_token,'missing local access token');
-  sql(`insert into public.profiles values(${uuid(id)},'${role}','${status}')`);
+  sql(`insert into public.profiles(id,role,status) values(${uuid(id)},'${role}','${status}')`);
   return {id,token:auth.access_token};
 }
 function checks(p,n){const rows=file(p).split('\n').map(line=>line.split('\t'));assert.equal(rows.length,n,p);assert.ok(rows.every(row=>row[1]==='t'),'Catalogue check failed: '+rows.filter(row=>row[1]!=='t').map(row=>row[0]).join(','));}
@@ -304,6 +304,7 @@ async function main(){
   assert.equal(sql(`select status from public.drivers where id=${uuid(d)}`),'Inativo');
   assert.equal(sql("select count(*) from public.vehicles where bolt_vehicle_uuid='fixture-bolt-car'"),'1');
   await exerciseRecovery([admin,inactive,driver,other],companyId,doc);
+  await require('./internal-driver-auth.cjs')({api,anonKey:config.ANON_KEY,serviceKey:config.SERVICE_ROLE_KEY,sql,newUser,admin,inactive,driver});
   console.log('PASS real Data API: Bolt service-only reservation/apply, busy state, receipt recovery, rollback, cancellation and inactive driver preservation.');
   console.log('PASS real Data API: shift allowlist, QR recognition, idempotent start/end, exclusivity, isolation, administrative closure, lifecycle restrictions, archive/history and new vehicle.');
   console.log('PASS disposable local Supabase: 55 catalogue, 19 data and 19 postflight checks; real Auth tokens, RLS, direct ID isolation, grant reassignment and stale-save rejection.');

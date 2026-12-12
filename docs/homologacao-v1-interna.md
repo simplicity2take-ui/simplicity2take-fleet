@@ -146,3 +146,25 @@ já transmitida não é cancelada, e a revalidação/compensação não é atóm
 o serviço Auth. A homologação de criação/restauro de contas com Auth real
 em ambiente descartável permanece obrigatória. Sem deploy, dados reais,
 criação de acessos, migrações ou custos.
+
+### Homologação descartável de criação e recuperação de acessos
+
+O ensaio `tests/internal-driver-auth.cjs` corre depois da recuperação
+independente, utilizando os três handlers candidatos (criação, reposição e
+login por telefone) com um adaptador HTTP para GoTrue e PostgREST locais.
+A baseline fictícia inclui as colunas de contacto do perfil. O teste confirma
+negação a utilizadores não autorizados, criação e associação, duplicados,
+login normalizado por telefone, troca efetiva de palavra-passe, preservação
+do estado inativo, restrições Fleet mesmo com JWT obtido por email, recusa
+de alvo administrativo, resposta perdida após inserção realmente confirmada
+e compensação de uma associação condicional ultrapassada por edição concorrente.
+
+A lista de emails da reposição é testada primeiro sem modificação (negação
+da conta fictícia), depois com substituição única do email no código executado
+apenas em memória, para provar o caminho autorizado sem criar a conta real.
+As restantes verificações são idênticas. O ensaio não executa o runtime Edge
+alojado nem o SDK real: testa o código dos handlers e os serviços Auth/Data
+API via HTTP. O login por email do GoTrue é independente do estado Fleet;
+as permissões da aplicação têm de impedir acesso a funcionalidades protegidas.
+Não há chamadas a provedores externos, contas empresariais ou alteração de
+migrações de produção. A aprovação depende do resultado do runner.

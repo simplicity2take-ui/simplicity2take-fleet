@@ -1,6 +1,6 @@
 -- Synthetic baseline only; auth schema and roles come from the disposable local stack.
 create type public.app_role as enum ('admin','driver');
-create table public.profiles(id uuid primary key references auth.users(id), role public.app_role, status text);
+create table public.profiles(id uuid primary key references auth.users(id), role public.app_role, status text, full_name text, email text, phone text);
 create table public.drivers(id uuid primary key default gen_random_uuid(), profile_id uuid unique references public.profiles(id), full_name text, status text, email text, phone text);
 create table public.vehicles(id uuid primary key default gen_random_uuid(), qr_token text unique, plate text, brand text, model text, status text, vehicle_year integer,vin text);
 create table public.vehicle_assignments(vehicle_id uuid references public.vehicles(id), driver_id uuid references public.drivers(id), active_from date, active_until date,source text);

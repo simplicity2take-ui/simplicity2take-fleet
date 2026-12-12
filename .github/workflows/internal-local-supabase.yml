@@ -28,8 +28,6 @@ jobs:
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 18
-    env:
-      DENO_DIR: ${{ runner.temp }}/fleet-deno-cache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -42,6 +40,8 @@ jobs:
           deno-version: v2.x
       - name: Precache handler SDK dependencies (no test credentials)
         run: |
+          export DENO_DIR="$RUNNER_TEMP/fleet-deno-cache"
+          echo "DENO_DIR=$DENO_DIR" >> "$GITHUB_ENV"
           deno cache --no-lock tests/internal-driver-deno-entry.ts supabase/functions/admin-create-driver/index.ts supabase/functions/admin-reset-driver-password/index.ts supabase/functions/driver-login/index.ts
       - name: Fetch pinned Supabase CLI
         shell: bash

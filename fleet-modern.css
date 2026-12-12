@@ -89,7 +89,7 @@ h3 { font-size: 1.08rem; }
 .app-shell { grid-template-columns: 15.7rem minmax(0,1fr); background:var(--soft); }
 .sidebar {
   padding: 1.15rem .9rem; gap:1.15rem; min-width:0;
-  background:linear-gradient(165deg, #122c46 0%, #0e2238 100%);
+  background:linear-gradient(165deg, #122c46 0%, #0e2238 100%) !important;
   box-shadow:none; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#52748f transparent;
 }
 .sidebar .fleet-brand { display:flex; justify-content:flex-start; align-items:center; gap:.7rem; padding:.15rem .3rem 1rem; border-bottom:1px solid #ffffff17; min-width:0; }
@@ -103,7 +103,7 @@ h3 { font-size: 1.08rem; }
 .nav-icon { flex:none; width:22px; height:22px; border-radius:0; background:transparent !important; color:inherit; }
 .nav-icon svg { display:block; width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
 .nav-item:hover { background:#ffffff0c; color:white; border-color:#ffffff13; }
-.nav-item.active { color:white; background:#21679c; border-color:#509bd0; box-shadow:0 3px 12px #0002; }
+.nav-item.active { color:white; background:#21679c !important; border-color:#509bd0; box-shadow:0 3px 12px #0002; }
 .nav-item.active .nav-icon { color:#c4e8fb; }
 .session-card { gap:.4rem; border-color:#ffffff18; border-radius:14px; padding:.85rem; background:#ffffff0a; }
 .session-card span { color:#9bc7e2; font-size:.75rem; }
@@ -235,7 +235,9 @@ dialog .modal-card { border:0; border-radius:18px; box-shadow:none; }
   body { font-size:14px; }
   .sidebar { padding:.7rem .7rem .75rem; gap:.6rem; }
   .side-nav { grid-template-columns:repeat(4,minmax(0,1fr)); }
-  .nav-item { display:flex; flex-direction:column; justify-content:center; gap:.25rem; min-height:64px; font-size:.69rem; padding:.42rem .22rem; }
+  .side-nav:has(.nav-item:nth-child(5)) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .nav-item span:last-child { overflow-wrap:normal; }
+  .nav-item { display:flex; flex-direction:column; justify-content:center; gap:.25rem; min-height:64px; font-size:.72rem; padding:.42rem .22rem; }
   .nav-item .nav-icon { width:21px; height:21px; }
   .session-card { font-size:.75rem; }
   .session-card strong { font-size:.78rem; }

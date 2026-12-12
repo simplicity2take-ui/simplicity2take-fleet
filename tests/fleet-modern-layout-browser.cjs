@@ -29,6 +29,13 @@ const {chromium}=require(process.env.FLEET_PLAYWRIGHT_MODULE||'playwright');
    await page.locator('.fleet-overview-intro').waitFor();
    assert.equal(await page.locator('#sideNav [aria-current="page"]').count(),1);
    assert.equal(await page.locator('#sideNav [aria-current="page"]').getAttribute('data-view'),'dashboard');
+   const activeContrast=await page.locator('#sideNav [aria-current="page"]').evaluate(el=>{
+     const luminance=rgb=>{const v=rgb.match(/\d+/g).slice(0,3).map(n=>Number(n)/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);return .2126*v[0]+.7152*v[1]+.0722*v[2]};
+     const style=getComputedStyle(el), a=luminance(style.color), b=luminance(style.backgroundColor);
+     return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+   });
+   assert.ok(activeContrast>=4.5,'active navigation contrast '+activeContrast);
+   assert.ok(await page.locator('#sideNav .nav-item span:last-child').evaluateAll(nodes=>nodes.every(node=>node.scrollWidth<=node.clientWidth+1)),'navigation labels fit');
    const nav=await page.locator('#sideNav .nav-item').evaluateAll(items=>items.map(item=>({height:item.getBoundingClientRect().height,svg:!!item.querySelector('svg'),width:item.getBoundingClientRect().width})));
    assert.ok(nav.length>=8&&nav.every(item=>item.height>=44&&item.width>=44&&item.svg),'navigation hit targets');
    assert.equal(await page.locator('.fleet-overview-metrics .metric-card').count(),8);

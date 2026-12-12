@@ -76,7 +76,8 @@ function safeInlineContentDisposition(rawName: unknown): string {
     .slice(0, 180).join("").trim() || "documento";
   const fallback = cleaned.normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^\x20-\x7e]/g, "_") || "documento";
+    .replace(/[^\x20-\x7e]/g, "_")
+    .replace(/["\\]/g, "_") || "documento";
   const encoded = encodeURIComponent(cleaned).replace(/[!'()*]/g, char =>
     "%" + char.charCodeAt(0).toString(16).toUpperCase());
   return 'inline; filename="' + fallback + '"; filename*=UTF-8' + "''" + encoded;
@@ -211,6 +212,25 @@ Deno.serve(async (request) => {
     const document = await checkDocumentAccess();
     if (document instanceof Response) return document;
 
+    // The OAuth request and binary read are independent asynchronous phases.
+    // Recheck the original identity, current grants and file reference before
+    // starting the file request, and again before releasing any bytes.
+    const revalidateDocument = async (): Promise<Response | null> => {
+      const { data: { user: currentUser }, error: currentUserError } =
+        await supabase.auth.getUser();
+      if (currentUserError || !currentUser || currentUser.id !== userId) {
+        return json({ error: "Sessão inválida." }, 401);
+      }
+      const latest = await checkDocumentAccess();
+      if (latest instanceof Response) return latest;
+      const fields = ["id", "drive_file_id", "driver_id", "vehicle_id", "expiry_date",
+        "mime_type", "original_file_name", "name"] as const;
+      if (fields.some(field => latest[field] !== document[field])) {
+        return json({ error: "O documento foi alterado durante a consulta. Volte a abrir." }, 409);
+      }
+      return null;
+    };
+
     // Use the same service account as drive-upload, so new uploads are
     // immediately readable without a second Google Apps Script integration.
     const serviceAccountJson = Deno.env.get("GOOGLE_SERVICE_ACCOUNT_JSON");
@@ -219,6 +239,8 @@ Deno.serve(async (request) => {
     }
     const serviceAccount = JSON.parse(serviceAccountJson);
     const token = await driveAccessToken(serviceAccount);
+    const beforeRead = await revalidateDocument();
+    if (beforeRead) return beforeRead;
     const fileId = encodeURIComponent(document.drive_file_id);
     let driveResponse: Response;
     try {
@@ -293,20 +315,9 @@ Deno.serve(async (request) => {
     if (verifiedType === "application/octet-stream") {
       return json({ error: "Formato do documento não corresponde ao ficheiro." }, 415);
     }
-    // The remote read can take time. Recheck authorization and the document
-    // identity before releasing any bytes, rather than relying on stale grants.
-    const { data: { user: currentUser }, error: currentUserError } =
-      await supabase.auth.getUser();
-    if (currentUserError || !currentUser || currentUser.id !== userId) {
-      return json({ error: "Sessão inválida." }, 401);
-    }
-    const latest = await checkDocumentAccess();
-    if (latest instanceof Response) return latest;
-    const fields = ["id", "drive_file_id", "driver_id", "vehicle_id", "expiry_date",
-      "mime_type", "original_file_name", "name"] as const;
-    if (fields.some(field => latest[field] !== document[field])) {
-      return json({ error: "O documento foi alterado durante a consulta. Volte a abrir." }, 409);
-    }
+    // Never release bytes using permissions or file metadata from before a remote read.
+    const beforeDelivery = await revalidateDocument();
+    if (beforeDelivery) return beforeDelivery;
     headers.set("content-type", verifiedType);
     headers.set("x-content-type-options", "nosniff");
 

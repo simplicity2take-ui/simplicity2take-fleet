@@ -68,3 +68,11 @@ test('reserved RFC 5987 characters are percent encoded in filename*', () => {
   const value = disposition("Ana's (carta)!*.pdf");
   assert(value.includes('Ana%27s%20%28carta%29%21%2A.pdf'));
 });
+
+
+test('Unicode normalization cannot reintroduce quote or backslash into the ASCII fallback', () => {
+  const value = disposition('seguro＂parte＼ficheiro.pdf');
+  const fallback = value.slice('inline; filename="'.length, value.indexOf('"; filename*='));
+  assert(!/["\\]/.test(fallback));
+  assert(value.includes("filename*=UTF-8''"+encodeURIComponent('seguro＂parte＼ficheiro.pdf')));
+});

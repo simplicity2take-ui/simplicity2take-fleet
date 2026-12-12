@@ -44,3 +44,22 @@ Com Node 24, executar `node --test tests/document-access-runtime.test.cjs`. O te
 Com Playwright, Chromium e a versão 3.11.174 de PDF.js disponíveis, executar `node tests/document-preview-browser.cjs` na raiz do projeto. O teste pode usar instalações locais através de `FLEET_PLAYWRIGHT_MODULE`, `FLEET_CHROMIUM_PATH` e `FLEET_PDFJS_BUILD` (a pasta com `pdf.min.js` e `pdf.worker.min.js`). Serve os ficheiros do repositório no próprio teste e simula os serviços externos.
 
 O cenário do motorista abre um PDF de duas páginas e uma imagem no portal principal e no piloto. Confirma que uma resposta pendente não reabre o visualizador depois de o fechar ou de terminar a sessão. O cenário do administrador confirma que um download pendente é descartado ao terminar a sessão e que a resposta tardia não volta a preencher a cache.
+
+## Revalidação entre a autenticação e a leitura (2026-12-12)
+
+A candidata confirma novamente a sessão original, o perfil, a titularidade, a
+atribuição/concessão e a validade logo depois de obter a credencial OAuth do
+Drive, antes de pedir o ficheiro. Se a autorização tiver sido revogada ou os
+metadados de referência tiverem mudado, não inicia o pedido de ficheiro; a
+mesma verificação continua obrigatória antes de devolver os bytes. Isto reduz
+a janela de corrida, mas não cancela uma consulta já transmitida nem revoga
+cópias anteriormente descarregadas. A alternativa ASCII do nome de ficheiro
+é também sanitizada depois da normalização Unicode para não reintroduzir
+aspas ou barras invertidas nas respostas HTTP.
+
+Os ensaios Node 24 com serviços simulados reproduziram as duas falhas antes da
+correção. Dez casos de revogação/alteração durante OAuth verificam que apenas o
+pedido de credencial ocorreu, não o de ficheiro; os nove casos de alteração
+durante a leitura continuam a bloquear a entrega. Foram aprovados 29 testes
+locais de autorização, resposta binária, limites, nomes de ficheiro e portais.
+A homologação com o Drive real e o CI completo continuam separados.

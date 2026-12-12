@@ -7,6 +7,7 @@ on:
       - '.github/workflows/internal-document-recovery-review.yml'
       - 'docs/patches/document-upload-recovery-browser.patch'
       - 'docs/patches/document-upload-recovery-browser-test.patch'
+      - 'docs/patches/document-upload-recovery-regression-harness.patch'
 permissions:
   contents: read
 concurrency:
@@ -36,6 +37,10 @@ jobs:
           test "$(git hash-object "$TEST_PATCH")" = 97d7927ce8a1787c090a6542a01decdae6b1668c
           git apply --check "$TEST_PATCH"
           git apply "$TEST_PATCH"
+          HARNESS_PATCH=docs/patches/document-upload-recovery-regression-harness.patch
+          test "$(git hash-object "$HARNESS_PATCH")" = af92cbc8ec4bff89695a20909a0173b8b9bbfa62
+          git apply --check "$HARNESS_PATCH"
+          git apply "$HARNESS_PATCH"
           node --check app.js
           node --check teste/app.js
           node --check document-upload-recovery.js

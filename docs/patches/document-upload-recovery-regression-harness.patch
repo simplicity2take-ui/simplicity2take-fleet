@@ -1,0 +1,94 @@
+diff --git a/tests/company-sharing.test.cjs b/tests/company-sharing.test.cjs
+--- a/tests/company-sharing.test.cjs
++++ b/tests/company-sharing.test.cjs
+@@ -1,2 +1,3 @@
++const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
+ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+ (async()=>{for(const file of ['app.js','teste/app.js']){
+@@ -5,5 +6,5 @@
+  const context={state:{editing:{id:doc.id,documentRevision:1},documents:[doc],drivers:[{id:'driver1',name:'Um'},{id:'driver2',name:'Dois'}],documentContext:'company',sessionUserId:'admin'},selectors:{modalFields:{querySelector:()=>({files:[]})}},documentBlobCache:new Map(),showToast:()=>{},escapeHtml:x=>String(x||''),field:()=>'',selectField:()=>''};
+  context.supabaseClient={async rpc(name,args){assert.equal(name,'s2t_save_internal_document');assert.equal(args.p_document_id,doc.id);assert.equal(args.p_payload.driver_id,context.state.documentContext==='driver'?'driver1':null);assert.equal(args.p_payload.vehicle_id,null);inserted=Array.from(args.p_viewer_ids,driver_id=>({driver_id,can_view:true}));return {data:doc.id,error:null};}};
+- context.validateDocumentFile=()=>{};vm.createContext(context);
++ context.validateDocumentFile=()=>{};context.window=documentRecoveryWindow();vm.createContext(context);
+  for(const [a,b] of [['function modalFields(','\nfunction field('],['function checkList(','\nfunction smartDateFromFilename('],['async function saveDocument(','\nfunction fileToBase64(']])vm.runInContext(s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a))),context);
+  const html=context.modalFields('document',doc.id);assert(html.includes('name="viewerDriverIds" value="driver2" checked'));assert(!html.includes('name="viewerDriverIds" value="driver1" checked'));
+diff --git a/tests/document-driver-folder.test.cjs b/tests/document-driver-folder.test.cjs
+--- a/tests/document-driver-folder.test.cjs
++++ b/tests/document-driver-folder.test.cjs
+@@ -1,2 +1,3 @@
++const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
+ const test = require('node:test');
+ const assert = require('node:assert/strict');
+@@ -46,4 +47,5 @@
+     selectors: { modalFields: { querySelector: () => ({ files: [file] }) } }
+   };
++  env.window = documentRecoveryWindow();
+   vm.createContext(env);
+   vm.runInContext(source.slice(start, end), env);
+diff --git a/tests/document-management.test.cjs b/tests/document-management.test.cjs
+--- a/tests/document-management.test.cjs
++++ b/tests/document-management.test.cjs
+@@ -1,2 +1,3 @@
++const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
+ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+ (async()=>{
+@@ -11,5 +12,5 @@
+     }};
+ 
+-    context.validateDocumentFile=()=>{};vm.createContext(context);
++    context.validateDocumentFile=()=>{};context.window=documentRecoveryWindow();vm.createContext(context);
+     for(const [a,b] of [['function documentCard(','\n\nfunction renderApplications('],['function driverDocumentsPanel(','\nfunction driverRow('],['async function downloadDocument(','\nasync function savePassword('],['async function saveDocument(','\nfunction fileToBase64(']])vm.runInContext(s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a))),context);
+     let html=context.driverDocumentsPanel({id:'driver1',name:'Um'});
+diff --git a/tests/document-viewer-delta.test.cjs b/tests/document-viewer-delta.test.cjs
+--- a/tests/document-viewer-delta.test.cjs
++++ b/tests/document-viewer-delta.test.cjs
+@@ -1,2 +1,3 @@
++const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
+ const test = require('node:test');
+ const assert = require('node:assert/strict');
+@@ -42,4 +43,5 @@
+     validateDocumentFile() {}, showToast() {}
+   };
++  sandbox.window = documentRecoveryWindow();
+   vm.createContext(sandbox);
+   vm.runInContext(code.slice(start, end), sandbox);
+diff --git a/tests/upload-preflight.test.cjs b/tests/upload-preflight.test.cjs
+--- a/tests/upload-preflight.test.cjs
++++ b/tests/upload-preflight.test.cjs
+@@ -1,6 +1,9 @@
++const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
+ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+ (async()=>{for(const file of ['app.js','teste/app.js']){
+  const s=fs.readFileSync(path.join(__dirname,'..',file),'utf8');let chosen,reads=0;
+  const c={state:{documents:[],vehicles:[{id:'vehicle',plate:'AA-00-AA'}],drivers:[],documentContext:'vehicle',smartPreview:{vehicleId:'stale',driverId:'stale'}},selectors:{modalFields:{querySelector:()=>({files:chosen?[chosen]:[]})}},fileToBase64:async()=>{reads++;throw Error('Reached file read')}};
++ c.state.sessionUserId="preflight-admin";
++ c.window=documentRecoveryWindow();
+  vm.createContext(c);
+  vm.runInContext(s.slice(s.indexOf('function validateDocumentFile('),s.indexOf('\nlet documentAnalysisRun')),c);
+diff --git a/tests/fixtures/document-recovery.cjs b/tests/fixtures/document-recovery.cjs
+new file mode 100644
+--- /dev/null
++++ b/tests/fixtures/document-recovery.cjs
+@@ -0,0 +1,22 @@
++const {webcrypto} = require('node:crypto');
++const {create} = require('../../document-upload-recovery.js');
++
++// Each VM test represents a separate browser profile. Exercise the real
++// recovery module against synthetic browser storage and lock capabilities.
++function documentRecoveryWindow() {
++  const values = new Map(), held = new Set();
++  return {FleetDocumentRecovery:create({
++    storage: () => ({
++      getItem: key => values.get(key) ?? null,
++      setItem: (key,value) => values.set(key,value),
++      removeItem: key => values.delete(key)
++    }),
++    locks: {async request(key,options,work) {
++      if (held.has(key)) return work(null);
++      held.add(key);
++      try {return await work({});} finally {held.delete(key);}
++    }},
++    crypto:webcrypto
++  })};
++}
++module.exports = {documentRecoveryWindow};

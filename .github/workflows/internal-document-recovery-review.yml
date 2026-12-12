@@ -1,0 +1,54 @@
+name: Internal V1 document recovery patch validation
+on:
+  push:
+    branches:
+      - 'review/v1-interna'
+    paths:
+      - '.github/workflows/internal-document-recovery-review.yml'
+      - 'docs/patches/document-upload-recovery-browser.patch'
+permissions:
+  contents: read
+concurrency:
+  group: internal-document-recovery-review-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate-patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the review branch (read-only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify and apply the review patch in this disposable checkout
+        run: |
+          set -eu
+          PATCH=docs/patches/document-upload-recovery-browser.patch
+          test "$(git hash-object "$PATCH")" = 5e0fea83d1bfe3518e7d79f75ac45efd07741643
+          git apply --check "$PATCH"
+          git apply "$PATCH"
+          node --check app.js
+          node --check teste/app.js
+          node --check document-upload-recovery.js
+      - name: Run isolated document recovery and modal checks
+        run: |
+          node --test tests/document-upload-retry.test.cjs tests/document-upload-recovery-journal.test.cjs tests/document-modal-concurrency.test.cjs
+      - name: Verify real Chromium session, reload and cross-tab isolation
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          set -eu
+          BROWSER="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -x "$BROWSER"
+          npm install --prefix "$RUNNER_TEMP/recovery-browser" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          export FLEET_PLAYWRIGHT_MODULE="$RUNNER_TEMP/recovery-browser/node_modules/playwright"
+          export FLEET_CHROMIUM_PATH="$BROWSER"
+          node tests/document-upload-journal-browser.cjs
+      - name: Confirm this workflow never publishes the applied patch
+        run: |
+          echo "Validation only: changes were applied to the disposable runner checkout."
+          echo "Integration into portal source and production release remain separate."

@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/internal-document-recovery-review.yml'
       - 'docs/patches/document-upload-recovery-browser.patch'
+      - 'docs/patches/document-upload-recovery-browser-test.patch'
 permissions:
   contents: read
 concurrency:
@@ -31,6 +32,10 @@ jobs:
           test "$(git hash-object "$PATCH")" = 5e0fea83d1bfe3518e7d79f75ac45efd07741643
           git apply --check "$PATCH"
           git apply "$PATCH"
+          TEST_PATCH=docs/patches/document-upload-recovery-browser-test.patch
+          test "$(git hash-object "$TEST_PATCH")" = 97d7927ce8a1787c090a6542a01decdae6b1668c
+          git apply --check "$TEST_PATCH"
+          git apply "$TEST_PATCH"
           node --check app.js
           node --check teste/app.js
           node --check document-upload-recovery.js

@@ -1,0 +1,35 @@
+diff --git a/tests/document-upload-journal-browser.cjs b/tests/document-upload-journal-browser.cjs
+--- a/tests/document-upload-journal-browser.cjs
++++ b/tests/document-upload-journal-browser.cjs
+@@ -8,6 +8,6 @@
+ (async()=>{
+   const server = http.createServer((req,res)=>{
+-    if(req.url==='/journal.js'){res.setHeader('Content-Type','application/javascript');return res.end(script);}
+-    res.setHeader('Content-Type','text/html');
++    if(req.url==='/journal.js'){res.setHeader('Content-Type','application/javascript; charset=utf-8');return res.end(script);}
++    res.setHeader('Content-Type','text/html; charset=utf-8');
+     res.end('<!doctype html><title>Isolated document journal</title><script src="/journal.js"></script>');
+   });
+@@ -20,4 +20,5 @@
+     const url='http://127.0.0.1:'+server.address().port;
+     await first.goto(url);await second.goto(url);
++    assert.equal(await first.evaluate(()=>document.characterSet),'UTF-8');
+     const receipt=await first.evaluate(async()=>FleetDocumentRecovery.run('fixture-A',async j=>{
+       const uploadId=crypto.randomUUID();
+@@ -37,9 +38,13 @@
+     });
+     await first.waitForFunction(()=>window.lockStarted);
++    const held=await first.evaluate(async()=>{const snapshot=await navigator.locks.query();return snapshot.held.length;});
++    assert.equal(held,1,'The first tab must hold the real browser lock');
+     const blocked=await second.evaluate(async()=>{
+-      try {await FleetDocumentRecovery.run('fixture-A',()=>true);return false;}
+-      catch(e){return /gravação de documento em curso/.test(e.message);}
++      let entered=false;
++      try {await FleetDocumentRecovery.run('fixture-A',()=>{entered=true;});return {entered,error:null};}
++      catch(e){return {entered,error:e.message};}
+     });
+-    assert.equal(blocked,true);
++    assert.equal(blocked.entered,false,'The second tab must not enter the protected operation');
++    assert.match(blocked.error,/gravação de documento em curso/,'Expected the recovery module to reject the competing tab');
+     await first.evaluate(async()=>{window.releaseLock();await window.lockPromise;});
+     await second.evaluate(id=>FleetDocumentRecovery.run('fixture-A',j=>j.clear(id)),receipt.uploadId);

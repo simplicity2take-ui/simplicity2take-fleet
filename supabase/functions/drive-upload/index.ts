@@ -112,21 +112,40 @@ async function findFolder(token: string, name: string, parentId: string) {
   return data.files.length === 1 ? data.files[0].id : null;
 }
 
+// Reserve a provider-generated ID before each create. A transport may replay
+// a POST after Drive has committed it but before we receive its response.
+// Drive rejects repeated creates with the same reserved ID (HTTP 409).
+// This does not serialize separate concurrent requests for the same uploadId.
+async function generateDriveFileId(token: string, requireAdmin: () => Promise<void>): Promise<string> {
+  await requireAdmin();
+  const response = await driveRequest(token, "https://www.googleapis.com/drive/v3/files/generateIds?count=1&space=drive&type=files");
+  const data = await response.json();
+  if (data?.kind !== "drive#generatedIds" || data.space !== "drive" ||
+      !Array.isArray(data.ids) || data.ids.length !== 1 ||
+      typeof data.ids[0] !== "string" || !/^[A-Za-z0-9_-]{10,}$/.test(data.ids[0])) {
+    throw new Error("Google Drive did not provide one valid reserved identifier.");
+  }
+  await requireAdmin();
+  return data.ids[0];
+}
+
 async function ensureFolder(token: string, name: string, parentId: string, requireAdmin: () => Promise<void>) {
   const existing = await findFolder(token, name, parentId);
   if (existing) return existing;
+  const folderId = await generateDriveFileId(token, requireAdmin);
   await requireAdmin();
   const response = await driveRequest(token, "https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,parents&ignoreDefaultVisibility=true", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      id: folderId,
       name,
       mimeType: "application/vnd.google-apps.folder",
       parents: [parentId]
     })
   });
   const created = await response.json();
-  if (!validDriveFolder(created, name, parentId)) {
+  if (!validDriveFolder(created, name, parentId) || created.id !== folderId) {
     throw new Error("Google Drive did not confirm the requested parent folder.");
   }
   // A second upload may have created a same-name folder between our initial
@@ -375,7 +394,9 @@ Deno.serve(async request => {
       }
     }
 
+    const reservedFileId = await generateDriveFileId(token, requireAdmin);
     const metadata = {
+      id: reservedFileId,
       name: fileName,
       mimeType,
       parents: [targetFolderId],
@@ -398,7 +419,7 @@ Deno.serve(async request => {
       body: payload
     });
     const file = await upload.json();
-    if (!file || typeof file.id !== "string" || !/^[A-Za-z0-9_-]{10,}$/.test(file.id)) {
+    if (!file || typeof file.id !== "string" || file.id !== reservedFileId) {
       console.error("Google Drive upload returned no valid file identifier.");
       return json({ ok: false, error: "O Google Drive não confirmou o identificador do documento." }, 502);
     }

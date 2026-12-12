@@ -48,6 +48,10 @@ module.exports=async function roundtrip({request,rpc,admin,inactive,driver,other
     }
     assert.equal(url.origin,'https://www.googleapis.com');
     assert.equal(init.headers.Authorization,'Bearer synthetic-google-token');
+    if(url.pathname==='/drive/v3/files/generateIds'){
+      assert.equal(url.searchParams.get('count'),'1');
+      return json({kind:'drive#generatedIds',space:'drive',ids:[fileId]});
+    }
     if(url.pathname==='/drive/v3/files'){
       const q=url.searchParams.get('q');
       if(q.includes('appProperties'))return json({files:stored?[stored.meta]:[]});
@@ -63,7 +67,7 @@ module.exports=async function roundtrip({request,rpc,admin,inactive,driver,other
       const start=data.indexOf(Buffer.from('\r\n\r\n'),second)+4;
       const end=data.indexOf(Buffer.from('\r\n--'+boundary+'--'),start);
       const file=data.subarray(start,end);
-      assert.deepEqual(meta.parents,[folderId]);assert.equal(meta.appProperties.s2tUploadId,uploadId);
+      assert.equal(meta.id,fileId);assert.deepEqual(meta.parents,[folderId]);assert.equal(meta.appProperties.s2tUploadId,uploadId);
       assert.deepEqual(file,bytes);uploads++;
       stored={meta:{...meta,id:fileId,size:String(file.length),sha256Checksum:sha(file)},bytes:Buffer.from(file)};
       // Simulate a committed upload whose response is lost.

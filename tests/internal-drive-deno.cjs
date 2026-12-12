@@ -17,9 +17,10 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
   const email='deno-drive@fixture.invalid',rootId='DenoFixtureRoot123456789',folderId='DenoFixtureCompany123456789';
   const credential=JSON.stringify({client_email:email,private_key:pair.privateKey.export({type:'pkcs8',format:'pem'})});
   const {start,stop}=denoServers({api,anonKey,dir,google:{mockPort:18327,credential,rootId}});
+  const reservations=new Set();
   const files=new Map(),byUpload=new Map(),expected=new Map(),providerErrors=[];
   const docIds=new Set();
-  let uploads=0,mediaReads=0,oauthCalls=0,afterOAuth=null,afterChunk=null,mediaMode=null;
+  let uploads=0,attempts=0,replayedConflicts=0,mediaReads=0,oauthCalls=0,afterOAuth=null,afterChunk=null,mediaMode=null;
   const tokenByScope={'https://www.googleapis.com/auth/drive':'synthetic-write','https://www.googleapis.com/auth/drive.readonly':'synthetic-read'};
   const json=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
   async function readBody(req){
@@ -44,6 +45,13 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
       return json(res,{access_token:tokenByScope[claim.scope]});
     }
     const auth=req.headers.authorization;
+    if(url.pathname==='/www.googleapis.com/drive/v3/files/generateIds'){
+      assert.equal(req.method,'GET');assert.equal(auth,'Bearer synthetic-write');
+      assert.equal(url.searchParams.get('count'),'1');assert.equal(url.searchParams.get('space'),'drive');assert.equal(url.searchParams.get('type'),'files');
+      const id='DenoFixtureReserved'+(reservations.size+1);
+      reservations.add(id);
+      return json(res,{kind:'drive#generatedIds',space:'drive',ids:[id]});
+    }
     if(url.pathname==='/www.googleapis.com/drive/v3/files'){
       assert.equal(req.method,'GET');assert.equal(auth,'Bearer synthetic-write');
       const q=url.searchParams.get('q');
@@ -73,8 +81,17 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
       const fixture=expected.get(uploadId);assert.ok(fixture);
       assert.equal(meta.name,fixture.body.fileName);assert.equal(meta.mimeType,fixture.body.mimeType);
       assert.deepEqual(meta.parents,[folderId]);assert.deepEqual(bytes,fixture.bytes);
-      assert.equal(byUpload.has(uploadId),false,'duplicate provider write');
-      const id='DenoFixtureFile'+(uploads+1),file={bytes:Buffer.from(bytes),meta:{...meta,id,size:String(bytes.length)}};
+      attempts++;
+      // Google documents 409 for a create replay with the same reserved ID.
+      // Keep the duplicate-by-upload assertion: a DIFFERENT reserved ID
+      // for a replay would still create a second file.
+      assert.ok(reservations.has(meta.id),'POST requires a reserved provider ID');
+      if(files.has(meta.id)){
+        assert.equal(byUpload.get(uploadId),files.get(meta.id));replayedConflicts++;
+        return json(res,{error:{code:409,message:'already exists'}},409);
+      }
+      assert.equal(byUpload.has(uploadId),false,'duplicate provider write with different ID');
+      const id=meta.id,file={bytes:Buffer.from(bytes),meta:{...meta,id,size:String(bytes.length)}};
       if(!fixture.omitHash)file.meta.sha256Checksum=sha(bytes);
       files.set(id,file);byUpload.set(uploadId,file);uploads++;
       if(fixture.loseResponse){res.destroy();return;}
@@ -141,9 +158,11 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
     await uploaded(upload,null,p,401);assert.equal(oauthCalls,0);
     await uploaded(upload,admin,{...p,mimeType:'image/png'},400);assert.equal(oauthCalls,0);
     await uploaded(upload,admin,p,500);assert.equal(uploads,1);
+    assert.equal(reservations.size,1);assert.equal(attempts,1+replayedConflicts);
+    console.log('Drive transport replay: '+attempts+' POST attempt(s), '+replayedConflicts+' same-ID conflict(s), one stored file.');
     const recovered=await uploaded(upload,admin,{...p,recoverOnly:true},200);
     assert.equal(recovered.fileId,byUpload.get(p.uploadId).meta.id);
-    assert.equal(uploads,1);assert.equal(mediaReads,1,'missing checksum required verified media read');
+    assert.equal(uploads,1);assert.equal(reservations.size,1);assert.equal(mediaReads,1,'missing checksum required verified media read');
     const changed=Buffer.from(pdf);changed[10]^=1;
     await uploaded(upload,admin,{...p,recoverOnly:true,base64:changed.toString('base64')},500);
     assert.equal(uploads,1);
@@ -171,7 +190,7 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
     mediaMode='partial';assert.equal((await read(p.uploadId,admin)).status,502);
     mediaMode='wrong-type';assert.equal((await read(p.uploadId,admin)).status,415);
     const image=body('Imagem fictícia.png','image/png',png);
-    const imageResult=await uploaded(upload,admin,image,200);assert.equal(uploads,2);
+    const imageResult=await uploaded(upload,admin,image,200);assert.equal(uploads,2);assert.equal(reservations.size,2);
     const imagePayload={id:image.uploadId,name:'Synthetic runtime PNG',document_type:'Outros',original_file_name:image.fileName,
       mime_type:image.mimeType,drive_file_id:imageResult.fileId};
     await save(imagePayload,[d]);

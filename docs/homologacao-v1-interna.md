@@ -215,3 +215,30 @@ A aprovação depende da revisão exata executada no runner. Este ensaio não
 certifica o Google Drive real, permissões herdadas, quota, gateway Edge
 alojado ou schema de produção. Esses gates e a aceitação do gestor
 continuam pendentes; não autoriza publicação.
+
+### Proteção contra retransmissão HTTP de uma criação Drive
+
+O primeiro ensaio HTTP Deno do circuito documental reproduziu uma falha
+real do transporte: depois de o fornecedor fictício persistir os bytes
+e fechar a ligação sem resposta, recebeu outro POST multipart para a
+mesma operação. Um identificador em appProperties permite procurar uma
+operação, mas não impõe unicidade no Drive.
+
+A correção reserva um ID antes de cada criação de pasta ou ficheiro via
+`files.generateIds` (count=1, space=drive, type=files). Valida resposta,
+revalida o administrador, envia esse ID em metadata e exige confirmação
+do ID exato antes de aceitar o resultado. Segundo a documentação oficial
+do Google Drive (https://developers.google.com/workspace/drive/api/guides/create-file#generate_ids_to_use_with_your_files),
+uma criação repetida com o mesmo ID já criado devolve HTTP 409 em vez de
+criar outro ficheiro. A recuperação continua por UUID privado, pasta e
+SHA-256, mesmo sem checksum do fornecedor, e nunca reserva outro ID
+quando recoverOnly=true. O simulador HTTP aplica o conflito por ID e
+mantém a rejeição de um segundo ficheiro com outro ID para a mesma
+operação; relata tentativas e número de ficheiros realmente persistidos.
+
+Esta proteção abrange a retransmissão do mesmo pedido HTTP, não constitui
+uma reserva transacional partilhada entre dois handlers independentes
+para o mesmo uploadId ou pasta. As consultas continuam a rejeitar
+resultados ambíguos. O comportamento do fornecedor real e a concorrência
+entre pedidos separados não ficam demonstrados pelo simulador. Nenhuma
+pasta/ficheiro real foi criado.

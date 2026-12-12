@@ -42,7 +42,7 @@ async function run(options = {}) {
     pathToFileURL(path.join(__dirname, '..', 'supabase/functions/drive-upload/read-bounded-upload.mjs')).href
   );
   let revoked = false;
-  const events = { list: [], uploadLookups: [], folderCreates: [], fileUploads: [], mediaReads: [], logs: [] };
+  const events = { reservations: [], list: [], uploadLookups: [], folderCreates: [], fileUploads: [], mediaReads: [], logs: [] };
   const createClient = () => ({
     auth: { async getUser() { return { data: { user: revoked && options.revokeSession ? null : { id: 'admin-user' } }, error: null }; } },
     from(table) {
@@ -67,6 +67,17 @@ async function run(options = {}) {
       if (!options.media) return new Response(null, {status:503});
       return options.media();
     }
+    if (u.pathname === '/drive/v3/files/generateIds') {
+      assert.equal(u.searchParams.get('count'),'1');
+      assert.equal(u.searchParams.get('space'),'drive');
+      assert.equal(u.searchParams.get('type'),'files');
+      const missingTop=options.topList?.files?.length===0&&!events.folderCreates.some(x=>x.body.name==='Motoristas');
+      const missingTarget=options.driverList?.files?.length===0&&!events.folderCreates.some(x=>x.body.name===name);
+      const id=missingTop?top:missingTarget?target:'UploadedFile1234567890';
+      events.reservations.push(id);
+      if(options.revokeAt==='generate')revoked=true;
+      return Response.json(options.generateIdsReturn ?? {kind:'drive#generatedIds',space:'drive',ids:[id]});
+    }
     const isUpload = u.pathname.startsWith('/upload/drive/v3/files');
     const isFolder = u.pathname === '/drive/v3/files';
     if (isUpload && init.method === 'POST') {
@@ -74,6 +85,7 @@ async function run(options = {}) {
         url: String(url), size: init.body.byteLength,
         fixtureMetadata: new TextDecoder().decode(init.body.subarray(0, 400))
       });
+      assert.match(events.fileUploads.at(-1).fixtureMetadata, /"id":"UploadedFile1234567890"/);
       if (options.revokeAt === 'upload') revoked = true;
       const data = options.uploadReturn || {
         id: 'UploadedFile1234567890', name: 'seguro.pdf', mimeType: 'application/pdf',
@@ -85,6 +97,7 @@ async function run(options = {}) {
     }
     if (isFolder && init.method === 'POST') {
       const body = JSON.parse(init.body);
+      assert.equal(body.id,body.name==='Motoristas'?top:target);
       events.folderCreates.push({ body, url: String(url) });
       const created = options.createdFolderOverride || goodFolder(
         body.name === 'Motoristas' ? top : target, body.name, body.parents[0]
@@ -436,6 +449,7 @@ test('revocation during Drive lookup prevents subsequent writes and confirmation
     { revokeAt:'lookup', uploadId, recoveredList:{files:[recoveredFile()]}, recoverOnly:true, writes:0, folders:0 },
     { revokeAt:'lookup', uploadId, writes:0, folders:0 },
     { revokeAt:'upload', uploadId, writes:1, folders:0 },
+    { revokeAt:'generate', uploadId, writes:0, folders:0 },
     { revokeAt:'target', revokeSession:true, writes:0, folders:0, status:401 }
   ];
   for (const fixture of cases) {
@@ -446,4 +460,31 @@ test('revocation during Drive lookup prevents subsequent writes and confirmation
     assert.equal(result.events.folderCreates.length, fixture.folders);
     assert.equal(result.events.fileUploads.length, fixture.writes);
   }
+});
+
+
+test('invalid generated identifier prevents any file POST', async () => {
+  for(const generateIdsReturn of [
+    {},{kind:'drive#generatedIds',space:'drive',ids:[]},
+    {kind:'drive#generatedIds',space:'drive',ids:['goodId123456','anotherId123']},
+    {kind:'drive#generatedIds',space:'appDataFolder',ids:['goodId123456']},
+    {kind:'drive#generatedIds',space:'drive',ids:['abc']}
+  ]){
+    const result=await run({uploadId,generateIdsReturn});
+    assert.equal(result.response.status,500);
+    assert.equal(result.events.fileUploads.length,0);
+  }
+});
+
+test('provider may not confirm an ID different from the reserved ID', async () => {
+  const result=await run({uploadId,uploadReturn:{...recoveredFile(),id:'WrongFileIdentifier123456'}});
+  assert.equal(result.response.status,502);
+  assert.equal(result.events.fileUploads.length,1);
+  assert.equal(result.data.fileId,undefined);
+});
+
+test('recovery-only never reserves a new provider ID', async()=>{
+  const result=await run({uploadId,recoverOnly:true,recoveredList:{files:[recoveredFile()]}});
+  assert.equal(result.response.status,200);
+  assert.deepEqual(result.events.reservations,[]);
 });

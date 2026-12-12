@@ -88,3 +88,13 @@ jobs:
           node tests/maintenance-rules-browser.cjs
           FLEET_TEST_CARTRACK_MAINTENANCE=1 node tests/maintenance-rules-browser.cjs
           node tests/internal-preview-browser.cjs
+          export FLEET_VISUAL_ARTIFACT_DIR="$RUNNER_TEMP/fleet-modern-shots"
+          node tests/fleet-modern-layout-browser.cjs
+      - name: Preserve synthetic visual review screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleet-modern-synthetic-visual-review
+          path: ${{ runner.temp }}/fleet-modern-shots/
+          if-no-files-found: ignore
+          retention-days: 1

@@ -9,6 +9,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <link rel="apple-touch-icon" href="./simplicity2take-logo.jpeg">
     <link rel="stylesheet" href="./styles.css?v=fleet-v1-review1" />
+    <link rel="stylesheet" href="./fleet-modern.css?v=20261212-1" />
 </head>
   <body>
     <section class="login-screen" id="loginScreen" aria-labelledby="loginTitle">
@@ -16,7 +17,9 @@
         <div class="logo large">
           <img src="./simplicity2take-logo.jpeg" alt="Simplicity2Take" />
         </div>
+        <p class="eyebrow fleet-login-kicker">Portal de gestão</p>
         <h1 id="loginTitle">Simplicity2Take Fleet</h1>
+        <p class="fleet-login-copy">Gestão de viaturas, motoristas e documentos num só lugar.</p>
 
         <form class="login-form" id="loginForm">
           <label>
@@ -71,8 +74,9 @@
 
     <div class="app-shell hidden" id="appShell">
       <aside class="sidebar" aria-label="Menu lateral">
-        <div class="logo">
-          <img src="./simplicity2take-logo.jpeg" alt="Simplicity2Take" />
+        <div class="logo fleet-brand">
+          <img src="./simplicity2take-logo.jpeg" alt="" />
+          <span class="fleet-brand-text"><strong>Simplicity2take</strong><small>FLEET · GESTÃO</small></span>
         </div>
         <nav class="side-nav" id="sideNav" aria-label="Navegação principal"></nav>
         <div class="session-card">
@@ -272,5 +276,6 @@
     <script src="./document-upload-recovery.js?v=1"></script>
     <script src="./app.js?v=fleet-v1-document-recovery"></script>
     <script src="./uber-activity-view.js?v=v9-driver-status-only"></script>
-  </body>
+      <script src="./fleet-modern-ui.js?v=20261212-1"></script>
+</body>
 </html>

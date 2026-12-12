@@ -1,0 +1,71 @@
+/* Real Chromium layout checks using local synthetic fixtures only. */
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const os=require('node:os');
+const {pathToFileURL}=require('node:url');
+const {execFileSync}=require('node:child_process');
+const {chromium}=require(process.env.FLEET_PLAYWRIGHT_MODULE||'playwright');
+(async()=>{
+ const fixture=await fs.mkdtemp(path.join(os.tmpdir(),'fleet-modern-'));
+ const shots=process.env.FLEET_VISUAL_ARTIFACT_DIR;
+ if(shots)await fs.mkdir(shots,{recursive:true});
+ const browser=await chromium.launch({executablePath:process.env.FLEET_CHROMIUM_PATH});
+ const capture=async(page,name)=>{if(shots)await page.screenshot({path:path.join(shots,name+'.png'),fullPage:true,animations:'disabled'})};
+ async function noPageOverflow(page,width,label){
+   const dims=await page.evaluate(()=>({root:document.documentElement.scrollWidth,body:document.body.scrollWidth,vp:innerWidth}));
+   assert.ok(dims.root<=width+1&&dims.body<=width+1,Math.floor(width)+' '+label+' overflow: '+JSON.stringify(dims));
+ }
+ try{
+  execFileSync(process.execPath,[path.join(__dirname,'../tools/build-internal-preview.cjs'),fixture]);
+  for(const width of [360,390,768,1440]){
+   const page=await browser.newPage({viewport:{width,height:900},hasTouch:width<=768});
+   const requests=[],errors=[];
+   await page.route(/^https?:/i,r=>{requests.push(r.request().url());return r.abort();});
+   page.on('pageerror',err=>errors.push(err.message));
+   await page.clock.setFixedTime(new Date('2026-11-16T12:00:00Z'));
+   await page.goto(pathToFileURL(path.join(fixture,'lifecycle.html')).href);
+   await page.locator('#appShell:not(.hidden)').waitFor();
+   await page.locator('.fleet-overview-intro').waitFor();
+   assert.equal(await page.locator('#sideNav [aria-current="page"]').count(),1);
+   assert.equal(await page.locator('#sideNav [aria-current="page"]').getAttribute('data-view'),'dashboard');
+   const nav=await page.locator('#sideNav .nav-item').evaluateAll(items=>items.map(item=>({height:item.getBoundingClientRect().height,svg:!!item.querySelector('svg'),width:item.getBoundingClientRect().width})));
+   assert.ok(nav.length>=8&&nav.every(item=>item.height>=44&&item.width>=44&&item.svg),'navigation hit targets');
+   assert.equal(await page.locator('.fleet-overview-metrics .metric-card').count(),8);
+   await noPageOverflow(page,width,'dashboard');
+   if(width===1440||width===390)await capture(page,'dashboard-'+width);
+   await page.locator('#sideNav [data-view="vehicles"]').click();
+   await page.locator('tbody tr').filter({hasText:'AA-00-AA'}).waitFor();
+   assert.equal(await page.locator('#sideNav [aria-current="page"]').getAttribute('data-view'),'vehicles');
+   await noPageOverflow(page,width,'vehicles');
+   if(width===1440||width===390)await capture(page,'viaturas-'+width);
+   await page.locator('tbody tr').filter({hasText:'AA-00-AA'}).getByRole('button',{name:'Editar'}).click();
+   const dialog=page.getByRole('dialog',{name:'Editar veículo'});
+   await dialog.waitFor();
+   const box=await dialog.boundingBox();
+   assert.ok(box&&box.x>=-1&&box.x+box.width<=width+1,'dialog must fit: '+JSON.stringify(box));
+   if(width===390)await capture(page,'editar-viatura-390');
+   assert.deepEqual(requests,[]); assert.deepEqual(errors,[]);
+   await page.close();
+   console.log('Fleet layout: '+width+'px aprovado.');
+  }
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const requests=[];
+  await page.route(/^https?:/i,r=>{requests.push(r.request().url());return r.abort();});
+  await page.goto(pathToFileURL(path.join(fixture,'driver.html')).href);
+  await page.locator('#loginForm').waitFor();
+  assert.equal(await page.locator('#loginIdentifier').evaluate(el=>getComputedStyle(el).fontSize),'16px');
+  await noPageOverflow(page,390,'login');
+  await capture(page,'login-390');
+  await page.locator('#loginIdentifier').fill('driver@example.test');
+  await page.locator('#loginPassword').fill('synthetic-password');
+  await page.getByRole('button',{name:'Entrar',exact:true}).click();
+  await page.getByRole('heading',{name:'Pronto para começar'}).waitFor();
+  assert.equal(await page.locator('#sideNav [aria-current="page"]').getAttribute('data-view'),'shift');
+  await noPageOverflow(page,390,'driver');
+  await capture(page,'motorista-390');
+  assert.deepEqual(requests,[]);
+  await page.close();
+  console.log('Fleet login e motorista: 390px aprovado.');
+ }finally{await browser.close();await fs.rm(fixture,{recursive:true,force:true});}
+})().catch(error=>{console.error(error);process.exitCode=1});

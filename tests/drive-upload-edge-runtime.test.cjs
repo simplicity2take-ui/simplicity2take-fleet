@@ -43,9 +43,17 @@ async function run(options = {}) {
   );
   let revoked = false;
   const operationId=options.omitUploadId?undefined:(options.uploadId??uploadId);
-  const events = { ledger: [], reservations: [], list: [], uploadLookups: [], folderCreates: [], fileUploads: [], mediaReads: [], logs: [] };
+  const events = { ledger: [], folderLedger: [], reservations: [], list: [], uploadLookups: [], folderCreates: [], fileUploads: [], mediaReads: [], logs: [] };
   const createClient = () => ({
     async rpc(name,body){
+      if(name==='s2t_resolve_internal_drive_folder'){
+        assert.match(body.p_folder_key,/^[0-9a-f]{64}$/);
+        assert.ok(body.p_candidate_id===null||/^[A-Za-z0-9_-]{10,}$/.test(body.p_candidate_id));
+        if(options.recoverOnly)assert.equal(body.p_candidate_id,null,'recovery never registers folders');
+        events.folderLedger.push(body);
+        if(options.revokeAt==='folderLedger')revoked=true;
+        return {data:options.folderRegistryId??body.p_candidate_id,error:options.folderRegistryError??null};
+      }
       assert.equal(name,'s2t_reserve_internal_document_upload');
       assert.equal(body.p_upload_id,operationId);
       assert.match(body.p_fingerprint,/^[0-9a-f]{64}$/);
@@ -462,6 +470,7 @@ test('revocation during Drive lookup prevents subsequent writes and confirmation
     { revokeAt:'upload', uploadId, writes:1, folders:0 },
     { revokeAt:'generate', uploadId, writes:0, folders:0 },
     { revokeAt:'ledger', uploadId, writes:0, folders:0 },
+    { revokeAt:'folderLedger', uploadId, writes:0, folders:0 },
     { revokeAt:'target', revokeSession:true, writes:0, folders:0, status:401 }
   ];
   for (const fixture of cases) {
@@ -531,4 +540,25 @@ test('ledger fingerprint represents exact bytes and destination, not the recover
   assert.equal(initial.events.ledger[0].p_fingerprint,retry.events.ledger[0].p_fingerprint);
   const different=await run({base64:Buffer.from('%PDF-1.7\nfixture contenX').toString('base64')});
   assert.notEqual(initial.events.ledger[0].p_fingerprint,different.events.ledger[0].p_fingerprint);
+});
+
+
+test('folder registry failure or mismatched existing folder stops before new provider writes',async()=>{
+  for(const fixture of [
+    {folderRegistryError:{message:'missing RPC'}},
+    {folderRegistryId:'DifferentFolder123456789'},
+    {recoverOnly:true,folderRegistryId:'DifferentFolder123456789',recoveredList:{files:[recoveredFile()]}}
+  ]){
+    const result=await run(fixture);
+    assert.equal(result.response.status,500);
+    assert.equal(result.events.folderCreates.length,0);
+    assert.equal(result.events.fileUploads.length,0);
+  }
+});
+test('recovery checks existing folder mappings without writing to them',async()=>{
+  const result=await run({recoverOnly:true,recoveredList:{files:[recoveredFile()]}});
+  assert.equal(result.response.status,200);
+  assert.equal(result.events.folderLedger.length,2);
+  assert.ok(result.events.folderLedger.every(x=>x.p_candidate_id===null));
+  assert.notEqual(result.events.folderLedger[0].p_folder_key,result.events.folderLedger[1].p_folder_key);
 });

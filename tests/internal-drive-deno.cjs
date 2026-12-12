@@ -20,6 +20,12 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
   const reservations=new Set();
   const files=new Map(),byUpload=new Map(),expected=new Map(),providerErrors=[];
   const docIds=new Set();
+  const concurrentName='Pasta concorrente fictícia';
+  let createdSharedFolder=null,folderAttempts=0,folderConflicts=0,emptyLookups=0;
+  // The first two lookups for the new nested folder must both observe
+  // absence. This deliberately reproduces the race before either creates it.
+  let releaseFolderLookups;
+  const bothLookups=new Promise(resolve=>{releaseFolderLookups=resolve;});
   let uploads=0,attempts=0,replayedConflicts=0,mediaReads=0,oauthCalls=0,afterOAuth=null,afterChunk=null,mediaMode=null;
   const tokenByScope={'https://www.googleapis.com/auth/drive':'synthetic-write','https://www.googleapis.com/auth/drive.readonly':'synthetic-read'};
   const json=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
@@ -53,12 +59,41 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
       return json(res,{kind:'drive#generatedIds',space:'drive',ids:[id]});
     }
     if(url.pathname==='/www.googleapis.com/drive/v3/files'){
-      assert.equal(req.method,'GET');assert.equal(auth,'Bearer synthetic-write');
+      assert.equal(auth,'Bearer synthetic-write');
+      if(req.method==='POST'){
+        assert.equal(url.searchParams.get('ignoreDefaultVisibility'),'true');
+        const meta=JSON.parse((await readBody(req)).toString());
+        assert.equal(meta.name,concurrentName);
+        assert.deepEqual(meta.parents,[folderId]);
+        assert.equal(meta.mimeType,'application/vnd.google-apps.folder');
+        assert.ok(reservations.has(meta.id),'folder create needs generated provider ID');
+        folderAttempts++;
+        if(createdSharedFolder){
+          // Exactly the same provider ID is permitted to collide; a second
+          // different ID would reproduce the duplicate folder defect.
+          assert.equal(meta.id,createdSharedFolder.id,'second folder ID would create a duplicate');
+          folderConflicts++;return json(res,{error:{code:409}},409);
+        }
+        createdSharedFolder=meta;return json(res,meta);
+      }
+      assert.equal(req.method,'GET');
       const q=url.searchParams.get('q');
       if(q.includes('appProperties')){
-        assert.ok(q.includes(folderId));
         const uploadId=q.match(/value='([a-f0-9-]+)'/)?.[1];assert.ok(expected.has(uploadId));
+        const fixture=expected.get(uploadId);
+        const parent=fixture.body.folderName?createdSharedFolder?.id:folderId;
+        assert.ok(parent&&q.includes("'"+parent+"' in parents"));
         const file=byUpload.get(uploadId);return json(res,{files:file?[file.meta]:[]});
+      }
+      if(q.includes("name='"+concurrentName+"'")){
+        assert.ok(q.includes("'"+folderId+"' in parents"));
+        if(!createdSharedFolder&&emptyLookups<2){
+          emptyLookups++;if(emptyLookups===2)releaseFolderLookups();
+          await bothLookups;
+          // Capture the empty list before releasing either caller.
+          return json(res,{files:[]});
+        }
+        return json(res,{files:createdSharedFolder?[createdSharedFolder]:[]});
       }
       assert.ok(q.includes("name='Empresa'")&&q.includes(rootId));
       return json(res,{files:[{id:folderId,name:'Empresa',mimeType:'application/vnd.google-apps.folder',parents:[rootId]}]});
@@ -80,7 +115,8 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
       const bytes=data.subarray(start,end),uploadId=meta.appProperties.s2tUploadId;
       const fixture=expected.get(uploadId);assert.ok(fixture);
       assert.equal(meta.name,fixture.body.fileName);assert.equal(meta.mimeType,fixture.body.mimeType);
-      assert.deepEqual(meta.parents,[folderId]);assert.deepEqual(bytes,fixture.bytes);
+      const parent=fixture.body.folderName?createdSharedFolder?.id:folderId;
+      assert.ok(parent);assert.deepEqual(meta.parents,[parent]);assert.deepEqual(bytes,fixture.bytes);
       attempts++;
       // Google documents 409 for a create replay with the same reserved ID.
       // Keep the duplicate-by-upload assertion: a DIFFERENT reserved ID
@@ -118,7 +154,7 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
     providerErrors.push(err.message);if(res.headersSent)res.destroy();else json(res,{error:'provider fixture failure'},500);
   }));
   const body=(name,mimeType,bytes,options={})=>{
-    const uploadId=randomUUID(),payload={fileName:name,mimeType,base64:bytes.toString('base64'),folderType:'documents',uploadId};
+    const uploadId=randomUUID(),payload={fileName:name,mimeType,base64:bytes.toString('base64'),folderType:'documents',uploadId,...(options.folderName?{folderName:options.folderName}:{})};
     expected.set(uploadId,{body:payload,bytes,...options});return payload;
   };
   async function call(endpoint,actor,payload){
@@ -218,9 +254,25 @@ module.exports=async function documents({request,rpc,admin,inactive,driver,other
     await denied(await read(image.uploadId,driver),'expired document');
     assert.equal(mediaReads,beforeExpired);assert.equal(oauthCalls,oauthExpired);
     await binary(await read(image.uploadId,admin),png,image.mimeType,image.fileName);
+    // Distinct operation IDs, two runtimes, one previously absent target folder.
+    const a=body('Independent fixture A.pdf','application/pdf',pdf,{folderName:concurrentName});
+    const b=body('Independent fixture B.png','image/png',png,{folderName:concurrentName});
+    const [aResult,bResult]=await Promise.all([uploaded(upload,admin,a,200),uploaded(parallelUpload,admin,b,200)]);
+    assert.equal(emptyLookups,2);assert.equal(folderAttempts,2);assert.equal(folderConflicts,1);
+    assert.ok(createdSharedFolder);assert.notEqual(aResult.fileId,bResult.fileId);
+    assert.deepEqual(byUpload.get(a.uploadId).meta.parents,[createdSharedFolder.id]);
+    assert.deepEqual(byUpload.get(b.uploadId).meta.parents,[createdSharedFolder.id]);
+    assert.equal(uploads,4);
+    const key=sha(Buffer.from(JSON.stringify(['fleet-drive-folder-v1',folderId,concurrentName])));
+    const mapping=await rpc('s2t_resolve_internal_drive_folder',admin.token,{p_folder_key:key,p_candidate_id:null});
+    assert.equal(mapping.status,200);assert.equal(mapping.data,createdSharedFolder.id);
+    const recoverA=await uploaded(parallelUpload,admin,{...a,recoverOnly:true},200);
+    assert.equal(recoverA.fileId,aResult.fileId);assert.equal(uploads,4);assert.equal(folderAttempts,2);
+    console.log('PASS two independent Deno uploads to the same initially absent folder: two folder create attempts, one same-ID conflict, one folder and two different verified files.');
     console.log('PASS real Deno HTTP runtime + Supabase SDK + local Drive HTTP fixture: signed OAuth, multipart PDF/PNG, parallel runtime reservation, lost upload and checksum fallback, private Unicode delivery, expiry, revocation during OAuth/stream and partial/type rejection.');
   }finally{
     try{
+      releaseFolderLookups();
       await stop();
       if(server.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
       for(const docId of docIds){

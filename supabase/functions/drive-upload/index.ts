@@ -60,7 +60,7 @@ async function googleAccessToken(serviceAccount: any) {
   return data.access_token;
 }
 
-async function driveRequest(token: string, url: string, init: RequestInit = {}) {
+async function driveRequest(token: string, url: string, init: RequestInit = {}, allowFolderConflict = false) {
   const response = await fetch(url, {
     ...init,
     headers: {
@@ -68,7 +68,7 @@ async function driveRequest(token: string, url: string, init: RequestInit = {}) 
       ...(init.headers || {})
     }
   });
-  if (!response.ok) {
+  if (!response.ok && !(allowFolderConflict && response.status === 409)) {
     throw new Error(`Google Drive HTTP ${response.status}`);
   }
   return response;
@@ -129,10 +129,29 @@ async function generateDriveFileId(token: string, requireAdmin: () => Promise<vo
   return data.ids[0];
 }
 
-async function ensureFolder(token: string, name: string, parentId: string, requireAdmin: () => Promise<void>) {
+type FolderReservation = (parentId: string, name: string, candidateId: string | null) => Promise<string | null>;
+
+async function ensureFolder(token: string, name: string, parentId: string, requireAdmin: () => Promise<void>,
+  reserveFolder: FolderReservation, recoverOnly = false) {
   const existing = await findFolder(token, name, parentId);
-  if (existing) return existing;
-  const folderId = await generateDriveFileId(token, requireAdmin);
+  if (existing) {
+    // An existing folder can establish a mapping on the normal write path.
+    // Recovery does not create a mapping. Never accept replacement IDs.
+    const known = await reserveFolder(parentId, name, recoverOnly ? null : existing);
+    if (known !== existing && (known !== null || !recoverOnly)) {
+      throw new Error("Google Drive folder differs from the reserved identifier.");
+    }
+    return existing;
+  }
+  if (recoverOnly) return null;
+
+  // Multiple independent uploads may have seen the same empty folder list.
+  // Generate a candidate but POST only the shared, database-elected ID.
+  const candidateId = await generateDriveFileId(token, requireAdmin);
+  const folderId = await reserveFolder(parentId, name, candidateId);
+  if (!folderId || !/^[A-Za-z0-9_-]{10,}$/.test(folderId)) {
+    throw new Error("Google Drive folder reservation could not be confirmed.");
+  }
   await requireAdmin();
   const response = await driveRequest(token, "https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,parents&ignoreDefaultVisibility=true", {
     method: "POST",
@@ -143,19 +162,24 @@ async function ensureFolder(token: string, name: string, parentId: string, requi
       mimeType: "application/vnd.google-apps.folder",
       parents: [parentId]
     })
-  });
-  const created = await response.json();
-  if (!validDriveFolder(created, name, parentId) || created.id !== folderId) {
-    throw new Error("Google Drive did not confirm the requested parent folder.");
+  }, true);
+  if (response.status === 409) {
+    // A committed create (even the other handler's) may precede this reply.
+    // Do not infer success from conflict: verify the exact ID via listing.
+    await response.body?.cancel().catch(() => {});
+  } else {
+    const created = await response.json();
+    if (!validDriveFolder(created, name, parentId) || created.id !== folderId) {
+      throw new Error("Google Drive did not confirm the requested parent folder.");
+    }
   }
-  // A second upload may have created a same-name folder between our initial
-  // lookup and this POST. Re-list before accepting the new destination:
-  // on ambiguity, never send the document into an arbitrary folder.
+  await requireAdmin();
+  // Re-list after success OR conflict; a partial/ambiguous list fails closed.
   const confirmedId = await findFolder(token, name, parentId);
-  if (confirmedId !== created.id) {
+  if (confirmedId !== folderId) {
     throw new Error("Google Drive folder creation could not be verified.");
   }
-  return created.id;
+  return folderId;
 }
 
 async function sha256(bytes: Uint8Array) {
@@ -386,19 +410,30 @@ Deno.serve(async request => {
     await requireAdmin();
     const token = await googleAccessToken(serviceAccount);
 
+    const reserveFolder: FolderReservation = async (parentId, name, candidateId) => {
+      const folderKey = await sha256(new TextEncoder().encode(JSON.stringify(["fleet-drive-folder-v1", parentId, name])));
+      await requireAdmin();
+      const {data, error} = await supabase.rpc("s2t_resolve_internal_drive_folder", {
+        p_folder_key: folderKey, p_candidate_id: candidateId
+      });
+      if (error || (data === null ? candidateId !== null :
+          typeof data !== "string" || !/^[A-Za-z0-9_-]{10,}$/.test(data))) {
+        throw new Error("Google Drive folder reservation could not be confirmed.");
+      }
+      await requireAdmin();
+      return data;
+    };
     const folderNames: Record<string, string> = { drivers: "Motoristas", vehicles: "Veículos", documents: "Empresa" };
     const topFolderName = folderNames[folderType];
     if (!topFolderName) return json({ ok: false, error: "Destino do documento inválido." }, 400);
     await requireAdmin();
-    const topFolderId = recoverOnly
-      ? await findFolder(token, topFolderName, rootFolderId)
-      : await ensureFolder(token, topFolderName, rootFolderId, requireAdmin);
+    const topFolderId = await ensureFolder(token, topFolderName, rootFolderId, requireAdmin, reserveFolder, recoverOnly);
     if (!topFolderId) {
       return json({ ok: false, error: "Não foi possível confirmar o carregamento anterior. Contacte o administrador." }, 409);
     }
     await requireAdmin();
     const targetFolderId = folderName
-      ? (recoverOnly ? await findFolder(token, folderName, topFolderId) : await ensureFolder(token, folderName, topFolderId, requireAdmin))
+      ? await ensureFolder(token, folderName, topFolderId, requireAdmin, reserveFolder, recoverOnly)
       : topFolderId;
     if (!targetFolderId) {
       return json({ ok: false, error: "Não foi possível confirmar o carregamento anterior. Contacte o administrador." }, 409);

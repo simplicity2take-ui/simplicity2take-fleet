@@ -111,4 +111,26 @@ select 'document_upload_reservation_rpc',
     and has_function_privilege('authenticated',p.oid,'EXECUTE')
     and not has_function_privilege('anon',p.oid,'EXECUTE')
     and not has_function_privilege('service_role',p.oid,'EXECUTE'))
+union all
+select 'private_drive_folder_reservations', exists (
+  select 1 from pg_catalog.pg_class c
+  where c.oid=to_regclass('fleet_private.drive_folder_reservations') and c.relrowsecurity
+    and exists(select 1 from pg_catalog.pg_constraint k where k.conrelid=c.oid and k.contype='p')
+    and exists(select 1 from pg_catalog.pg_constraint k where k.conrelid=c.oid and k.contype='u')
+    and not has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    and not has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    and not has_table_privilege('service_role',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+)
+union all
+select 'drive_folder_reservation_rpc',
+  exists(select 1 from pg_catalog.pg_proc p where p.oid=to_regprocedure('public.s2t_resolve_internal_drive_folder(text,text)')
+    and not p.prosecdef and p.provolatile='v'
+    and has_function_privilege('authenticated',p.oid,'EXECUTE')
+    and not has_function_privilege('anon',p.oid,'EXECUTE')
+    and not has_function_privilege('service_role',p.oid,'EXECUTE'))
+  and exists(select 1 from pg_catalog.pg_proc p where p.oid=to_regprocedure('fleet_private.resolve_drive_folder(text,text)')
+    and p.prosecdef and p.provolatile='v'
+    and has_function_privilege('authenticated',p.oid,'EXECUTE')
+    and not has_function_privilege('anon',p.oid,'EXECUTE')
+    and not has_function_privilege('service_role',p.oid,'EXECUTE'))
 order by 1;

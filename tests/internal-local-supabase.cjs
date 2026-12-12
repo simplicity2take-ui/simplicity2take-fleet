@@ -66,7 +66,7 @@ async function exerciseRecovery(actors,companyId,doc){
     'public.platform_activity_events','public.vehicle_shift_events','public.fleet_vehicle_acquisitions',
     'public.fleet_vehicle_sales','public.fleet_vehicle_maintenance_rules','public.fleet_maintenance_services',
     'public.fleet_manual_odometer','public.s2t_internal_bolt_operations','public.s2t_internal_bolt_apply_receipts',
-    'public.s2t_internal_bolt_operation_recovery_audit','fleet_private.shift_access','fleet_private.document_upload_reservations'];
+    'public.s2t_internal_bolt_operation_recovery_audit','fleet_private.shift_access','fleet_private.document_upload_reservations','fleet_private.drive_folder_reservations'];
   const snapshot=(q,table)=>q(`select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb)::text from ${table} t`);
   let created=false;
   try{
@@ -93,7 +93,7 @@ async function exerciseRecovery(actors,companyId,doc){
     try{docker(['pg_restore','--use-list='+listPath,'-h','127.0.0.1','-U','postgres','-d',targetName,'--exit-on-error','--no-owner'],fs.readFileSync(backup));}finally{docker(['rm','-f',listPath]);}
     for(const table of tables)assert.equal(snapshot(targetSql,table),original[table],'restore mismatch '+table);
     const post=targetFile('docs/internal-v1-postflight.sql').split('\n').map(line=>line.split('\t'));
-    assert.equal(post.length,21);assert.ok(post.every(r=>r[1]==='t'),'restored catalogue check failed');
+    assert.equal(post.length,23);assert.ok(post.every(r=>r[1]==='t'),'restored catalogue check failed');
     const visible=(actor)=>JSON.parse(targetSql("set role authenticated; select set_config('request.jwt.claim.sub',"+uuid(actor.id)+"::text,false); select coalesce(jsonb_agg(doc order by doc->>'id'),'[]'::jsonb) from public.s2t_list_internal_documents() as d(doc)").split('\n').at(-1));
     assert.deepEqual(visible(actors[0]).map(r=>r.id).sort(),[companyId,doc].sort());
     assert.deepEqual(visible(actors[1]),[]);
@@ -124,7 +124,7 @@ async function exerciseRecovery(actors,companyId,doc){
     for(const entry of index)assert.equal(sha256(fs.readFileSync(path.join(restored,entry.name))),entry.sha256);
     fs.appendFileSync(path.join(archive,index[0].name),'corrupted');
     assert.throws(()=>restoreOne(index[0]),/file checksum mismatch/);
-    console.log('PASS disposable PostgreSQL logical backup: 20 application tables, 21 catalogue checks, restored permissions/revisions, synthetic file SHA-256 integrity and corruption rejection.');
+    console.log('PASS disposable PostgreSQL logical backup: 21 application tables, 23 catalogue checks, restored permissions/revisions, synthetic file SHA-256 integrity and corruption rejection.');
   }finally{
     try{if(created)sql('drop database '+targetName);}
     finally{fs.rmSync(tmp,{recursive:true,force:true});}
@@ -150,7 +150,7 @@ async function main(){
   assert.equal(dataRows.length,19);assert.ok(dataRows.every(row=>row[1]!=='block'||row[2]==='0'),'baseline data blocked');
   for(const name of manifest.reviewedSql)file(name);
   for(const name of manifest.candidateMigrations)file('supabase/migrations/'+name);
-  checks('docs/internal-v1-postflight.sql',21);
+  checks('docs/internal-v1-postflight.sql',23);
   sql("notify pgrst, 'reload schema'");
   // PostgREST's cache reload is asynchronous.
   let ready=false;
@@ -211,6 +211,27 @@ async function main(){
   // No implicit expiry or takeover: a possibly committed upload is never retried as a new write.
   assert.equal(ok(await reserveUpload(admin.token),'same operation still reserved'),'pending');
   console.log('PASS real Data API: eight concurrent document reservations, exactly one winner, actor/payload binding, read-only legacy recovery and denied non-admin.');
+  const folderKey='c'.repeat(64),folderArgs={p_folder_key:folderKey,p_candidate_id:'SyntheticCandidateFolder1'};
+  const resolveFolder=(token,body=folderArgs)=>rpc('s2t_resolve_internal_drive_folder',token,body);
+  for(const token of [undefined,driver.token,other.token,inactive.token])
+    denied(await resolveFolder(token),'folder reservation requires active admin');
+  denied(await request('/rest/v1/rpc/s2t_resolve_internal_drive_folder',{key:config.SERVICE_ROLE_KEY,body:folderArgs}),'service role not eligible');
+  const folderCandidates=Array.from({length:8},(_,i)=>'SyntheticCandidateFolder'+(i+1));
+  const elected=await Promise.all(folderCandidates.map(p_candidate_id=>resolveFolder(admin.token,{...folderArgs,p_candidate_id})));
+  const sharedFolderIds=elected.map(r=>ok(r,'concurrent folder reservation'));
+  assert.equal(new Set(sharedFolderIds).size,1);
+  assert.ok(folderCandidates.includes(sharedFolderIds[0]));
+  assert.equal(ok(await resolveFolder(admin.token,{...folderArgs,p_candidate_id:null}),'folder readonly lookup'),sharedFolderIds[0]);
+  // A later candidate must not replace the winner. An identical provider ID
+  // cannot be associated with a different key.
+  assert.equal(ok(await resolveFolder(admin.token,{...folderArgs,p_candidate_id:'LaterSyntheticFolder123'}),'no replacement'),sharedFolderIds[0]);
+  assert.equal((await resolveFolder(admin.token,{p_folder_key:'d'.repeat(64),p_candidate_id:sharedFolderIds[0]})).status,409);
+  assert.equal(ok(await resolveFolder(admin.token,{p_folder_key:'d'.repeat(64),p_candidate_id:null}),'unknown read-only folder'),null);
+  assert.equal(sql("select count(*) from fleet_private.drive_folder_reservations where folder_key='"+folderKey+"'"),'1');
+  assert.equal(sql("select count(*) from fleet_private.drive_folder_reservations where folder_key='"+'d'.repeat(64)+"'"),'0');
+  for(const bad of [{...folderArgs,p_folder_key:'invalid'},{...folderArgs,p_candidate_id:'short'}])
+    assert.equal((await resolveFolder(admin.token,bad)).status,400);
+  console.log('PASS real Data API: eight distinct folder candidates elect one immutable provider ID, unknown read-only lookup, unique ID and admin boundary.');
   await require('./internal-drive-roundtrip.cjs')({request,rpc,admin,inactive,driver,other,d,o,api,anonKey:config.ANON_KEY});
   await require('./internal-drive-deno.cjs')({request,rpc,admin,inactive,driver,other,d,o,api,anonKey:config.ANON_KEY});
   // The actual Data API must enforce the same lifecycle and shift rules as SQL.
@@ -336,6 +357,6 @@ async function main(){
   await require('./internal-driver-deno.cjs')({api,anonKey:config.ANON_KEY,serviceKey:config.SERVICE_ROLE_KEY,sql,newUser,admin,inactive,driver,request});
   console.log('PASS real Data API: Bolt service-only reservation/apply, busy state, receipt recovery, rollback, cancellation and inactive driver preservation.');
   console.log('PASS real Data API: shift allowlist, QR recognition, idempotent start/end, exclusivity, isolation, administrative closure, lifecycle restrictions, archive/history and new vehicle.');
-  console.log('PASS disposable local Supabase: 55 catalogue, 19 data and 21 postflight checks; real Auth tokens, RLS, direct ID isolation, grant reassignment and stale-save rejection.');
+  console.log('PASS disposable local Supabase: 55 catalogue, 19 data and 23 postflight checks; real Auth tokens, RLS, direct ID isolation, grant reassignment and stale-save rejection.');
 }
 main().catch(error=>{console.error('Local Supabase validation failed:',error.message);process.exitCode=1;});

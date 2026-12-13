@@ -16,11 +16,29 @@
     }));
     return scripts.get(url);
   }
-  async function ensurePdfReader() {
-    await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js", () => root.pdfjsLib);
-    root.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    return root.pdfjsLib;
+  // Keep the module and worker on the same pinned, patched release. Load only on demand.
+  const pdfVersion = "4.10.38";
+  const pdfBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@" + pdfVersion + "/legacy/build/";
+  function createPdfLoader(target, loadModule = url => import(url)) {
+    let pending;
+    const valid = reader => reader?.version === pdfVersion &&
+      typeof reader.getDocument === "function" && reader.GlobalWorkerOptions;
+    return function ensurePdfReader() {
+      if (valid(target.pdfjsLib)) {
+        target.pdfjsLib.GlobalWorkerOptions.workerSrc = pdfBase + "pdf.worker.min.mjs";
+        return Promise.resolve(target.pdfjsLib);
+      }
+      if (!pending) pending = Promise.resolve().then(() => loadModule(pdfBase + "pdf.min.mjs"))
+        .then(reader => {
+          if (!valid(reader)) throw new Error("Versão do leitor PDF incompatível.");
+          reader.GlobalWorkerOptions.workerSrc = pdfBase + "pdf.worker.min.mjs";
+          target.pdfjsLib = reader;
+          return reader;
+        }).finally(() => { pending = undefined; });
+      return pending;
+    };
   }
+  const ensurePdfReader = createPdfLoader(root);
   function validDate(day, month, year) {
     const date = new Date(Date.UTC(+year, +month - 1, +day));
     if (date.getUTCFullYear() !== +year || date.getUTCMonth() !== +month - 1 || date.getUTCDate() !== +day) return "";
@@ -30,7 +48,9 @@
     if (!expiryDate) return "Por confirmar";
     const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiryDate);
     if (!parts || !validDate(parts[3], parts[2], parts[1])) return "Por confirmar";
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Lisbon", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(now);
     return expiryDate < today ? "Fora de validade" : expiryDate === today ? "Válido até hoje" : "Dentro da validade";
   }
   function extract(text, scope) {
@@ -67,10 +87,11 @@
         }
       }
     }
-    const rangePattern = /(?:validade|vigencia)[^\d]{0,30}(\d{1,2})[\/.\-](\d{1,2})[\/.\-]((?:19|20)\d{2})\s*(?:a|ate|[-–])\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-]((?:19|20)\d{2})/g;
+    const rangePattern = /(?:validade|vigencia|valid[oa] de)[^\d]{0,30}(\d{1,2})[\/.\-](\d{1,2})[\/.\-]((?:19|20)\d{2})\s*(?:a|ate|[-–])\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-]((?:19|20)\d{2})/g;
     const dateText = t.replace(rangePattern, (...m) => {
+      const start = validDate(m[1], m[2], m[3]);
       const end = validDate(m[4], m[5], m[6]);
-      if (end) dates.push(end);
+      if (start && end && start <= end) dates.push(end);
       return " ";
     });
     const pattern = /(?:proxima inspecao(?: periodica)?|valid[ao] ate|validade(?: ate)?|data (?:de )?(?:validade|termo|fim)|fim (?:da vigencia|do periodo)|termo|valid until|expiry(?: date)?|expires)[^\d]{0,45}(\d{1,2})[\/.\-](\d{1,2})[\/.\-]((?:19|20)\d{2})/g;
@@ -161,7 +182,7 @@
       let totalPages = 1;
       if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
         await ensurePdfReader();
-        task = root.pdfjsLib.getDocument({ data: await file.arrayBuffer() });
+        task = root.pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
         pdf = await task.promise;
         totalPages = pdf.numPages;
         pagesRead = Math.min(totalPages, 10);
@@ -196,4 +217,5 @@
     }
   }
   root.FleetDocumentReader = { extract, read, assessExpiry, ensurePdfReader };
+  if (typeof module !== "undefined" && module.exports) module.exports = { createPdfLoader };
 })(typeof window === "undefined" ? globalThis : window);

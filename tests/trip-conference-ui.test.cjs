@@ -4,7 +4,7 @@ const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;'
 const tables={drivers:[{id:'d',full_name:'<img src=x>',bolt_driver_uuid:'bd'}],vehicles:[{id:'v',plate:'AA-00-AA',bolt_vehicle_uuid:'bv'}],platform_trip_records:[{id:'t',source_trip_id:'s',platform:'bolt',driver_id:'d',vehicle_id:'v',platform_driver_uuid:'bd',platform_vehicle_uuid:'bv',vehicle_plate:'AA-00-AA',order_status:'completed',accepted_at:'2026-11-10T10:00:00Z',finished_at:'2026-11-10T10:30:00Z'}],vehicle_shift_events:[],driver_shift_sessions:[]};
 function setup(page,extras={}){
   let user={id:'admin',role:'admin'},calls=0,changes=0;
-  const client={from:table=>{calls++;const q={select(){return q},in(){return q},or(){return q},order(){return q},gte(){return q},lt(){return q},range:async(a,b)=>page?page(table,a,b):{data:(tables[table]||[]).slice(a,b+1),count:(tables[table]||[]).length}};return q;}};
+  const client={from:table=>{calls++;let fields;const q={select(columns){fields=columns.split(',');return q},in(){return q},or(){return q},order(){return q},gte(){return q},lt(){return q},range:async(a,b)=>page?page(table,a,b,fields):{data:(tables[table]||[]).slice(a,b+1),count:(tables[table]||[]).length}};return q;}};
   const context={TripConference,Date,Map,Set,Promise};vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../trip-conference-ui.js'),'utf8'),context);
   const portal=context.TripConferencePortal.create({client,getUser:()=>user,escapeHtml,changed:()=>changes++,today:()=> '2026-11-12',getCartrack:()=>[],getRange:day=>day==='2026-11-10'?{start:Date.parse(day+'T00:00:00Z'),end:Date.parse('2026-11-11T00:00:00Z')}:null,...extras});
   return {portal,setUser:x=>user=x,get calls(){return calls},get changes(){return changes}};
@@ -52,4 +52,58 @@ test('automatic day follows Lisbon midnight but an explicitly chosen day/filter 
   await s.portal.ensureLoaded();day='2026-11-11';clock+=20000;await s.portal.ensureLoaded();assert.equal(s.calls,10);assert.match(s.portal.render(),/value="2026-11-11"/);
   await s.portal.load({day:'2026-11-10',filter:'AA00AA'});day='2026-11-12';clock+=86400000;await s.portal.ensureLoaded();assert.match(s.portal.render(),/value="2026-11-10"/);assert.match(s.portal.render(),/value="AA00AA"/);
   s.portal.clear();await s.portal.ensureLoaded();assert.match(s.portal.render(),/value="2026-11-12"/);
+});
+
+test('unidentifiable and repeated database rows leave the conference partial and advance the page offset', async () => {
+  const trip = tables.platform_trip_records[0];
+  for (const invalidId of [null, trip.id]) {
+    const offsets = [];
+    const s = setup(async (table, offset, end) => {
+      if (table !== 'platform_trip_records') return {data: tables[table].slice(offset, end + 1), count: tables[table].length};
+      offsets.push(offset);
+      if (offset === 0) return {data: [trip, {...trip, id: invalidId, source_trip_id: 'unverified'}], count: 3};
+      return {data: [{...trip, id: 'another-row', source_trip_id: 'another-service'}], count: 3};
+    });
+    await s.portal.load({day: '2026-11-10'});
+    const html = s.portal.render();
+    assert.deepEqual(offsets, [0, 2]);
+    assert.match(html, /2 serviços concluídos identificados/);
+    assert.match(html, /Consulta parcial: declaração por confirmar/);
+  }
+});
+
+test('CarTrack links require an unambiguous Fleet plate in a complete vehicle list', async () => {
+  const car = tables.vehicles[0];
+  for (const [fleet, count, confirmed] of [
+    [[car], 1, true],
+    [[car, {...car, id:'other', bolt_vehicle_uuid:'other', plate:' aa00aa '}], 2, false],
+    [[car], null, false]
+  ]) {
+    const s = setup(async table => table === 'vehicles'
+      ? {data:fleet, count}
+      : {data:tables[table], count:tables[table].length},
+      {getCartrack:()=>[{registration:'AA00AA'}]});
+    await s.portal.load({day:'2026-11-10'});
+    const html = s.portal.render();
+    assert.match(html, /1 serviços concluídos identificados/);
+    assert.equal(html.includes('Consultar leituras Cartrack'), confirmed);
+    if (!confirmed) assert.match(html, /Correspondência Cartrack por confirmar/);
+  }
+});
+
+test('the panel checks the plate saved on the native shift before matching a service', async () => {
+  for (const [plate, compatible] of [['BB-11-BB',0], [' aa00aa ',1], [null,1]]) {
+    const native = {id:'shift',driver_id:'d',vehicle_id:'v',vehicle_plate:plate,
+      started_at:'2026-11-10T09:00:00Z',ended_at:'2026-11-10T11:00:00Z'};
+    const s = setup(async (table, from, to, fields) => {
+      const rows = table === 'driver_shift_sessions' ? [native] : tables[table];
+      const data = rows.slice(from,to+1).map(row =>
+        Object.fromEntries(fields.map(field => [field,row[field]])));
+      return {data,count:rows.length};
+    });
+    await s.portal.load({day:'2026-11-10'});
+    const html = s.portal.render();
+    assert.match(html,/1 serviços concluídos identificados/);
+    assert.ok(html.includes(compatible+' serviços com declaração compatível'));
+  }
 });

@@ -1,19 +1,17 @@
+const {documentRecoveryWindow} = require('./fixtures/document-recovery.cjs');
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 (async()=>{
   for(const file of ['app.js','teste/app.js']){
     const s=fs.readFileSync(path.join(__dirname,'..',file),'utf8');
     let role='admin',payload,fetches=0;
-    const existing={id:'d1',driverId:'driver1',name:'Carta',type:'Carta de Condução',number:'N123',policyNumber:'P456',issueDate:'2025-01-02',observations:'Manter nota',driveFileId:'file1',fileName:'carta.pdf',fileType:'application/pdf',driveUrl:'url1'};
-    const context={state:{documents:[existing,{id:'d2',driverId:'driver2',name:'Outro motorista'}],documentContext:'driver',sessionUserId:'admin'},currentUser:()=>({role}),escapeHtml:v=>String(v||''),alertLevel:()=> 'OK',driverName:()=> 'Motorista',vehicleName:()=> 'Viatura',emptyCard:msg=>msg,showToast:()=>{},selectors:{modalFields:{querySelector:()=>({files:[]})}},documentBlobCache:new Map([['d1','old-file']]),fetchDocumentBlob:()=>{fetches++;throw Error('Unexpected fetch')}};
-    context.supabaseClient = { from(table) {
-      if (table === 'documents') return { update(value) {
-        payload = value;
-        return { eq: () => ({ select: () => ({ single: async () => ({ data: { id:'d1' } }) }) }) };
-      }};
-      return { delete: () => ({ eq: async () => ({ error:null }) }) };
+    const existing={id:'d1',editRevision:1,driverId:'driver1',name:'Carta',type:'Carta de Condução',number:'N123',policyNumber:'P456',issueDate:'2025-01-02',observations:'Manter nota',driveFileId:'file1',fileName:'carta.pdf',fileType:'application/pdf',driveUrl:'url1'};
+    const context={state:{editing:{id:'d1',documentRevision:1},vehicles:[],drivers:[{id:'driver1',name:'Um'}],documents:[existing,{id:'d2',driverId:'driver2',name:'Outro motorista'}],documentContext:'driver',sessionUserId:'admin'},currentUser:()=>({role}),escapeHtml:v=>String(v||''),alertLevel:()=> 'OK',driverName:()=> 'Motorista',vehicleName:()=> 'Viatura',emptyCard:msg=>msg,showToast:()=>{},selectors:{modalFields:{querySelector:()=>({files:[]})}},documentBlobCache:new Map([['d1','old-file']]),fetchDocumentBlob:()=>{fetches++;throw Error('Unexpected fetch')}};
+    context.supabaseClient = { async rpc(name,args) {
+      assert.equal(name,'s2t_save_internal_document');assert.equal(args.p_document_id,'d1');assert.equal(args.p_viewer_ids.length,0);
+      payload=args.p_payload;return {data:'d1',error:null};
     }};
 
-    context.validateDocumentFile=()=>{};vm.createContext(context);
+    context.validateDocumentFile=()=>{};context.window=documentRecoveryWindow();vm.createContext(context);
     for(const [a,b] of [['function documentCard(','\n\nfunction renderApplications('],['function driverDocumentsPanel(','\nfunction driverRow('],['async function downloadDocument(','\nasync function savePassword('],['async function saveDocument(','\nfunction fileToBase64(']])vm.runInContext(s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a))),context);
     let html=context.driverDocumentsPanel({id:'driver1',name:'Um'});
     assert(html.includes('data-open-doc="d1"'));assert(!html.includes('data-open-doc="d2"'));assert(html.includes('data-edit-document="d1"'));assert(html.includes('data-delete-document="d1"'));

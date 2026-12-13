@@ -7,7 +7,7 @@ const path = require('node:path');
   for (const file of ['app.js', 'teste/app.js']) {
     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const calls = [];
-    const context = { Date, URLSearchParams, loadBackendData: async () => {}, renderApp() {}, showToast() {}, alert() {}, window: { confirm: () => false }, supabaseClient: { functions: { invoke: async (name) => { calls.push(name); return { data: { ok: true, result: {} } }; } } } };
+    const context = { Date, URLSearchParams, state:{sessionGeneration:1,sessionUserId:'admin',profile:{id:'admin',role:'admin',status:'Ativo'}}, loadBackendData: async () => {}, renderApp() {}, showToast() {}, alert() {}, window: { confirm: () => false }, supabaseClient: { auth:{getSession:async()=>({data:{session:{user:{id:'admin'},access_token:'token'}}})}, functions: { invoke: async (name) => { calls.push(name); return { data: { ok: true, result: {} } }; } } } };
     vm.createContext(context);
     vm.runInContext(source.slice(source.indexOf('function inferUberReportPeriod('), source.indexOf('\nasync function ', source.indexOf('async function importUberReport(') + 1)), context);
     for (const [name, start, end] of [

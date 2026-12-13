@@ -1,0 +1,324 @@
+--- a/app.js
++++ b/app.js
+@@ -121,6 +121,7 @@
+   activityPeriodDays: 7,
+   activityWeek: "current",
+   tripRecords: [],
++  tripHistoryTruncated: false,
+   uberTripCount: 0,
+   cartrackVehicles: [],
+   cartrackSnapshots: []
+@@ -216,8 +217,8 @@
+ 
+ async function loadPlatformTripRecords(maxRows = 5000) {
+   const rows = [];
+-  while (rows.length < maxRows) {
+-    const end = Math.min(rows.length + 500, maxRows) - 1;
++  while (rows.length <= maxRows) {
++    const end = Math.min(rows.length + 500, maxRows + 1) - 1;
+     const result = await supabaseClient.from("platform_trip_records").select("*")
+       .in("platform", ["bolt", "uber"])
+       .order("observed_at", { ascending: false }).order("id", { ascending: false })
+@@ -226,7 +227,7 @@
+     if (!result.data?.length) break;
+     rows.push(...result.data);
+   }
+-  return { data: rows, error: null };
++  return { data: rows.slice(0, maxRows), hasMore: rows.length > maxRows, error: null };
+ }
+ 
+ async function loadBackendData() {
+@@ -340,6 +341,7 @@
+   state.vehicleOdometerHistory = state.profile?.role === "admin"
+     ? indexVehicleOdometerHistory(cartrackSnapshotsResult.data || [])
+     : new Map();
++  state.tripHistoryTruncated = tripsResult.hasMore === true;
+   state.tripRecords = (tripsResult.data || []).map(row => ({
+     id: row.id, platform: row.platform || "bolt", sourceTripId: row.source_trip_id, driverId: row.driver_id, vehicleId: row.vehicle_id,
+     driverUuid: row.platform_driver_uuid, vehicleUuid: row.platform_vehicle_uuid, plate: row.vehicle_plate,
+@@ -825,6 +827,7 @@
+   state.applications = [];
+   state.activityEvents = [];
+   state.tripRecords = [];
++  state.tripHistoryTruncated = false;
+   state.uberTripCount = 0;
+   state.cartrackVehicles = [];
+   state.cartrackSnapshots = [];
+@@ -1420,9 +1423,12 @@
+   const timestamp = value => new Date(value).getTime();
+   const allEvents = state.activityEvents.filter(e => e.observedAt && timestamp(e.observedAt) <= now).sort((a,b)=>timestamp(a.observedAt)-timestamp(b.observedAt));
+   const events = allEvents.filter(e => timestamp(e.observedAt)>=range.start && timestamp(e.observedAt)<range.end);
+-  const trips = state.tripRecords.filter(t => {
+-    const time = timestamp(t.finishedAt || t.acceptedAt || t.observedAt);
+-    return (t.platform || "bolt") === "bolt" && time >= range.start && time < range.end;
++  const completedStates = new Set(["completed", "complete", "finished", "success", "successful", "done", "dropped_off"]);
++  const serviceDate = trip => trip.finishedAt || trip.dropoffAt || trip.pickupAt || trip.acceptedAt;
++  const trips = state.tripRecords.filter(trip => {
++    const time = Date.parse(serviceDate(trip));
++    return trip.platform === "bolt" && completedStates.has(String(trip.status ?? "").trim().toLowerCase())
++      && time >= range.start && time < range.end;
+   });
+   const latestByVehicle = new Map();
+   for (const event of allEvents) if(event.vehicleId) latestByVehicle.set(event.vehicleId,event);
+@@ -1454,9 +1460,7 @@
+     }
+   }
+   for(const trip of trips) {
+-    const status=String(trip.status||"").toLowerCase();
+-    if(status && !/(complete|finished|success|done|completed|drop)/.test(status)) continue;
+-    const bucket=bucketFor(localDay(trip.finishedAt || trip.acceptedAt || trip.observedAt));
++    const bucket=bucketFor(localDay(serviceDate(trip)));
+     bucket.trips++;
+     const distance=Number(trip.distance);
+     if(trip.distance != null && trip.distance !== "" && Number.isFinite(distance) && distance >= 0) { bucket.distance+=distance; bucket.distanceCount++; }
+@@ -1876,16 +1880,10 @@
+   const periodLabel = week === "current" ? "Semana atual · segunda a domingo" : week === "previous" ? "Semana anterior · segunda a domingo" : periodDays === 1 ? "Últimas 24 horas" : `Últimos ${periodDays} dias`;
+   const summary = boltActivitySummary(periodDays, Date.now(), week);
+   const cartrackDistance = cartrackDistanceSummary(summary.range);
+-  const completed = trip => {
+-    const status = String(trip.status || "").toLowerCase();
+-    return !status || /(complete|finished|success|done|completed|drop)/.test(status);
+-  };
+-  const completedTrips = summary.trips.filter(completed).length;
+-  const knownDistances = summary.trips.filter(completed).filter(trip => trip.distance != null && trip.distance !== "" && Number.isFinite(Number(trip.distance)) && Number(trip.distance) >= 0).length;
+-  const totalDistance = summary.trips.filter(completed).reduce((sum, trip) => {
+-    const value = trip.distance == null || trip.distance === "" ? NaN : Number(trip.distance);
+-    return Number.isFinite(value) && value >= 0 ? sum + value : sum;
+-  }, 0);
++  const completedTrips = summary.trips.length;
++  const buckets = [...summary.grouped.values()];
++  const knownDistances = buckets.reduce((sum, day) => sum + day.distanceCount, 0);
++  const totalDistance = buckets.reduce((sum, day) => sum + day.distance, 0);
+ 
+   const cartrackByPlate = new Map((state.cartrackVehicles || []).map(item => [
+     String(item.registration || "").toUpperCase(),
+@@ -1894,7 +1892,7 @@
+ 
+   const rows = state.vehicles.map(vehicle => {
+     const latest = summary.latestByVehicle.get(vehicle.id);
+-    const trips = summary.trips.filter(trip => trip.vehicleId === vehicle.id && completed(trip));
++    const trips = summary.trips.filter(trip => trip.vehicleId === vehicle.id);
+     const cartrack = cartrackByPlate.get(String(vehicle.plate || "").toUpperCase());
+     const distance = trips.reduce((sum, trip) => {
+       const value = Number(trip.distance);
+@@ -1932,7 +1930,7 @@
+       ${metric("Cartrack sem registo no Fleet", unmatchedCartrack.length)}
+       ${metric("Leituras Cartrack antigas", staleCartrackRows.length)}
+       ${metric("Eventos Bolt", summary.events.length)}
+-      ${metric("Viagens Bolt", completedTrips)}
++      ${metric("Viagens Bolt concluídas nos registos", completedTrips)}
+       ${metric("Distância Bolt (km)", knownDistances ? totalDistance.toFixed(1) + (knownDistances < completedTrips ? " · Parcial" : "") : "Indisponível")}
+     </section>
+ 
+@@ -1964,7 +1962,8 @@
+ 
+       <article id="activity-bolt" class="panel activity-section" tabindex="-1">
+         <div class="panel-heading"><h2>Atividade Bolt</h2><span class="tag">${escapeHtml(periodLabel)}</span></div>
+-        <p class="section-copy">Dias e semanas em hora de Lisboa. Tempos estimados entre leituras de estado, limitados a 24 horas por intervalo; dependem da cobertura dos dados recebidos. Sem histórico de estados, os tempos ficam indisponíveis; viagens sem estados não significam zero horas online.</p>
++        ${state.tripHistoryTruncated ? '<p role="status">Histórico parcial. O resumo usa os 5 000 registos mais recentes de viagens Uber e Bolt. Podem faltar serviços no período selecionado.</p>' : ''}
++        <p class="section-copy">Dias e semanas em hora de Lisboa. Os totais contam os serviços concluídos com hora registada. A cobertura da importação Bolt no período está por confirmar. Tempos estimados entre leituras de estado, limitados a 24 horas por intervalo; dependem da cobertura dos dados recebidos. Sem histórico de estados, os tempos ficam indisponíveis; viagens sem estados não significam zero horas online.</p>
+         <div class="table-wrap"><table>
+           <thead><tr><th>Dia</th><th>Online</th><th>Em serviço</th><th>Viagens</th><th>Distância</th></tr></thead>
+           <tbody>
+--- a/teste/app.js
++++ b/teste/app.js
+@@ -121,6 +121,7 @@
+   activityPeriodDays: 7,
+   activityWeek: "current",
+   tripRecords: [],
++  tripHistoryTruncated: false,
+   uberTripCount: 0,
+   cartrackVehicles: [],
+   cartrackSnapshots: []
+@@ -216,8 +217,8 @@
+ 
+ async function loadPlatformTripRecords(maxRows = 5000) {
+   const rows = [];
+-  while (rows.length < maxRows) {
+-    const end = Math.min(rows.length + 500, maxRows) - 1;
++  while (rows.length <= maxRows) {
++    const end = Math.min(rows.length + 500, maxRows + 1) - 1;
+     const result = await supabaseClient.from("platform_trip_records").select("*")
+       .in("platform", ["bolt", "uber"])
+       .order("observed_at", { ascending: false }).order("id", { ascending: false })
+@@ -226,7 +227,7 @@
+     if (!result.data?.length) break;
+     rows.push(...result.data);
+   }
+-  return { data: rows, error: null };
++  return { data: rows.slice(0, maxRows), hasMore: rows.length > maxRows, error: null };
+ }
+ 
+ async function loadBackendData() {
+@@ -336,6 +337,7 @@
+     ignition: row.ignition,
+     idling: row.idling
+   }));
++  state.tripHistoryTruncated = tripsResult.hasMore === true;
+   state.tripRecords = (tripsResult.data || []).map(row => ({
+     id: row.id, platform: row.platform || "bolt", sourceTripId: row.source_trip_id, driverId: row.driver_id, vehicleId: row.vehicle_id,
+     driverUuid: row.platform_driver_uuid, vehicleUuid: row.platform_vehicle_uuid, plate: row.vehicle_plate,
+@@ -820,6 +822,7 @@
+   state.applications = [];
+   state.activityEvents = [];
+   state.tripRecords = [];
++  state.tripHistoryTruncated = false;
+   state.uberTripCount = 0;
+   state.cartrackVehicles = [];
+   state.cartrackSnapshots = [];
+@@ -1316,9 +1319,12 @@
+   const timestamp = value => new Date(value).getTime();
+   const allEvents = state.activityEvents.filter(e => e.observedAt && timestamp(e.observedAt) <= now).sort((a,b)=>timestamp(a.observedAt)-timestamp(b.observedAt));
+   const events = allEvents.filter(e => timestamp(e.observedAt)>=range.start && timestamp(e.observedAt)<range.end);
+-  const trips = state.tripRecords.filter(t => {
+-    const time = timestamp(t.finishedAt || t.acceptedAt || t.observedAt);
+-    return (t.platform || "bolt") === "bolt" && time >= range.start && time < range.end;
++  const completedStates = new Set(["completed", "complete", "finished", "success", "successful", "done", "dropped_off"]);
++  const serviceDate = trip => trip.finishedAt || trip.dropoffAt || trip.pickupAt || trip.acceptedAt;
++  const trips = state.tripRecords.filter(trip => {
++    const time = Date.parse(serviceDate(trip));
++    return trip.platform === "bolt" && completedStates.has(String(trip.status ?? "").trim().toLowerCase())
++      && time >= range.start && time < range.end;
+   });
+   const latestByVehicle = new Map();
+   for (const event of allEvents) if(event.vehicleId) latestByVehicle.set(event.vehicleId,event);
+@@ -1350,9 +1356,7 @@
+     }
+   }
+   for(const trip of trips) {
+-    const status=String(trip.status||"").toLowerCase();
+-    if(status && !/(complete|finished|success|done|completed|drop)/.test(status)) continue;
+-    const bucket=bucketFor(localDay(trip.finishedAt || trip.acceptedAt || trip.observedAt));
++    const bucket=bucketFor(localDay(serviceDate(trip)));
+     bucket.trips++;
+     const distance=Number(trip.distance);
+     if(trip.distance != null && trip.distance !== "" && Number.isFinite(distance) && distance >= 0) { bucket.distance+=distance; bucket.distanceCount++; }
+@@ -1768,16 +1772,10 @@
+   const periodLabel = week === "current" ? "Semana atual · segunda a domingo" : week === "previous" ? "Semana anterior · segunda a domingo" : periodDays === 1 ? "Últimas 24 horas" : `Últimos ${periodDays} dias`;
+   const summary = boltActivitySummary(periodDays, Date.now(), week);
+   const cartrackDistance = cartrackDistanceSummary(summary.range);
+-  const completed = trip => {
+-    const status = String(trip.status || "").toLowerCase();
+-    return !status || /(complete|finished|success|done|completed|drop)/.test(status);
+-  };
+-  const completedTrips = summary.trips.filter(completed).length;
+-  const knownDistances = summary.trips.filter(completed).filter(trip => trip.distance != null && trip.distance !== "" && Number.isFinite(Number(trip.distance)) && Number(trip.distance) >= 0).length;
+-  const totalDistance = summary.trips.filter(completed).reduce((sum, trip) => {
+-    const value = trip.distance == null || trip.distance === "" ? NaN : Number(trip.distance);
+-    return Number.isFinite(value) && value >= 0 ? sum + value : sum;
+-  }, 0);
++  const completedTrips = summary.trips.length;
++  const buckets = [...summary.grouped.values()];
++  const knownDistances = buckets.reduce((sum, day) => sum + day.distanceCount, 0);
++  const totalDistance = buckets.reduce((sum, day) => sum + day.distance, 0);
+ 
+   const cartrackByPlate = new Map((state.cartrackVehicles || []).map(item => [
+     String(item.registration || "").toUpperCase(),
+@@ -1786,7 +1784,7 @@
+ 
+   const rows = state.vehicles.map(vehicle => {
+     const latest = summary.latestByVehicle.get(vehicle.id);
+-    const trips = summary.trips.filter(trip => trip.vehicleId === vehicle.id && completed(trip));
++    const trips = summary.trips.filter(trip => trip.vehicleId === vehicle.id);
+     const cartrack = cartrackByPlate.get(String(vehicle.plate || "").toUpperCase());
+     const distance = trips.reduce((sum, trip) => {
+       const value = Number(trip.distance);
+@@ -1824,7 +1822,7 @@
+       ${metric("Cartrack sem registo no Fleet", unmatchedCartrack.length)}
+       ${metric("Leituras Cartrack antigas", staleCartrackRows.length)}
+       ${metric("Eventos Bolt", summary.events.length)}
+-      ${metric("Viagens Bolt", completedTrips)}
++      ${metric("Viagens Bolt concluídas nos registos", completedTrips)}
+       ${metric("Distância Bolt (km)", knownDistances ? totalDistance.toFixed(1) + (knownDistances < completedTrips ? " · Parcial" : "") : "Indisponível")}
+     </section>
+ 
+@@ -1856,7 +1854,8 @@
+ 
+       <article id="activity-bolt" class="panel activity-section" tabindex="-1">
+         <div class="panel-heading"><h2>Atividade Bolt</h2><span class="tag">${escapeHtml(periodLabel)}</span></div>
+-        <p class="section-copy">Dias e semanas em hora de Lisboa. Tempos estimados entre leituras de estado, limitados a 24 horas por intervalo; dependem da cobertura dos dados recebidos. Sem histórico de estados, os tempos ficam indisponíveis; viagens sem estados não significam zero horas online.</p>
++        ${state.tripHistoryTruncated ? '<p role="status">Histórico parcial. O resumo usa os 5 000 registos mais recentes de viagens Uber e Bolt. Podem faltar serviços no período selecionado.</p>' : ''}
++        <p class="section-copy">Dias e semanas em hora de Lisboa. Os totais contam os serviços concluídos com hora registada. A cobertura da importação Bolt no período está por confirmar. Tempos estimados entre leituras de estado, limitados a 24 horas por intervalo; dependem da cobertura dos dados recebidos. Sem histórico de estados, os tempos ficam indisponíveis; viagens sem estados não significam zero horas online.</p>
+         <div class="table-wrap"><table>
+           <thead><tr><th>Dia</th><th>Online</th><th>Em serviço</th><th>Viagens</th><th>Distância</th></tr></thead>
+           <tbody>
+--- a/index.html
++++ b/index.html
+@@ -271,7 +271,7 @@
+     <script src="./trip-conference.js?v=fleet-v1-review1"></script>
+     <script src="./trip-conference-ui.js?v=fleet-v1-review1"></script>
+     <script src="./vehicle-manual-odometer.js?v=9"></script>
+-    <script src="./app.js?v=fleet-v1-bolt-preview"></script>
++    <script src="./app.js?v=fleet-v1-semana"></script>
+     <script src="./uber-activity-view.js?v=v9-driver-status-only"></script>
+   </body>
+ </html>
+--- a/teste/index.html
++++ b/teste/index.html
+@@ -158,7 +158,7 @@
+     <script src="./native-shift-ui.js?v=fleet-v1-review1"></script>
+     <script src="./trip-conference.js?v=fleet-v1-review1"></script>
+     <script src="./trip-conference-ui.js?v=fleet-v1-review1"></script>
+-    <script src="./app.js?v=fleet-v1-bolt-preview"></script>
++    <script src="./app.js?v=fleet-v1-semana"></script>
+     <script src="../uber-activity-view.js?v=v9-driver-status-only"></script>
+   </body>
+ </html>
+--- a/tests/activity-periods.test.cjs
++++ b/tests/activity-periods.test.cjs
+@@ -9,5 +9,19 @@
+  c.state.activityEvents=[{vehicleId:'v',status:'busy',observedAt:'2026-11-08T23:30:00Z'},{vehicleId:'v',status:'offline',observedAt:'2026-11-09T01:00:00Z'}];r=c.boltActivitySummary(7,now,'current');assert.equal(r.serviceMinutes,60);
+  c.state.activityEvents=[];c.state.tripRecords=[{platform:'bolt',status:'completed',finishedAt:'2026-11-09T01:00:00Z',distance:10},{platform:'bolt',status:'cancelled',finishedAt:'2026-11-09T02:00:00Z',distance:50},{platform:'bolt',status:'completed',finishedAt:'2026-11-02T01:00:00Z',distance:7}];
+  r=c.boltActivitySummary(7,now,'current');assert.equal(r.grouped.get('2026-11-09').trips,1);assert.equal(r.grouped.get('2026-11-09').distance,10);r=c.boltActivitySummary(7,now,'previous');assert.equal(r.grouped.get('2026-11-02').distance,7);
++ // The request/import instant is independent of the actual service and must not allocate a week.
++ const at='2026-11-08T23:59:59Z', next='2026-11-09T00:00:00Z';
++ c.state.tripRecords=[
++   {platform:'bolt',status:'completed',pickupAt:at,observedAt:next,distance:3},
++   {platform:'bolt',status:'finished',dropoffAt:at,acceptedAt:'2026-11-01T22:00:00Z',distance:7},
++   {platform:'bolt',status:'completed',finishedAt:next,distance:2},
++   {platform:'bolt',status:'completed',observedAt:at,distance:40},
++   ...[null,'','unsuccessful','not_completed','dropoff_cancelled'].map(status=>({platform:'bolt',status,finishedAt:at,distance:40})),
++   {platform:'uber',status:'completed',finishedAt:at,distance:20}
++ ];
++ r=c.boltActivitySummary(7,now,'previous');
++ assert.equal(r.grouped.get('2026-11-08')?.trips,2,'Only dated, completed Bolt services belong to the week');
++ assert.equal(r.grouped.get('2026-11-08').distance,10);
++ assert.equal(c.boltActivitySummary(7,now,'current').grouped.get('2026-11-09').trips,1);
+  console.log(file+': PASS Lisbon weeks/DST, midnight split, boundary clipping, cancelled trips and matching daily distances.');
+ }
+--- a/tests/trip-conference-integration.test.cjs
++++ b/tests/trip-conference-integration.test.cjs
+@@ -34,6 +34,14 @@
+   return {c,queries,inputs,click,screen,signIn:id=>authChanged('SIGNED_IN',{user:{id}}),signOut:()=>authChanged('SIGNED_OUT'),render:()=>vm.runInContext('tripConferencePortal.render()',c)};
+ }
+ for(const file of ['app.js','teste/app.js']){
++  test(file+': the Bolt summary discloses a truncated shared history and clears the notice on logout',()=>{
++    const s=setup(file);
++    s.c.state.tripHistoryTruncated=true;
++    s.c.renderActivity();
++    assert.match(s.c.selectors.content.innerHTML,/Histórico parcial\. O resumo usa os 5 000/);
++    s.signOut();
++    assert.equal(s.c.state.tripHistoryTruncated,false);
++  });
+   test(file+': switching accounts discards the old portal before restoring the new account',()=>{
+     const s=setup(file);
+     s.c.state.documents=[{id:'sample-doc'}];
+--- a/tests/trip-pagination.test.cjs
++++ b/tests/trip-pagination.test.cjs
+@@ -6,7 +6,7 @@
+ (async () => {
+   for (const file of ['app.js', 'teste/app.js']) {
+     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+-    for (const [total, serverCap, expected] of [[1719, 1000, 1719], [1719, 100, 1719], [0, 1000, 0], [5100, 1000, 5000]]) {
++    for (const [total, serverCap, expected] of [[1719, 1000, 1719], [1719, 100, 1719], [0, 1000, 0], [5000, 1000, 5000], [5001, 100, 5000], [5100, 1000, 5000]]) {
+       const calls = [];
+       const rows = Array.from({ length: total }, (_, id) => ({ id }));
+       const client = { from(table) {
+@@ -19,6 +19,7 @@
+       const result = await context.loadPlatformTripRecords();
+       assert.equal(result.error, null);
+       assert.equal(result.data.length, expected);
++      assert.equal(result.hasMore, total > expected);
+       assert.equal(new Set(result.data.map(row => row.id)).size, expected);
+       if (expected) assert.equal(result.data.at(-1).id, expected - 1);
+       assert.ok(calls.every(([start, end]) => end - start < 500));

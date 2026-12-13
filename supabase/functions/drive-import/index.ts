@@ -1,39 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolveDriveDocumentOwner } from "../drive-document-owner.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS"
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "private, no-store"
 };
-
-const TYPES = ["DUA", "Seguro", "Carta Verde", "IPO", "Licença TVDE", "Carta de Condução", "Cartão de Cidadão", "Contrato", "Outros"];
-
-function normalize(value: string) {
-  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s-]/g, " ").replace(/\s+/g, " ").trim();
-}
-function plate(value: string) { return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
-
-function classify(name: string) {
-  const text = normalize(name);
-  const type =
-    TYPES.find(item => text.includes(normalize(item))) ||
-    (text.includes("ipo") ? "IPO" :
-     text.includes("seguro") || text.includes("apolice") ? "Seguro" :
-     text.includes("carta verde") ? "Carta Verde" :
-     text.includes("licenca") || text.includes("tvde") ? "Licença TVDE" :
-     text.includes("cartao cidadao") ? "Cartão de Cidadão" :
-     text.includes("carta conducao") ? "Carta de Condução" :
-     text.includes("dua") || text.includes("livrete") ? "DUA" : "Outros");
-
-  const dates = [
-    name.match(/(?:^|[^0-9])(20\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?:[^0-9]|$)/),
-    name.match(/(?:^|[^0-9])(0[1-9]|[12]\d|3[01])[-_](0[1-9]|1[0-2])[-_](20\d{2})(?:[^0-9]|$)/)
-  ];
-  const expiryDate = dates[0] ? `${dates[0][1]}-${dates[0][2]}-${dates[0][3]}` :
-    dates[1] ? `${dates[1][3]}-${dates[1][2]}-${dates[1][1]}` : null;
-
-  return { type, expiryDate };
-}
 
 async function token(serviceAccount: any) {
   const now = Math.floor(Date.now() / 1000);
@@ -62,18 +35,31 @@ async function driveGet(accessToken: string, url: string) {
   return response.json();
 }
 
+function reply(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+class ImportAuthorizationError extends Error {}
+
 Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (request.method !== "POST") return reply({ ok: false, error: "Método não permitido." }, 405);
   try {
     const auth = request.headers.get("Authorization");
     if (!auth?.startsWith("Bearer ")) return new Response(JSON.stringify({ ok: false, error: "Sessão não autorizada." }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error("Sessão inválida.");
-
-    const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
-    if (profile?.role !== "admin") return new Response(JSON.stringify({ ok: false, error: "Apenas o administrador pode importar documentos." }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const bearer = auth.slice(7);
+    let actorId: string | null = null;
+    async function requireActiveAdmin() {
+      const { data, error } = await supabase.auth.getUser(bearer);
+      const user = data?.user;
+      if (error || !user?.id || (actorId !== null && actorId !== user.id)) throw new ImportAuthorizationError();
+      const { data: profile, error: profileError } = await supabase.from("profiles").select("role,status").eq("id", user.id).single();
+      if (profileError || profile?.role !== "admin" || profile.status !== "Ativo") throw new ImportAuthorizationError();
+      actorId = user.id;
+      return user.id;
+    }
+    const userId = await requireActiveAdmin();
 
     const body = await request.json();
     const fileId = String(body.fileId || "").trim();
@@ -82,46 +68,59 @@ Deno.serve(async request => {
     const serviceAccountJson = Deno.env.get("GOOGLE_SERVICE_ACCOUNT_JSON");
     if (!serviceAccountJson) throw new Error("Google Drive ainda não está configurado no servidor.");
 
+    await requireActiveAdmin();
     const accessToken = await token(JSON.parse(serviceAccountJson));
+    await requireActiveAdmin();
     const metadata = await driveGet(accessToken, "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?fields=id,name,mimeType,webViewLink,trashed");
 
+    await requireActiveAdmin();
+    if (metadata.id !== fileId) throw new Error("Identidade do ficheiro inesperada.");
     if (metadata.trashed) throw new Error("O ficheiro está no lixo do Google Drive.");
 
-    const classification = classify(metadata.name);
-    const { data: vehicles, error: vehicleError } = await supabase.from("vehicles").select("id,plate");
+    const { data: vehicles, count: vehicleCount, error: vehicleError } = await supabase.from("vehicles").select("id,plate", { count: "exact" });
     if (vehicleError) throw vehicleError;
-    const { data: drivers, error: driverError } = await supabase.from("drivers").select("id,full_name,name");
+    const { data: drivers, count: driverCount, error: driverError } = await supabase.from("drivers").select("id,full_name,name", { count: "exact" });
     if (driverError) throw driverError;
+    if (!Array.isArray(vehicles) || !Array.isArray(drivers) ||
+        vehicleCount !== vehicles.length || driverCount !== drivers.length) {
+      throw new Error("Cadastro de viaturas ou motoristas incompleto; importação suspensa.");
+    }
 
-    const normalizedName = plate(metadata.name);
-    const vehicle = (vehicles || []).find((item: any) => normalizedName.includes(plate(item.plate)));
-    const normalizedText = normalize(metadata.name);
-    const driver = (drivers || [])
-      .filter((item: any) => item.full_name || item.name)
-      .sort((a: any, b: any) => String(b.full_name || b.name).length - String(a.full_name || a.name).length)
-      .find((item: any) => normalizedText.includes(normalize(item.full_name || item.name)));
+    const classification = resolveDriveDocumentOwner(metadata.name, vehicles || [], drivers || []);
+    const { vehicleId, driverId } = classification;
 
-    const privateKeywords = ["contrato", "contratacao", "prestacao", "cartao cidadao", "carta conducao"];
-    const isPrivate = Boolean(driver && (classification.type === "Contrato" || privateKeywords.some(k => normalizedText.includes(k))));
-    const vehicleId = isPrivate ? null : vehicle?.id || null;
-    const driverId = isPrivate ? driver?.id || null : null;
-
-    const { data: existing } = await supabase.from("documents").select("id").eq("drive_file_id", fileId).maybeSingle();
+    await requireActiveAdmin();
+    const { data: existing, error: existenceError } = await supabase.from("documents").select("id").eq("drive_file_id", fileId).maybeSingle();
+    if (existenceError) throw existenceError;
+    await requireActiveAdmin();
     if (existing?.id) return new Response(JSON.stringify({ ok: true, duplicate: true, documentId: existing.id }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-    const { data: saved, error } = await supabase.from("documents").insert({
-      name: metadata.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
-      document_type: classification.type,
-      expiry_date: classification.expiryDate,
-      original_file_name: metadata.name,
-      mime_type: metadata.mimeType,
-      drive_file_id: metadata.id,
-      drive_web_view_link: metadata.webViewLink || null,
-      vehicle_id: vehicleId,
-      driver_id: driverId,
-      uploaded_by: user.id
-    }).select("id").single();
-    if (error) throw error;
+    let saved: { id?: string } | null = null;
+    let error: unknown;
+    try {
+      ({ data: saved, error } = await supabase.from("documents").insert({
+        name: metadata.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim(),
+        document_type: classification.type,
+        expiry_date: classification.expiryDate,
+        original_file_name: metadata.name,
+        mime_type: metadata.mimeType,
+        drive_file_id: metadata.id,
+        drive_web_view_link: metadata.webViewLink || null,
+        vehicle_id: vehicleId,
+        driver_id: driverId,
+        uploaded_by: userId
+      }).select("id").single());
+    } catch (writeError) {
+      error = writeError;
+    }
+    await requireActiveAdmin();
+    if (error || !saved?.id) {
+      // The write may have committed even if the response was lost. Never retry it here.
+      const { data: recovered, error: recoveryError } = await supabase.from("documents").select("id").eq("drive_file_id", fileId).maybeSingle();
+      await requireActiveAdmin();
+      if (recoveryError || !recovered?.id) throw new Error("Gravação não confirmada.");
+      return reply({ ok: true, duplicate: true, documentId: recovered.id });
+    }
 
     return new Response(JSON.stringify({
       ok: true,
@@ -129,7 +128,8 @@ Deno.serve(async request => {
       classification: { type: classification.type, expiryDate: classification.expiryDate, vehicleId, driverId }
     }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (error) {
-    console.error(error);
-    return new Response(JSON.stringify({ ok: false, error: error?.message || "Erro na importação." }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    if (error instanceof ImportAuthorizationError) return reply({ ok: false, error: "Autorização administrativa inválida." }, 403);
+    console.error("Document import failed.");
+    return reply({ ok: false, error: "Erro na importação." }, 500);
   }
 });

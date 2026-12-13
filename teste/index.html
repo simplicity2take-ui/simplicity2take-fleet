@@ -5,10 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Teste · Simplicity2Take Fleet</title>
     <meta name="robots" content="noindex,nofollow" />
-    <link rel="stylesheet" href="../styles.css?v=v63-native-shifts" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script>window.pdfjsLib && (window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js');</script>
+    <link rel="stylesheet" href="../styles.css?v=v64-mobile-grid" />
     <link rel="stylesheet" href="./native-shift.css?v=1">
+    <link rel="stylesheet" href="../fleet-modern.css?v=20261212-2" />
 </head>
   <body>
     <div class="pilot-banner" role="note">Piloto de turnos · acesso por ativação do administrador · registos identificados como teste.</div>
@@ -17,7 +16,9 @@
         <div class="logo large">
           <img src="../simplicity2take-logo.jpeg" alt="Simplicity2Take" />
         </div>
+        <p class="eyebrow fleet-login-kicker">Portal de gestão</p>
         <h1 id="loginTitle">Fleet · Versão de teste</h1>
+        <p class="fleet-login-copy">Turnos, viaturas e documentos num só lugar.</p>
 
         <form class="login-form" id="loginForm">
           <label>
@@ -72,8 +73,9 @@
 
     <div class="app-shell hidden" id="appShell">
       <aside class="sidebar" aria-label="Menu lateral">
-        <div class="logo">
-          <img src="../simplicity2take-logo.jpeg" alt="Simplicity2Take" />
+        <div class="logo fleet-brand">
+          <img src="../simplicity2take-logo.jpeg" alt="" />
+          <span class="fleet-brand-text"><strong>Simplicity2take</strong><small>FLEET · GESTÃO</small></span>
         </div>
         <nav class="side-nav" id="sideNav" aria-label="Navegação principal"></nav>
         <div class="session-card">
@@ -102,7 +104,7 @@
       </main>
     </div>
 
-    <dialog id="entityModal">
+    <dialog id="entityModal" aria-labelledby="modalTitle">
       <form method="dialog" class="modal-card" id="entityForm">
         <div class="modal-heading">
           <div>
@@ -150,14 +152,18 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-    <script src="../smartdocs-reader.js?v=v4-pdf-loader"></script>
+    <script src="../smartdocs-reader.js?v=fleet-v1-pdf-module-4"></script>
+    <script src="../cartrack-odometer.js?v=2"></script>
     <script src="../cartrack-ignition.js?v=v3-day"></script>
-    <script src="./shift-mileage.js?v=v1"></script>
-    <script src="./native-shifts.js?v=1"></script>
-    <script src="./native-shift-ui.js?v=2"></script>
-    <script src="./trip-conference.js?v=2"></script>
-    <script src="./trip-conference-ui.js?v=3"></script>
-    <script src="./app.js?v=v66-conference-autoload"></script>
+    <script src="../fleet-mileage-report.js?v=1"></script>
+    <script src="./shift-mileage.js?v=fleet-v1-history-integrity"></script>
+    <script src="./native-shifts.js?v=fleet-v1-review1"></script>
+    <script src="./native-shift-ui.js?v=fleet-v1-review1"></script>
+    <script src="./trip-conference.js?v=fleet-v1-review1"></script>
+    <script src="./trip-conference-ui.js?v=fleet-v1-review1"></script>
+    <script src="../document-upload-recovery.js?v=1"></script>
+    <script src="./app.js?v=fleet-v1-mileage-report"></script>
     <script src="../uber-activity-view.js?v=v9-driver-status-only"></script>
-  </body>
+      <script src="../fleet-modern-ui.js?v=20261212-2"></script>
+</body>
 </html>

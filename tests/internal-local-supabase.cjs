@@ -93,7 +93,7 @@ async function exerciseRecovery(actors,companyId,doc){
     try{docker(['pg_restore','--use-list='+listPath,'-h','127.0.0.1','-U','postgres','-d',targetName,'--exit-on-error','--no-owner'],fs.readFileSync(backup));}finally{docker(['rm','-f',listPath]);}
     for(const table of tables)assert.equal(snapshot(targetSql,table),original[table],'restore mismatch '+table);
     const post=targetFile('docs/internal-v1-postflight.sql').split('\n').map(line=>line.split('\t'));
-    assert.equal(post.length,23);assert.ok(post.every(r=>r[1]==='t'),'restored catalogue check failed');
+    assert.equal(post.length,24);assert.ok(post.every(r=>r[1]==='t'),'restored catalogue check failed');
     const visible=(actor)=>JSON.parse(targetSql("set role authenticated; select set_config('request.jwt.claim.sub',"+uuid(actor.id)+"::text,false); select coalesce(jsonb_agg(doc order by doc->>'id'),'[]'::jsonb) from public.s2t_list_internal_documents() as d(doc)").split('\n').at(-1));
     assert.deepEqual(visible(actors[0]).map(r=>r.id).sort(),[companyId,doc].sort());
     assert.deepEqual(visible(actors[1]),[]);
@@ -124,7 +124,7 @@ async function exerciseRecovery(actors,companyId,doc){
     for(const entry of index)assert.equal(sha256(fs.readFileSync(path.join(restored,entry.name))),entry.sha256);
     fs.appendFileSync(path.join(archive,index[0].name),'corrupted');
     assert.throws(()=>restoreOne(index[0]),/file checksum mismatch/);
-    console.log('PASS disposable PostgreSQL logical backup: 21 application tables, 23 catalogue checks, restored permissions/revisions, synthetic file SHA-256 integrity and corruption rejection.');
+    console.log('PASS disposable PostgreSQL logical backup: 21 application tables, 24 catalogue checks, restored permissions/revisions, synthetic file SHA-256 integrity and corruption rejection.');
   }finally{
     try{if(created)sql('drop database '+targetName);}
     finally{fs.rmSync(tmp,{recursive:true,force:true});}
@@ -150,7 +150,7 @@ async function main(){
   assert.equal(dataRows.length,19);assert.ok(dataRows.every(row=>row[1]!=='block'||row[2]==='0'),'baseline data blocked');
   for(const name of manifest.reviewedSql)file(name);
   for(const name of manifest.candidateMigrations)file('supabase/migrations/'+name);
-  checks('docs/internal-v1-postflight.sql',23);
+  checks('docs/internal-v1-postflight.sql',24);
   sql("notify pgrst, 'reload schema'");
   // PostgREST's cache reload is asynchronous.
   let ready=false;
@@ -357,6 +357,6 @@ async function main(){
   await require('./internal-driver-deno.cjs')({api,anonKey:config.ANON_KEY,serviceKey:config.SERVICE_ROLE_KEY,sql,newUser,admin,inactive,driver,request});
   console.log('PASS real Data API: Bolt service-only reservation/apply, busy state, receipt recovery, rollback, cancellation and inactive driver preservation.');
   console.log('PASS real Data API: shift allowlist, QR recognition, idempotent start/end, exclusivity, isolation, administrative closure, lifecycle restrictions, archive/history and new vehicle.');
-  console.log('PASS disposable local Supabase: 55 catalogue, 19 data and 23 postflight checks; real Auth tokens, RLS, direct ID isolation, grant reassignment and stale-save rejection.');
+  console.log('PASS disposable local Supabase: 55 catalogue, 19 data and 24 postflight checks; real Auth tokens, RLS, direct ID isolation, grant reassignment and stale-save rejection.');
 }
 main().catch(error=>{console.error('Local Supabase validation failed:',error.message);process.exitCode=1;});

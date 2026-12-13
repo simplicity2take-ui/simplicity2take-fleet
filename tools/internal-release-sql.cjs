@@ -41,7 +41,8 @@ module.exports = Object.freeze({
     '20261210170000_internal_active_admin_boundary.sql',
     '20261210180000_internal_shift_admin_boundary.sql',
     '20261212190000_internal_document_upload_reservations.sql',
-    '20261212200000_internal_drive_folder_reservations.sql'
+    '20261212200000_internal_drive_folder_reservations.sql',
+    '20261213020847_internal_document_viewer_read_boundary.sql'
   ])
 });
 

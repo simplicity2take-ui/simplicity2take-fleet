@@ -4,6 +4,7 @@
 with boundaries(table_name,policy_name) as (
   values ('vehicles','s2t internal vehicle read boundary'),
          ('documents','s2t document read boundary'),
+         ('document_viewers','s2t internal viewer read boundary'),
          ('driver_shift_sessions','s2t internal native shift read boundary'),
          ('platform_trip_records','s2t internal platform trip read boundary'),
          ('platform_activity_events','s2t internal platform activity read boundary')

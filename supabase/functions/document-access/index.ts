@@ -3,7 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 // One exact HTTPS origin per deployment. The default preserves existing clients;
 // a deliberately invalid setting omits CORS rather than allowing any origin.
 const configuredOrigin = Deno.env.get("FLEET_ALLOWED_ORIGIN") ?? "https://fleet.simplicity2take.com";
-const fleetCorsOrigin = (() => {
+const fleetCorsOrigin = ((): Record<string, string> => {
   try {
     const url = new URL(configuredOrigin);
     if (url.protocol === "https:" && !url.hostname.includes("*") && url.origin === configuredOrigin) {

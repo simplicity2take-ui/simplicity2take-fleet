@@ -163,7 +163,7 @@ async function loadBackendData() {
     supabaseClient.from("platform_activity_events").select("*").eq("platform", "bolt").order("observed_at", { ascending: false }).limit(5000),
     loadPlatformTripRecords(),
     supabaseClient.from("cartrack_vehicles").select("*").order("registration"),
-    supabaseClient.from("cartrack_vehicle_snapshots").select("*").order("observed_at", { ascending: false }).limit(5000),
+    supabaseClient.from("cartrack_vehicle_snapshots").select("*",{count:"exact"}).order("observed_at", { ascending: false }).limit(5000),
     supabaseClient.from("platform_trip_records").select("id", { count: "exact", head: true }).eq("platform", "uber")
   ]);
 
@@ -250,6 +250,7 @@ async function loadBackendData() {
     eventTs: CartrackOdometer.currentEventTime(row, ShiftMileage.timestamp),
     lastSyncedAt: row.last_synced_at
   }));
+  state.cartrackSnapshotsTruncated = cartrackSnapshotsResult.count !== (cartrackSnapshotsResult.data || []).length;
   state.cartrackSnapshots = (cartrackSnapshotsResult.data || []).map(row => ({
     registration: row.registration,
     vehicleId: row.vehicle_id,
@@ -751,6 +752,7 @@ function clearPortalSession() {
   state.uberTripCount = 0;
   state.cartrackVehicles = [];
   state.cartrackSnapshots = [];
+  state.cartrackSnapshotsTruncated = false;
   selectors.appShell.classList.add("hidden");
   selectors.content.innerHTML = "";
   const qrModal = document.querySelector("#qrModal");
@@ -1692,6 +1694,45 @@ async function loadCartrackIgnitionHistory() {
   if (state.activeView === "activity" && state.sessionUserId === userId && state.profile?.role === "admin") renderActivity();
 }
 
+function renderFleetMileageReport(report, periodLabel) {
+  const fmt = n => n === null || !Number.isFinite(n) ? "—" : n.toLocaleString("pt-PT", {minimumFractionDigits:1,maximumFractionDigits:1});
+  const observed = r => r.identityConflict || r.invalid
+    ? '<span class="tag expiring">Rever leituras</span>'
+    : r.observedKm === null ? "Sem leituras suficientes" : fmt(r.observedKm);
+  const category = (r, field) => r.observedKm === null ? "—" : fmt(r[field]);
+  const reported = (r, platform) => r[platform+"ReportedKm"] === null ? "—" :
+    fmt(r[platform+"ReportedKm"]) + (r[platform+"DistanceCount"] < r[platform+"Trips"] ? " · Parcial" : "");
+  const row = (r, daily) => `<tr>${daily ? '<td>'+escapeHtml(r.day)+'</td>' : ''}
+    <td><strong>${escapeHtml(r.plate)}</strong>${r.tripConflict ? '<br><span class="tag expiring">Rever viagens</span>' : ''}</td>
+    <td>${observed(r)}</td><td>${category(r,"pickupKm")}</td><td>${category(r,"passengerKm")}</td>
+    <td>${category(r,"unsplitServiceKm")}</td><td>${category(r,"unknownKm")}</td>
+    ${daily ? '' : '<td>'+category(r,"crossDayKm")+'</td>'}
+    <td>${reported(r,"uber")}</td><td>${reported(r,"bolt")}</td></tr>`;
+  const table = (rows,daily) => `<div class="table-wrap"><table><thead><tr>${daily?'<th>Dia</th>':''}<th>Matrícula</th>
+    <th>Cartrack observado (km)</th><th>Recolha</th><th>Com cliente</th><th>Serviço sem divisão</th><th>Por classificar</th>
+    ${daily?'':'<th>Entre dias¹</th>'}<th>Uber reportado</th><th>Bolt reportado</th></tr></thead>
+    <tbody>${rows.map(r=>row(r,daily)).join("") || '<tr><td colspan="9">Sem dados verificáveis neste período.</td></tr>'}</tbody>
+    ${daily || !rows.length ? '' : '<tfoot>'+row(report.total,false)+'</tfoot>'}</table></div>`;
+  return `<article id="activity-mileage-report" class="panel activity-section" tabindex="-1">
+    <div class="panel-heading"><h2>Conferência de quilómetros</h2><span class="tag">${escapeHtml(periodLabel)}</span></div>
+    <section class="status-strip">
+      ${metric("Cartrack observado (km)",fmt(report.total.observedKm))}
+      ${metric("Em serviço comprovado (km)",category(report.total,"serviceKm"))}
+      ${metric("Por classificar (km)",category(report.total,"unknownKm"))}
+      ${metric("Online sem serviço","Indisponível")}
+      ${metric("Offline","Indisponível")}
+    </section>
+    <p class="section-copy">A distância real provém do odómetro Cartrack. Só é classificada quando todo o intervalo entre leituras cabe num serviço Uber ou Bolt confirmado. O restante fica por classificar. As distâncias reportadas pelas plataformas são informação separada e nunca são somadas aos quilómetros Cartrack.</p>
+    <p class="section-copy">Os registos disponíveis não provam cobertura integral do período nem os estados online/offline das duas plataformas. Um zero em serviço representa apenas ausência de quilómetros comprovados. Não se preenchem falhas com estimativas ou fichas manuais.</p>
+    ${state.cartrackSnapshotsTruncated || state.tripHistoryTruncated ? '<p role="status">Amostra limitada de leituras ou viagens. Podem faltar dados no período selecionado.</p>' : ''}
+    ${report.unmatchedTrips || report.conflictingTrips ? '<p role="status">Viagens sem associação confirmada: '+report.unmatchedTrips+' · Referências contraditórias: '+report.conflictingTrips+'. Não atribuídas a quilómetros em serviço.</p>' : ''}
+    <h3>Totais por matrícula no período</h3>${table(report.vehicles,false)}
+    <p class="section-copy">¹ Quilómetros entre duas datas de Lisboa fazem parte do total do período, mas não são distribuídos artificialmente pelos dias. Serviço sem divisão: intervalo inclui recolha e cliente sem leitura na passagem entre fases.</p>
+    <details open><summary><strong>Detalhe diário · hora de Lisboa</strong></summary>${table(report.days,true)}</details>
+    <p class="section-copy">Uber/Bolt reportado: viagens concluídas agrupadas pela data de conclusão. Reportado não é odómetro; a distância pode estar incompleta.</p>
+  </article>`;
+}
+
 function renderActivity() {
   selectors.pageTitle.textContent = "Utilização da Frota";
 
@@ -1701,6 +1742,7 @@ function renderActivity() {
   const periodLabel = week === "current" ? "Semana atual · segunda a domingo" : week === "previous" ? "Semana anterior · segunda a domingo" : periodDays === 1 ? "Últimas 24 horas" : `Últimos ${periodDays} dias`;
   const summary = boltActivitySummary(periodDays, Date.now(), week);
   const cartrackDistance = cartrackDistanceSummary(summary.range);
+  const mileageReport = FleetMileageReport.build({range:summary.range,snapshots:state.cartrackSnapshots,trips:state.tripRecords,vehicles:state.vehicles});
   const completedTrips = summary.trips.length;
   const buckets = [...summary.grouped.values()];
   const knownDistances = buckets.reduce((sum, day) => sum + day.distanceCount, 0);
@@ -1742,12 +1784,13 @@ function renderActivity() {
       <a href="#activity-turns"><strong>Turnos</strong><span>Entradas, saídas e quilómetros</span></a>
       <a href="#activity-uber"><strong>Uber</strong><span>Viagens e matrículas importadas</span></a>
       <a href="#activity-bolt"><strong>Bolt</strong><span>Atividade e viagens da plataforma</span></a>
+      <a href="#activity-mileage-report"><strong>Quilómetros</strong><span>Conferência diária e semanal</span></a>
       <a href="#activity-cartrack"><strong>Cartrack</strong><span>Leituras e histórico da viatura</span></a>
     </nav>
 
     <section class="status-strip">
       ${metric("Viaturas Cartrack", (state.cartrackVehicles || []).length)}
-      ${metric("Km Cartrack observados", cartrackDistance.total === null ? "—" : cartrackDistance.total.toFixed(1))}
+      ${metric("Km Cartrack observados", mileageReport.total.observedKm === null ? "—" : mileageReport.total.observedKm.toFixed(1))}
       ${metric("Cartrack sem registo no Fleet", unmatchedCartrack.length)}
       ${metric("Leituras Cartrack antigas", staleCartrackRows.length)}
       ${metric("Eventos Bolt", summary.events.length)}
@@ -1756,6 +1799,7 @@ function renderActivity() {
     </section>
 
     <section class="content-grid">
+      ${renderFleetMileageReport(mileageReport,periodLabel)}
       <article id="activity-cartrack" class="panel activity-section" tabindex="-1">
         <div class="panel-heading">
           <h2>Última leitura das viaturas</h2>
@@ -1795,8 +1839,8 @@ function renderActivity() {
         </table></div>
       </article>
       <article class="panel">
-        <div class="panel-heading"><h2>Quilómetros Cartrack por dia</h2><span class="tag">${escapeHtml(periodLabel)}</span></div>
-        <p class="section-copy">Distância observada entre a primeira e a última leitura de cada viatura no dia, em hora de Lisboa. A soma do período pode ser parcial: não inclui quilómetros antes da primeira ou depois da última leitura. Uma só leitura não permite calcular distância.</p>
+        <div class="panel-heading"><h2>Leituras de odómetro por dia</h2><span class="tag">${escapeHtml(periodLabel)}</span></div>
+        <p class="section-copy">Detalhe das primeiras e últimas leituras dentro de cada dia, em Lisboa. A conferência acima também conta intervalos válidos entre dias no total do período. Este detalhe não inclui esses intervalos; uma única leitura não permite calcular distância.</p>
         <div class="table-wrap"><table><thead><tr><th>Dia</th><th>Viatura</th><th>Primeira leitura</th><th>Última leitura</th><th>Leituras</th><th>Km observados</th></tr></thead>
         <tbody>${cartrackDistance.rows.map(row=>`<tr><td>${escapeHtml(row.day)}</td><td><strong>${escapeHtml(row.registration)}</strong></td><td>${new Date(row.firstAt).toLocaleTimeString("pt-PT",{timeZone:"Europe/Lisbon"})}<br>${row.firstOdometer.toFixed(1)} km</td><td>${new Date(row.lastAt).toLocaleTimeString("pt-PT",{timeZone:"Europe/Lisbon"})}<br>${row.lastOdometer.toFixed(1)} km</td><td>${row.count}</td><td>${row.distance === null ? `<span class="tag expiring">${row.invalid ? "Rever odómetro" : "Leituras insuficientes"}</span>` : row.distance.toFixed(1)+" km"}</td></tr>`).join("") || '<tr><td colspan="6">Sem leituras Cartrack neste período.</td></tr>'}</tbody></table></div>
       </article>

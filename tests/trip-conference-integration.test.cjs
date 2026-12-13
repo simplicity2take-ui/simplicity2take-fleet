@@ -1,7 +1,7 @@
 // Executes the real app factory, event handler and activity renderer with a read-only client.
 // No browser, network, credentials or production writes are involved.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const TripConference=require('../trip-conference.js'),ShiftMileage=require('../shift-mileage.js');
+const TripConference=require('../trip-conference.js'),ShiftMileage=require('../shift-mileage.js'),FleetMileageReport=require('../fleet-mileage-report.js');
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#039;','"':'&quot;'}[c]));
 const fixtures={drivers:[{id:'driver',full_name:'Motorista sintético',bolt_driver_uuid:'bd'}],vehicles:[{id:'vehicle',plate:'AA-00-AA',bolt_vehicle_uuid:'bv'}],platform_trip_records:[{id:'trip',platform:'bolt',source_trip_id:'source',driver_id:'driver',vehicle_id:'vehicle',platform_driver_uuid:'bd',platform_vehicle_uuid:'bv',vehicle_plate:'AA-00-AA',order_status:'completed',accepted_at:'2026-11-10T09:00:00Z',finished_at:'2026-11-10T10:00:00Z'}],vehicle_shift_events:[],driver_shift_sessions:[]};
 function setup(file,page){
@@ -12,12 +12,12 @@ function setup(file,page){
     const q={select(){return q},in(){return q},order(){return q},or(value){query.filter=value;return q},gte(){return q},lt(){return q},range:async(a,b)=>page?page(table,a,b):{data:fixtures[table].slice(a,b+1),count:fixtures[table].length}};return q;
   }};
   const screen = {hidden:false};
-  const c={location:{reload(){screen.reloads=(screen.reloads||0)+1;}},Date,Intl,Map,Set,Number,Math,Promise,TripConference,ShiftMileage,console,
+  const c={location:{reload(){screen.reloads=(screen.reloads||0)+1;}},Date,Intl,Map,Set,Number,Math,Promise,TripConference,ShiftMileage,FleetMileageReport,console,
     state:{profile:{id:'admin',role:'admin',status:'Ativo'},sessionUserId:'admin',activeView:'activity',vehicles:[],cartrackVehicles:[]},
     selectors:{pageTitle:{},content:{},appShell:{classList:{add(){screen.hidden=true;},remove(){screen.hidden=false;}}},loginPassword:{},loginScreen:{classList:{remove(){},add(){}}}},
     document:{querySelector:s=>inputs[s]||null,addEventListener:(name,fn)=>handlers[name]=fn},
     escapeHtml:esc,heading:()=>'',metric:()=>'',emptyRow:()=>'',supabaseClient:client,
-    nativeShiftPortal:{adminPanel:()=>'',clear(){},load:async()=>{}},boltActivitySummary:()=>({trips:[],events:[],grouped:new Map(),latestByVehicle:new Map()}),
+    nativeShiftPortal:{adminPanel:()=>'',clear(){},load:async()=>{}},boltActivitySummary:()=>({trips:[],events:[],grouped:new Map(),latestByVehicle:new Map(),range:{start:Date.parse('2026-11-10T00:00:00Z'),end:Date.parse('2026-11-11T00:00:00Z')}}),
     isVehicleQrMode:()=>false,closeDocumentPreview:null,documentBlobCache:new Map()};
   c.currentUser=()=>c.state.profile;c.window=c;vm.createContext(c);
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../trip-conference-ui.js'),'utf8'),c);
@@ -37,10 +37,23 @@ for(const file of ['app.js','teste/app.js']){
   test(file+': the Bolt summary discloses a truncated shared history and clears the notice on logout',()=>{
     const s=setup(file);
     s.c.state.tripHistoryTruncated=true;
+    s.c.state.cartrackSnapshotsTruncated=true;
+    s.c.state.cartrackSnapshots=[
+      {registration:'OLD-SESSION',vehicleId:'fixture',observedAt:'2026-11-10T09:00:00Z',eventTs:'2026-11-10T09:00:00Z',odometerKm:100},
+      {registration:'OLD-SESSION',vehicleId:'fixture',observedAt:'2026-11-10T10:00:00Z',eventTs:'2026-11-10T10:00:00Z',odometerKm:115}
+    ];
+    s.c.state.tripRecords=[{sourceTripId:'old-session',platform:'bolt'}];
     s.c.renderActivity();
     assert.match(s.c.selectors.content.innerHTML,/Histórico parcial\. O resumo usa os 5 000/);
+    assert.match(s.c.selectors.content.innerHTML,/id="activity-mileage-report"/);
+    assert.match(s.c.selectors.content.innerHTML,/OLD-SESSION/);
+    assert.match(s.c.selectors.content.innerHTML,/Amostra limitada de leituras ou viagens/);
     s.signOut();
     assert.equal(s.c.state.tripHistoryTruncated,false);
+    assert.equal(s.c.state.cartrackSnapshotsTruncated,false);
+    assert.equal(s.c.state.cartrackSnapshots.length,0);
+    assert.equal(s.c.state.tripRecords.length,0);
+    assert.equal(s.c.selectors.content.innerHTML,'');
   });
   test(file+': switching accounts discards the old portal before restoring the new account',()=>{
     const s=setup(file);

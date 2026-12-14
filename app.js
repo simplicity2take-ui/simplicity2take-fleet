@@ -240,7 +240,7 @@ async function loadBackendData() {
     supabaseClient.from("application_messages").select("*").order("created_at", { ascending: true }),
     supabaseClient.from("platform_activity_events").select("*").eq("platform", "bolt").order("observed_at", { ascending: false }).limit(5000),
     loadPlatformTripRecords(),
-    supabaseClient.from("cartrack_vehicles").select("*").order("registration"),
+    supabaseClient.from("cartrack_vehicles").select("*",{count:"exact"}).order("registration"),
     supabaseClient.from("cartrack_vehicle_snapshots").select("*").order("observed_at", { ascending: false }).limit(5000),
     supabaseClient.from("platform_trip_records").select("id", { count: "exact", head: true }).eq("platform", "uber")
   ]);
@@ -308,6 +308,7 @@ async function loadBackendData() {
     driverUuid: row.platform_driver_uuid, vehicleUuid: row.platform_vehicle_uuid,
     status: row.status, observedAt: row.observed_at, eventKey: row.event_key
   }));
+  state.cartrackRosterComplete = Array.isArray(cartrackVehiclesResult.data) && cartrackVehiclesResult.count === cartrackVehiclesResult.data.length;
   state.cartrackVehicles = (cartrackVehiclesResult.data || []).map(row => ({
     registration: row.registration,
     vehicleId: row.vehicle_id,
@@ -845,6 +846,22 @@ function renderContent() {
   views[state.activeView]();
 }
 
+function maintenanceCartrackReading(vehicle) {
+  const plate = normalizePlateSearch(vehicle.plate);
+  const roster = state.cartrackVehicles || [];
+  const matches = plate && roster.some(row => normalizePlateSearch(row.registration) === plate);
+  const historical = plate && state.cartrackSnapshots?.some(row => normalizePlateSearch(row.registration) === plate);
+  if (!matches && !historical && plate && state.cartrackRosterComplete &&
+      roster.every(row => normalizePlateSearch(row.registration))) return null;
+  const unavailable = {label:'Associação ou leitura CarTrack por confirmar'};
+  if (!matches || typeof vehicleOdometerDetails !== "function" || typeof CartrackOdometer === "undefined") return unavailable;
+  const details = vehicleOdometerDetails(vehicle);
+  const at = details.reading?.at;
+  const now = Date.now();
+  return Number.isFinite(at) && !cartrackTimestampIsStale(at,now) && localDay(at) === localDay(now)
+    ? {...details, expiresAt:cartrackReadingExpiresAt(at)} : unavailable;
+}
+
 function renderDashboard() {
   selectors.pageTitle.textContent = "Dashboard";
 
@@ -912,6 +929,12 @@ function renderDashboard() {
       </article>
     </section>
   `;
+  if (state.profile?.role === "admin" && state.profile.status === "Ativo" && window.FleetMaintenance) {
+    const adminId = state.profile.id;
+    window.FleetMaintenance.showCalendarAlerts(selectors.content, supabaseClient, state.vehicles,
+      () => state.activeView === "dashboard" && state.profile?.id === adminId &&
+        state.profile.role === "admin" && state.profile.status === "Ativo", maintenanceCartrackReading);
+  }
 }
 
 function metric(label, value) {
@@ -1362,7 +1385,11 @@ function cartrackCurrentStateLabel(item) {
 
 function cartrackTimestampIsStale(iso, now = Date.now()) {
   const time = iso ? new Date(iso).getTime() : NaN;
-  return !Number.isFinite(time) || time > now || now - time > 30 * 60 * 1000;
+  return !Number.isFinite(time) || time > now || now >= cartrackReadingExpiresAt(time);
+}
+
+function cartrackReadingExpiresAt(time) {
+  return time + 30 * 60 * 1000 + 1;
 }
 
 
@@ -2258,6 +2285,8 @@ function modalFields(type, id) {
       field("plate", "Matrícula", vehicle.plate),
       field("brand", "Marca", vehicle.brand),
       field("model", "Modelo", vehicle.model),
+      vehicle.id && state.profile?.role === "admin" && state.profile.status === "Ativo"
+        ? `<button type="button" class="secondary-button" data-maintenance-plan="${escapeHtml(vehicle.id)}">Manutenção preventiva</button>` : "",
       field("year", "Ano", vehicle.year, "number"),
       field("vin", "VIN", vehicle.vin, "text", false, "", false),
       selectField("status", "Estado", ["Ativo", "Manutenção", "Inativo"], vehicle.status || "Ativo"),
@@ -2981,6 +3010,11 @@ function bindPortalEvents() {
       const note=window.prompt('Encerrar este turno agora para libertar a viatura? A hora de agora não confirma a saída real. Indica o motivo (8 a 500 caracteres):');
       if(note!==null)return nativeShiftPortal.adminClose(target.dataset.nativeShiftAdminClose,note);
       return;
+    }
+    if (target.dataset.maintenancePlan) {
+      const vehicle = state.vehicles.find(row => row.id === target.dataset.maintenancePlan);
+      return window.FleetMaintenance.open(vehicle, supabaseClient, () => state.profile,
+        target.dataset.maintenanceComponent, () => maintenanceCartrackReading(vehicle));
     }
     if(target.dataset.nativeShiftRefresh!==undefined)return nativeShiftPortal.load();
     if(target.dataset.tripConference!==undefined)return tripConferencePortal.load({day:document.querySelector('#tripConferenceDay')?.value,filter:document.querySelector('#tripConferenceFilter')?.value});

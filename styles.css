@@ -2362,3 +2362,5 @@ textarea:focus {
 .native-shift-panel .primary-button { display:block; width:100%; min-height:58px; font-size:1.1rem; margin:20px 0; }
 .native-shift-panel [role=alert] { padding:14px; border-left:4px solid #ce7500; background:#fff7e7; border-radius:6px; }
 @media(max-width:640px){ .native-shift-panel button { width:100%; margin:8px 0; } }
+
+#acquisitionDialog [hidden] { display: none; }
